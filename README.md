@@ -17,6 +17,20 @@ Check top to bottom and use the first row that fits.
 | 7 | Project | Commands, path-scoped rules, project MCP | Repo `CLAUDE.md` from `local/project-CLAUDE.template.md`, `.claude/rules/`, local-scope MCP | 60 lines, must have a verify command |
 | 8 | Learned project facts | What Claude picks up while working | Native auto memory | First 200 lines load |
 
+## Where MCP servers go
+
+Claude Code loads only tool names at startup; schemas load on first use. A server's own instructions still load every session.
+
+| Reach | Home | Add with |
+|---|---|---|
+| Everywhere, including chat (remote servers only) | claude.ai connectors | claude.ai/customize/connectors |
+| Claude Code and Cowork on every signed-in machine | `plugins/global/.mcp.json`, then re-upload the zip | Edit the file |
+| This machine, all projects | `~/.claude.json`, top-level `mcpServers` | `claude mcp add -s user` |
+| One project, private | `~/.claude.json`, under the project's path | `claude mcp add -s local` |
+| One project, shared with the repo | `.mcp.json` in the repo root | `claude mcp add -s project` |
+
+Prefer the narrowest row that covers where the server is needed. AppForge and Agensi are at project-private scope.
+
 ## Rules for editing
 
 - Write `global-rules.md` as facts ("The user prefers…"). Hook docs warn that imperative text can trigger prompt-injection defenses.
