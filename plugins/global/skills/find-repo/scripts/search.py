@@ -1,11 +1,25 @@
 #!/usr/bin/env python3
 """Find GitHub projects that do what a need describes; prints 300 candidates for the agent to judge. Python 3.8+
 standard library and the GitHub CLI (`gh auth login`).
+
   python search.py "self-hosted alternative to Notion" [--language Go] [--license MIT] [--min-stars 50]
-                   [--pushed-within 365] [--limit 60] [--names 240] [--no-refine]
+                   [--pushed-within 365] [--limit 60] [--names 240] [--no-refine] [--also WORD ...] [--topics TOPIC ...]
 """
-import argparse, datetime, json, math, re, shutil, subprocess, sys
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import math
+import re
+import shutil
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, Tuple
+
+Repo = Dict[str, Any]  # typing aliases: dict[...] outside annotations needs Python 3.9
+Scored = Tuple[float, float, Repo]  # (blended score, word-match score, repo)
 
 STOPWORDS = set("""a an and are as at be but by can do for from has have how i if in into is it its me my need no not of
 on or our please should so some that the this to up use using want we what which with would you your also any best good
@@ -27,9 +41,9 @@ LANGUAGES = {"python": "python", "javascript": "javascript", "typescript": "type
 SYNONYMS = {"txt": ["text", "txt"], "text": ["text", "txt"], "word": ["docx", "word"], "doc": ["docx", "doc"],
             "excel": ["xlsx", "excel"], "xls": ["xlsx", "xls"], "powerpoint": ["pptx", "powerpoint"],
             "ppt": ["pptx", "ppt"], "image": ["image", "png"], "photo": ["photo", "image"], "jpeg": ["jpg", "jpeg"],
-            "video": ["video", "mp4"], "movie": ["video", "movie"], "audio": ["audio", "mp3"], "music": ["music", "audio"],
-            "ebook": ["ebook", "epub"], "md": ["markdown"], "email": ["email", "mail"], "k8s": ["kubernetes"],
-            "db": ["database"], "todo": ["todo", "task"], "scrape": ["scraping", "scraper"],
+            "video": ["video", "mp4"], "movie": ["video", "movie"], "audio": ["audio", "mp3"],
+            "music": ["music", "audio"], "ebook": ["ebook", "epub"], "md": ["markdown"], "email": ["email", "mail"],
+            "k8s": ["kubernetes"], "db": ["database"], "todo": ["todo", "task"], "scrape": ["scraping", "scraper"],
             "scraping": ["scraper", "scraping"], "scraper": ["scraper", "scraping"], "crawl": ["crawler", "crawling"],
             "llms": ["llm"], "ai": ["ai", "llm"], "ads": ["ads", "adblock", "ad", "advertisement"],
             "ad": ["ad", "adblock", "ads", "advertisement"]}
@@ -41,242 +55,347 @@ artificial-intelligence ml nlp llm llms gpt chatgpt openai javascript typescript
 php ruby swift kotlin android ios linux windows macos web webapp website frontend backend fullstack api rest
 database sql json cli terminal gui desktop mobile self-hosted selfhosted docker-compose huggingface hacktoberfest2020
 tutorial example examples template boilerplate starter""".split())
+JUNK_TOPICS = {"awesome", "awesome-list", "tutorial", "course"}
+SKIP_TOPICS = NOISE_TOPICS | BROAD_TOPICS | ROLE | set(LANGUAGES)
 
+# Tuned on AppForge's test needs (its scripts/eval-repo-finder.py overrides these).
+TUNE = {"junk": True, "prf_docs": 50, "prf_terms": 12, "prf_weight": 0.4, "starred": 3, "rrf": 0.5, "refine": 3,
+        "queries": 10, "round2": 5, "also": 0.5}
 
-def singular(w):
-    if len(w) <= 3 or re.search(r"(ss|us|is|os|ows)$", w) or w == "kubernetes":
-        return w
-    if w.endswith("ies"):
-        return w[:-3] + "y"
-    if re.search(r"(sses|xes|ches|shes)$", w):
-        return w[:-2]
-    return w[:-1] if w.endswith("s") else w
-
-
-def content(t):
-    return t != "|" and len(t) > 1 and t not in STOPWORDS and t not in GENERIC and singular(t) not in GENERIC
-
-
-def extract_terms(need):
-    """Concepts (spellings), keywords, "X to Y" and two-word phrases, x2y names."""
-    low = re.sub(r"[/,;&]+|\bor\b|\band\b", " | ", need.lower())
-    tokens = [t if t == "|" else singular(t.strip(".-")) for t in re.findall(r"[\w+#.-]+|\|", low)]
-    tokens = [t for t in tokens if t]
-    concepts = {}
-    for t in tokens:
-        if content(t) and not any(t in v for v in concepts.values()):
-            concepts[t] = SYNONYMS.get(t, [t])
-    phrases, names = [], []
-    converts = re.search(r"\bconver(t|ts|ter|sion)\b", need.lower())
-    for i, t in enumerate(tokens):
-        if t in ("to", "into") and i > 0 and content(tokens[i - 1]):
-            src = concepts.get(tokens[i - 1], [tokens[i - 1]])[0]
-            for j in range(i + 1, len(tokens)):
-                if tokens[j] == "|":
-                    continue
-                if not content(tokens[j]):
-                    break
-                for dst in concepts.get(tokens[j], [tokens[j]]):
-                    phrases.append(f"{src} to {dst}")
-                    if len(src) <= 6 and len(dst) <= 6:
-                        names.append(f"{src}2{dst}")
-                if j + 1 >= len(tokens) or tokens[j + 1] != "|":
-                    break
-            if converts:
-                phrases.append(f"{src} converter")
-        if i + 1 < len(tokens) and content(t) and content(tokens[i + 1]) and t != tokens[i + 1]:
-            phrases.append(f"{t} {tokens[i + 1]}")
-    ranked = sorted(concepts.items(), key=lambda kv: kv[0] in ROLE)
-    return {"concepts": [v for _, v in ranked], "keywords": [v[0] for _, v in ranked],
-            "phrases": list(dict.fromkeys(phrases)), "names": list(dict.fromkeys(names))}
-
-
-def qualifiers(a):
-    q = ["archived:false"]
-    lang = (a.language or "").strip().lower()
-    if lang:
-        q += [f'language:"{l}"' for l in (["javascript", "typescript"] if lang == "javascript" else [lang])]
-    q += [f"license:{l.strip().lower()}" for l in (a.license or [])]
-    if a.min_stars:
-        q.append(f"stars:>={a.min_stars}")
-    if a.pushed_within:
-        q.append("pushed:>=" + (datetime.date.today() - datetime.timedelta(days=a.pushed_within)).isoformat())
-    return " ".join(q)
-
-
-def build_queries(need, terms, a):
-    lang = (a.language or "").lower()
-    concepts = [c for c in terms["concepts"] if not (lang and LANGUAGES.get(c[0]) == lang)]
-    if not concepts:
-        return []
-    anchor, others = concepts[0], concepts[1:]
-    alt = lambda xs: " OR ".join(xs[:6])
-    phrases = [f'"{p}"' for p in terms["phrases"]]
-    raw = [alt(phrases), alt(phrases[6:]), alt(terms["names"]),
-           " ".join([anchor[0]] + [c[0] for c in others[:2]]) if len(others) > 1 else "",
-           f"{anchor[0]} {others[0][0]}" if others else alt(anchor),
-           f"{alt(anchor)} sort:stars",
-           f"{anchor[0]} {others[0][0]} sort:stars" if others else ""]
-    raw += [f"{anchor[0]} {s}" for o in others for s in o[:2]]
-    m = re.search(r"\balternative (?:to|for) ([\w.-]+)", need, re.I)
-    if m:  # "alternative to X": the repos that say so, and the topic GitHub uses for them
-        x = m.group(1).lower()
-        raw = [f"topic:{x}-alternative", f'"{x} alternative"'] + raw
-    q = qualifiers(a)
-    return [f"{r} {q}" for r in dict.fromkeys(r for r in raw if r)][: TUNE["queries"]]
-
+# Compiled once: they run for every word of every repository.
+KEEP_ENDING = re.compile(r"(ss|us|is|os|ows)$")
+ES_ENDING = re.compile(r"(sses|xes|ches|shes)$")
+WORD = re.compile(r"[a-z0-9+#.]{2,}")
+NEED_TOKEN = re.compile(r"[\w+#.-]+|\|")
+NEED_SPLIT = re.compile(r"[/,;&]+|\bor\b|\band\b")
+CONVERTS = re.compile(r"\bconver(t|ts|ter|sion)\b")
+SPACE_OR_DASH = re.compile(r"[\s-]+")
+SPACES = re.compile(r"\s+")
+JUNK_NAME = re.compile(r"^awesome|\d+[-_]days|(^|[-_.])(tutorials?|courses?|homework|assignments?|dotfiles|examples?|"
+                       r"demos?|starter|boilerplate|interview|cheatsheet|roadmap|notes|learn|learning|study)([-_.]|$)")
+JUNK_TEXT = re.compile(r"\b(curated list|awesome list|a list of|collection of (resources|links|tools)|"
+                       r"tutorials? (for|on)|course (on|for)|homework|my (notes|dotfiles))\b")
+WANTS_JUNK = re.compile(r"awesome|list|tutorial|course|example|learn|starter|boilerplate|template|dotfile|track|"
+                        r"resource|collection")
 
 GH = shutil.which("gh")
-
-
-def gh(args, body=None):
-    p = subprocess.run([GH] + args, input=body, capture_output=True, text=True, encoding="utf-8", timeout=90)
-    try:
-        return json.loads(p.stdout or "{}")
-    except ValueError:
-        raise RuntimeError((p.stderr or p.stdout).strip()[:300])
-
-
-def discover_topics(terms, need_tokens):
-    """GitHub topics named like the need (pdf-to-text, habit-tracker)."""
-    found = {}
-    def one(k):
-        return gh(["api", "-X", "GET", "search/topics", "-f", f"q={k}", "-f", "per_page=30"]).get("items", [])
-    with ThreadPoolExecutor(4) as ex:
-        for items in ex.map(one, terms["keywords"][:4]):
-            for t in items:
-                words = {singular(w) for w in t["name"].split("-")}
-                if len(words) > 1 and words <= need_tokens and t["name"] not in NOISE_TOPICS and t["name"] not in BROAD_TOPICS and not words <= ROLE:
-                    found[t["name"]] = max(found.get(t["name"], 0), len(words) + (1 if t.get("curated") or t.get("featured") else 0))
-    return [n for n, _ in sorted(found.items(), key=lambda kv: -kv[1])[:5]]
-
-
 SEARCH = """search(query: %s, type: REPOSITORY, first: 100) { nodes { ... on Repository {
   nameWithOwner description stargazerCount forkCount pushedAt isArchived isFork primaryLanguage { name }
   licenseInfo { spdxId } repositoryTopics(first: 8) { nodes { topic { name } } } } } }"""
 
 
-def fetch(queries):
-    """{query: first 100 repos}, one GraphQL search per call (more time out), ten at a time, one retry."""
-    def run(q):
+def singular(word: str) -> str:
+    """Plural to singular for the common English endings."""
+    if len(word) <= 3 or KEEP_ENDING.search(word) or word == "kubernetes":
+        return word
+    if word.endswith("ies"):
+        return word[:-3] + "y"
+    if ES_ENDING.search(word):
+        return word[:-2]
+    return word[:-1] if word.endswith("s") else word
+
+
+def content(token: str) -> bool:
+    """Whether a token says something specific (not a stop word, generic word or separator)."""
+    return (token != "|" and len(token) > 1 and token not in STOPWORDS and token not in GENERIC
+            and singular(token) not in GENERIC)
+
+
+def stem(word: str) -> str:
+    """For word matching only: scraper, scraping and scrape meet at scrap."""
+    word = singular(word)
+    for suffix in ("ings", "ing", "ers", "er", "ed", "es", "e"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+def words_of(text: str | None) -> list[str]:
+    """Stemmed words of a name or description."""
+    return [stem(w) for w in WORD.findall((text or "").lower())]
+
+
+def topic_names(repo: Repo) -> list[str]:
+    """The repository's GitHub topics."""
+    return [t["topic"]["name"] for t in (repo.get("repositoryTopics") or {}).get("nodes", [])]
+
+
+def stars(count: int) -> str:
+    """12345 -> 12.3k."""
+    return f"{count / 1000:.1f}k" if count >= 1000 else str(count)
+
+
+def extract_terms(need: str) -> dict:
+    """Concepts (each with its spellings, most specific first), keywords, and "X to Y" and two-word phrases."""
+    raw = NEED_TOKEN.findall(NEED_SPLIT.sub(" | ", need.lower()))
+    tokens = [t for t in (r if r == "|" else singular(r.strip(".-")) for r in raw) if t]
+    concepts: dict[str, list[str]] = {}
+    for token in tokens:
+        if content(token) and not any(token in spellings for spellings in concepts.values()):
+            concepts[token] = SYNONYMS.get(token, [token])
+    phrases = []
+    converts = CONVERTS.search(need.lower())
+    for i, token in enumerate(tokens):
+        if token in ("to", "into") and i > 0 and content(tokens[i - 1]):
+            source = concepts.get(tokens[i - 1], [tokens[i - 1]])[0]
+            phrases.extend(_directed_phrases(tokens, i + 1, source, concepts))
+            if converts:
+                phrases.append(f"{source} converter")
+        if i + 1 < len(tokens) and content(token) and content(tokens[i + 1]) and token != tokens[i + 1]:
+            phrases.append(f"{token} {tokens[i + 1]}")
+    ranked = sorted(concepts.items(), key=lambda kv: kv[0] in ROLE)
+    return {"concepts": [v for _, v in ranked], "keywords": [v[0] for _, v in ranked],
+            "phrases": list(dict.fromkeys(phrases))}
+
+
+def _directed_phrases(tokens: list[str], start: int, source: str, concepts: dict[str, list[str]]) -> list[str]:
+    """ "pdf to txt/word": pdf to text, pdf to txt, pdf to docx, pdf to word (targets joined by "|")."""
+    phrases = []
+    for j in range(start, len(tokens)):
+        if tokens[j] == "|":
+            continue
+        if not content(tokens[j]):
+            break
+        phrases.extend(f"{source} to {target}" for target in concepts.get(tokens[j], [tokens[j]]))
+        if j + 1 >= len(tokens) or tokens[j + 1] != "|":
+            break
+    return phrases
+
+
+def qualifiers(args: argparse.Namespace) -> str:
+    """GitHub search qualifiers from the filters."""
+    parts = ["archived:false"]
+    language = (args.language or "").strip().lower()
+    if language:
+        names = ["javascript", "typescript"] if language == "javascript" else [language]
+        parts += [f'language:"{name}"' for name in names]
+    parts += [f"license:{spdx.strip().lower()}" for spdx in (args.license or [])]
+    if args.min_stars:
+        parts.append(f"stars:>={args.min_stars}")
+    if args.pushed_within:
+        since = datetime.date.today() - datetime.timedelta(days=args.pushed_within)
+        parts.append(f"pushed:>={since.isoformat()}")
+    return " ".join(parts)
+
+
+def build_queries(terms: dict, args: argparse.Namespace) -> list[str]:
+    """The need's quoted phrases, its main word (and spellings) by stars, and the main word with each other word."""
+    language = (args.language or "").lower()
+    concepts = [c for c in terms["concepts"] if not (language and LANGUAGES.get(c[0]) == language)]
+    if not concepts:
+        return []
+    anchor, others = concepts[0], concepts[1:]
+    phrases = [f'"{p}"' for p in terms["phrases"]]
+    raw = [" OR ".join(phrases[:6]), " OR ".join(phrases[6:12]), " OR ".join(anchor[:6]) + " sort:stars"]
+    raw += [f"{anchor[0]} {spelling}" for other in others for spelling in other[:2]]
+    suffix = qualifiers(args)
+    return [f"{r} {suffix}" for r in dict.fromkeys(r for r in raw if r)][: TUNE["queries"]]
+
+
+def gh(args: list[str], body: str | None = None) -> dict:
+    """Runs the GitHub CLI and parses its JSON answer."""
+    done = subprocess.run([GH, *args], input=body, capture_output=True, text=True, encoding="utf-8", timeout=90)
+    try:
+        return json.loads(done.stdout or "{}")
+    except ValueError as exc:
+        raise RuntimeError((done.stderr or done.stdout).strip()[:300]) from exc
+
+
+def fetch(queries: list[str]) -> dict[str, list[Repo]]:
+    """{query: first 100 repos}, one GraphQL search per call, ten at a time."""
+    def run(query: str) -> tuple[str, list[Repo]]:
+        """One search, retried once."""
+        body = json.dumps({"query": "{ " + SEARCH % json.dumps(query) + " }"})
         for _ in range(2):
             try:
-                s = (gh(["api", "graphql", "--input", "-"], json.dumps({"query": "{ " + SEARCH % json.dumps(q) + " }"})).get("data") or {}).get("search")
-                if s:
-                    return q, s.get("nodes") or []
-            except Exception:
-                pass
-        return q, []
-    with ThreadPoolExecutor(10) as ex:
-        return dict(ex.map(run, queries))
+                found = (gh(["api", "graphql", "--input", "-"], body).get("data") or {}).get("search")
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                continue  # a failed search is retried once, then skipped: the others still count
+            if found:
+                return query, found.get("nodes") or []
+        return query, []
+    with ThreadPoolExecutor(10) as pool:
+        return dict(pool.map(run, queries))
 
 
-def pool_of(results, queries):
+def pool_of(results: dict[str, list[Repo]], queries: list[str]) -> list[Repo]:
     """Unique repos in GitHub's order, no archived ones or forks; `_rrf` sums 1 / (60 + position) over searches."""
-    pool, rrf = {}, {}
-    for q in queries:
-        for j, n in enumerate(results.get(q) or []):
-            if n and n.get("nameWithOwner") and not n["isArchived"] and not n["isFork"]:
-                k = n["nameWithOwner"].lower()
-                pool.setdefault(k, n)
-                rrf[k] = rrf.get(k, 0) + 1 / (60 + j)
-    for k, n in pool.items():
-        n["_rrf"] = rrf[k]
+    pool: dict[str, Repo] = {}
+    fusion: dict[str, float] = {}
+    for query in queries:
+        for position, repo in enumerate(results.get(query) or []):
+            if repo and repo.get("nameWithOwner") and not repo["isArchived"] and not repo["isFork"]:
+                key = repo["nameWithOwner"].lower()
+                pool.setdefault(key, repo)
+                fusion[key] = fusion.get(key, 0) + 1 / (60 + position)
+    for key, repo in pool.items():
+        repo["_rrf"] = fusion[key]
     return list(pool.values())
 
 
-def stem(w):
-    """scraper, scraping and scrape meet at scrap."""
-    w = singular(w)
-    for suf in ("ings", "ing", "ers", "er", "ed", "es", "e"):
-        if w.endswith(suf) and len(w) - len(suf) >= 4:
-            return w[: -len(suf)]
-    return w
-
-
-def words_of(t):
-    return [stem(w) for w in re.findall(r"[a-z0-9+#.]{2,}", (t or "").lower())]
-
-
-# Tuned on AppForge's test needs (scripts/eval-repo-finder.py).
-TUNE = {"junk": True, "prf_docs": 50, "prf_terms": 12, "prf_weight": 0.4, "starred": 3, "rrf": 0.5, "refine": 3,
-        "queries": 10, "round2": 5}
-JUNK_NAME = re.compile(r"^awesome|\d+[-_]days|(^|[-_.])(tutorials?|courses?|homework|assignments?|dotfiles|examples?|"
-                       r"demos?|starter|boilerplate|interview|cheatsheet|roadmap|notes|learn|learning|study)([-_.]|$)")
-JUNK_TEXT = re.compile(r"\b(curated list|awesome list|a list of|collection of (resources|links|tools)|tutorials? (for|on)|"
-                       r"course (on|for)|homework|my (notes|dotfiles))\b")
-
-
-def topic_names(n):
-    return [t["topic"]["name"] for t in (n.get("repositoryTopics") or {}).get("nodes", [])]
-
-
-def junk(n, need):
+def junk(repo: Repo, need: str) -> bool:
     """Lists, tutorials, courses, dotfiles, unless the need asks for them."""
-    name, text = n["nameWithOwner"].split("/")[1].lower(), (n.get("description") or "").lower()
-    if not text and n["stargazerCount"] < 20:
+    name, text = repo["nameWithOwner"].split("/")[1].lower(), (repo.get("description") or "").lower()
+    if not text and repo["stargazerCount"] < 20:
         return True
-    hit = JUNK_NAME.search(name) or JUNK_TEXT.search(text) or {"awesome", "awesome-list", "tutorial", "course"} & set(topic_names(n))
-    return bool(hit) and not re.search(r"awesome|list|tutorial|course|example|learn|starter|boilerplate|template|"
-                                       r"dotfile|track|resource|collection", need.lower())
+    hit = JUNK_NAME.search(name) or JUNK_TEXT.search(text) or JUNK_TOPICS & set(topic_names(repo))
+    return bool(hit) and not WANTS_JUNK.search(need.lower())
 
 
-def rank(pool, terms, small=False, need=""):
-    """BM25 over name (twice), description and topics, plus words the best matches share, blended with GitHub's
-    order and popularity."""
+def rank(pool: list[Repo], terms: dict, small: bool = False, need: str = "") -> list[Scored]:
+    """Word match (BM25) plus words the best matches share, blended with GitHub's order and popularity."""
     if TUNE["junk"]:
-        pool = [n for n in pool if not junk(n, need)]
-    q = {stem(w): 1.0 for c in terms["concepts"] for t in c for w in re.split(r"[\s-]+", t)}
+        pool = [repo for repo in pool if not junk(repo, need)]
+    query = {stem(w): TUNE["also"] for w in terms.get("also", ())}  # the agent's words count half
+    query.update({stem(w): 1.0 for spellings in terms["concepts"] for s in spellings for w in SPACE_OR_DASH.split(s)})
     docs = []
-    for n in pool:
-        name = words_of(n["nameWithOwner"].split("/")[1].replace("-", " ").replace("_", " "))
-        docs.append(name + name + words_of(n.get("description")) + [stem(w) for t in topic_names(n) for w in t.split("-")])
-    avg = sum(map(len, docs)) / max(1, len(docs))
-    bags, df = [set(d) for d in docs], {}
-    for b in bags:
-        for t in b:
-            df[t] = df.get(t, 0) + 1
-    idf = lambda t: math.log(1 + (len(docs) - df.get(t, 0) + 0.5) / (df.get(t, 0) + 0.5))
-    def bm25(d, query):
-        s = 0.0
-        for t, w in query.items():
-            tf = d.count(t)
+    for repo in pool:
+        name = words_of(repo["nameWithOwner"].split("/")[1].replace("-", " ").replace("_", " "))
+        topics = [stem(w) for t in topic_names(repo) for w in t.split("-")]
+        docs.append(name + name + words_of(repo.get("description")) + topics)
+    bags = [set(doc) for doc in docs]
+    doc_freq: dict[str, int] = {}
+    for bag in bags:
+        for word in bag:
+            doc_freq[word] = doc_freq.get(word, 0) + 1
+    avg_len = sum(map(len, docs)) / max(1, len(docs))
+
+    def idf(word: str) -> float:
+        """Rarer words weigh more."""
+        df = doc_freq.get(word, 0)
+        return math.log(1 + (len(docs) - df + 0.5) / (df + 0.5))
+
+    def bm25(doc: list[str], weights: dict[str, float]) -> float:
+        """Word-match score of one repository (BM25, k1 1.2, b 0.75)."""
+        score = 0.0
+        for word, weight in weights.items():
+            tf = doc.count(word)
             if tf:
-                s += w * idf(t) * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * len(d) / avg))
-        return s
-    clamp = lambda x: max(0.0, min(1.0, x))
-    prom = lambda n: 0.8 if small else clamp(math.log10(n["stargazerCount"] + 1) / 5)
-    cred = lambda n: 1 if small else clamp(math.log10(n["stargazerCount"] + 2 * n["forkCount"] + 1) / 2.2)
-    rrf_top = max((n.get("_rrf", 0) for n in pool), default=0) or 1
-    r = TUNE.get("rrf", 0)
-    pos = lambda i, n: r * n.get("_rrf", 0) / rrf_top + (1 - r) * (1 - i / len(pool))
-    def blend(query):
-        bm = [bm25(d, query) for d in docs]
-        top = max(bm, default=0) or 1
-        return sorted(((0.35 * b / top + 0.3 * pos(i, n) + 0.2 * prom(n) + 0.15 * cred(n), b, i)
-                       for i, (b, n) in enumerate(zip(bm, pool))), key=lambda x: -x[0])
-    scored = blend(q)
+                score += weight * idf(word) * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * len(doc) / avg_len))
+        return score
+
+    def popularity(repo: Repo) -> tuple[float, float]:
+        """(prominence, credibility) from stars and forks, each 0-1; flat with --small."""
+        if small:
+            return 0.8, 1
+        prominence = math.log10(repo["stargazerCount"] + 1) / 5
+        credibility = math.log10(repo["stargazerCount"] + 2 * repo["forkCount"] + 1) / 2.2
+        return max(0.0, min(1.0, prominence)), max(0.0, min(1.0, credibility))
+
+    fusion_top = max((repo.get("_rrf", 0) for repo in pool), default=0) or 1
+    share = TUNE.get("rrf", 0)
+
+    def position(i: int, repo: Repo) -> float:
+        """How high GitHub ranked the repo: rank fusion over searches mixed with the pool order."""
+        return share * repo.get("_rrf", 0) / fusion_top + (1 - share) * (1 - i / len(pool))
+
+    def blend(weights: dict[str, float]) -> list[tuple[float, float, int]]:
+        """(score, word match, pool index), best first."""
+        matches = [bm25(doc, weights) for doc in docs]
+        top = max(matches, default=0) or 1
+        scored = []
+        for i, (match, repo) in enumerate(zip(matches, pool)):
+            prominence, credibility = popularity(repo)
+            scored.append((0.35 * match / top + 0.3 * position(i, repo) + 0.2 * prominence + 0.15 * credibility,
+                           match, i))
+        return sorted(scored, key=lambda x: -x[0])
+
+    scored = blend(query)
     if TUNE["prf_terms"]:
-        # Words the best matches share that the need does not use (vault and keepass for "password manager").
-        best = [x for x in scored[: TUNE["prf_docs"]] if x[1] > 0]
-        weight = {}
-        for s, _, i in best:
-            for t in bags[i]:
-                if t not in q and len(t) > 2 and t not in STOPWORDS and singular(t) not in GENERIC and not t.isdigit():
-                    weight[t] = weight.get(t, 0) + s
-        common = [t for t in weight if sum(1 for _, _, i in best if t in bags[i]) >= 3]
-        common = sorted(common, key=lambda t: -weight[t] * idf(t))[: TUNE["prf_terms"]]
-        if common:
-            hi = max(weight[t] * idf(t) for t in common)
-            scored = blend({**q, **{t: TUNE["prf_weight"] * weight[t] * idf(t) / hi for t in common}})
-    return [(s, b, pool[i]) for s, b, i in scored]
+        learnt = _feedback_words(scored, bags, query, idf)
+        if learnt:
+            scored = blend({**query, **learnt})
+    return [(score, match, pool[i]) for score, match, i in scored]
 
 
-def stars(n):
-    return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+def _feedback_words(scored: list[tuple[float, float, int]], bags: list[set[str]], query: dict[str, float],
+                    idf: Callable[[str], float]) -> dict[str, float]:
+    """Words at least 3 of the best matches share that the need does not use (vault and keepass for "password
+    manager"), weighted for a second ranking pass (pseudo-relevance feedback)."""
+    best = [x for x in scored[: TUNE["prf_docs"]] if x[1] > 0]
+    weight: dict[str, float] = {}
+    for score, _, i in best:
+        for word in bags[i]:
+            if (word not in query and len(word) > 2 and word not in STOPWORDS and singular(word) not in GENERIC
+                    and not word.isdigit()):
+                weight[word] = weight.get(word, 0) + score
+    common = [w for w in weight if sum(1 for _, _, i in best if w in bags[i]) >= 3]
+    common = sorted(common, key=lambda w: -weight[w] * idf(w))[: TUNE["prf_terms"]]
+    if not common:
+        return {}
+    top = max(weight[w] * idf(w) for w in common)
+    return {w: TUNE["prf_weight"] * weight[w] * idf(w) / top for w in common}
 
 
-def parser():
+def shared_topics(scored: list[Scored], searched: list[str], least: int, pool: list[Repo] | None = None) -> list[str]:
+    """Unsearched topics at least `least` of the scored repos carry, most shared first, or with `pool` by lift (how
+    much more often they carry them than the pool does)."""
+    seen = {t.replace("-", "") for t in searched}
+    counts: dict[str, float] = {}
+    for _, _, repo in scored:
+        for topic in set(topic_names(repo)):
+            if topic.replace("-", "") not in seen and topic not in SKIP_TOPICS:
+                counts[topic] = counts.get(topic, 0) + 1
+    counts = {t: c for t, c in counts.items() if c >= least}
+    if pool:
+        counts = {t: c * math.log(len(pool) / sum(1 for r in pool if t in topic_names(r))) for t, c in counts.items()}
+    return sorted(counts, key=lambda t: -counts[t])
+
+
+def collect(args: argparse.Namespace, terms: dict) -> tuple[list[Repo], int, list[str]]:
+    """All the searches: (pool, searches run, topics searched). The agent's searches only add repos."""
+    suffix = qualifiers(args)
+    queries = build_queries(terms, args)
+    added = [f"{w} {suffix}" for w in args.also[:6]] + [f"topic:{t.lower()} {suffix}" for t in args.topics[:6]]
+    agent = [x for x in dict.fromkeys(added) if x not in queries]
+    if not queries + agent:
+        raise ValueError("No searchable words in the need; describe what the project should do.")
+    results = fetch(queries + agent)
+    # Round 2: topics the 30 best so far share (scrapy for "scrape")
+    best = rank(pool_of(results, queries), terms, args.small, args.need)[:30]
+    expansion = shared_topics(best, terms["keywords"], 3)[: TUNE["round2"]]
+    round2 = [f"topic:{t} {suffix}" for t in expansion]
+    results.update(fetch([x for x in round2 if x not in results]))  # an agent topic is not searched twice
+    queries += round2
+    if args.refine:  # round 3: most-starred repos under topics the 50 best share (bandwhich for bandwidth)
+        pool = pool_of(results, queries)
+        extra = shared_topics(rank(pool, terms, args.small, args.need)[:50], expansion, 3, pool)[: TUNE["refine"]]
+        round3 = [f"topic:{t} sort:stars {suffix}" for t in extra]
+        results.update(fetch(round3))
+        queries, expansion = queries + round3, expansion + extra
+    terms["also"] = [w for p in args.also + args.topics for w in SPACE_OR_DASH.split(p.lower()) if content(w)]
+    return pool_of(results, queries + agent), len(results), args.topics + expansion
+
+
+def select(pool: list[Repo], terms: dict, args: argparse.Namespace) -> list[Repo]:
+    """Best matches first, then the most-starred that match a word (famous projects describe themselves vaguely)."""
+    scored = rank(pool, terms, args.small, args.need)
+    total = min(args.limit + args.names, len(scored))
+    share = total // TUNE["starred"] if TUNE["starred"] else 0
+    head = scored[: total - share]
+    starred = sorted((s for s in scored[total - share:] if s[1] > 0), key=lambda s: -s[2]["stargazerCount"])[:share]
+    return [repo for _, _, repo in head + starred]
+
+
+def render(shown: list[Repo], limit: int) -> str:
+    """Full lines for the first `limit`, then names and stars only, ten to a line."""
+    out = ["rank. owner/name | stars | language | licence | last push | description | topics"]
+    for i, repo in enumerate(shown[:limit], 1):
+        language = (repo.get("primaryLanguage") or {}).get("name", "-")
+        licence = (repo.get("licenseInfo") or {}).get("spdxId") or "-"
+        description = SPACES.sub(" ", repo.get("description") or "")[:70]
+        out.append(f"{i}. {repo['nameWithOwner']} | {stars(repo['stargazerCount'])} | {language} | {licence} | "
+                   f"{(repo.get('pushedAt') or '-')[:7]} | {description} | {', '.join(topic_names(repo)[:2])}")
+    rest = shown[limit:]
+    if rest:
+        out.append(f"More matches, name and stars only ({limit + 1}-{len(shown)}):")
+        out += ["; ".join(f"{r['nameWithOwner']} {stars(r['stargazerCount'])}" for r in rest[j:j + 10])
+                for j in range(0, len(rest), 10)]
+    return "\n".join(out)
+
+
+def parser() -> argparse.ArgumentParser:
+    """The command line."""
     ap = argparse.ArgumentParser(description="Find open-source projects on GitHub by what they do.")
     ap.add_argument("need", help="what the project should do, in plain words")
     ap.add_argument("--language")
@@ -288,88 +407,27 @@ def parser():
     ap.add_argument("--names", type=int, default=240, help="further repos as names and stars only")
     ap.add_argument("--refine", action="store_true", default=True, help="one more round on topics the best share")
     ap.add_argument("--no-refine", dest="refine", action="store_false")
+    ap.add_argument("--also", nargs="*", default=[], help="up to 6 field words to search")
+    ap.add_argument("--topics", nargs="*", default=[], help="up to 6 GitHub topics to search")
     return ap
 
 
-def collect(a, terms):
-    """Returns (pool, searches run, topics searched)."""
-    need_tokens = {singular(w) for w in re.findall(r"[\w+#]+", a.need.lower())} | {s for c in terms["concepts"] for s in c}
-    try:
-        topics = discover_topics(terms, need_tokens)
-    except Exception:
-        topics = []
-    q = qualifiers(a)
-    queries = list(dict.fromkeys(build_queries(a.need, terms, a) + [f"topic:{t} {q}" for t in topics]))
-    if not queries:
-        sys.exit("No searchable words in the need; describe what the project should do.")
-    first = fetch(queries)
-    # Round 2: topics the 30 best so far share (scrapy for "scrape"). Further pages of round 1 added nothing in tests.
-    expansion = shared_topics(rank(pool_of(first, queries), terms, a.small, a.need)[:30], topics + terms["keywords"], 3)[: TUNE["round2"]]
-    round2 = [f"topic:{t} {q}" for t in expansion]
-    results = {**first, **fetch(round2)}
-    queries += round2
-    pool = pool_of(results, queries)
-    if a.refine:  # round 3: most-starred repos under topics the 50 best share (bandwhich for bandwidth)
-        extra = shared_topics(rank(pool, terms, a.small, a.need)[:50], topics + expansion, 3, pool)[: TUNE["refine"]]
-        round3 = [f"topic:{t} sort:stars {q}" for t in extra]
-        results.update(fetch(round3))
-        queries, expansion = queries + round3, expansion + extra
-        pool = pool_of(results, queries)
-    return pool, len(queries), topics + expansion
-
-
-def shared_topics(scored, searched, least, pool=None):
-    """Unsearched topics at least `least` of the scored repos carry, most shared first, or with `pool` by lift (how
-    much more often they carry them than the pool does)."""
-    seen, counts = {t.replace("-", "") for t in searched}, {}
-    for _, _, n in scored:
-        for t in set(topic_names(n)):
-            if t.replace("-", "") not in seen and t not in NOISE_TOPICS | BROAD_TOPICS and t not in ROLE and t not in LANGUAGES:
-                counts[t] = counts.get(t, 0) + 1
-    counts = {t: c for t, c in counts.items() if c >= least}
-    if pool:
-        counts = {t: c * math.log(len(pool) / sum(1 for n in pool if t in topic_names(n))) for t, c in counts.items()}
-    return sorted(counts, key=lambda t: -counts[t])
-
-
-def select(pool, terms, a):
-    """Best matches first, then the most-starred that match a word (famous projects describe themselves vaguely)."""
-    scored = rank(pool, terms, a.small, a.need)
-    k = min(a.limit + a.names, len(scored))
-    share = k // TUNE["starred"] if TUNE["starred"] else 0
-    head = scored[: k - share]
-    starred = sorted((s for s in scored[k - share:] if s[1] > 0), key=lambda s: -s[2]["stargazerCount"])[:share]
-    return [n for _, _, n in head + starred]
-
-
-def render(shown, limit):
-    """Full lines for the first `limit`, then names and stars only."""
-    out = ["rank. owner/name | stars | language | licence | last push | description | topics"]
-    for i, n in enumerate(shown[:limit], 1):
-        topics_n = ", ".join(topic_names(n)[:2])
-        desc = re.sub(r"\s+", " ", n.get("description") or "")[:70]
-        out.append(f"{i}. {n['nameWithOwner']} | {stars(n['stargazerCount'])} | {(n.get('primaryLanguage') or {}).get('name', '-')}"
-                   f" | {(n.get('licenseInfo') or {}).get('spdxId') or '-'} | {(n.get('pushedAt') or '-')[:7]} | {desc} | {topics_n}")
-    rest = shown[limit:]
-    if rest:
-        out.append(f"More matches, name and stars only ({limit + 1}-{len(shown)}):")
-        out += ["; ".join(f"{n['nameWithOwner']} {stars(n['stargazerCount'])}" for n in rest[j:j + 10])
-                for j in range(0, len(rest), 10)]
-    return "\n".join(out)
-
-
-def main():
-    a = parser().parse_args()
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # emoji on Windows consoles
+def main() -> None:
+    """Searches, ranks and prints the list."""
+    args = parser().parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # descriptions carry emoji; Windows consoles don't
     if not GH:
         sys.exit("The GitHub CLI is needed: install it from https://cli.github.com and run `gh auth login`.")
-    if not a.language:
-        a.language = next((LANGUAGES[t] for t in re.findall(r"[\w+#]+", a.need.lower()) if t in LANGUAGES), None)
-    terms = extract_terms(a.need)
-    pool, searches, searched = collect(a, terms)
-    shown = select(pool, terms, a)
-    print(f"Need: {a.need}\n{len(pool)} repositories from {searches} GitHub searches (topics: {', '.join(searched) or 'none'}).")
-    print(render(shown, a.limit))
+    if not args.language:
+        args.language = next((LANGUAGES[t] for t in re.findall(r"[\w+#]+", args.need.lower()) if t in LANGUAGES), None)
+    terms = extract_terms(args.need)
+    try:
+        pool, searches, searched = collect(args, terms)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    print(f"Need: {args.need}\n{len(pool)} repositories from {searches} GitHub searches "
+          f"(topics: {', '.join(searched) or 'none'}).")
+    print(render(select(pool, terms, args), args.limit))
 
 
 if __name__ == "__main__":

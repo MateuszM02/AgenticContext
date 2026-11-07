@@ -13,4 +13,6 @@ AppForge's memory: the live store, plus a preserved copy of the engine code. Not
   `powershell -NoProfile -Command "[Environment]::SetEnvironmentVariable('APPFORGE_MEMORY_DIR', (Join-Path $env:USERPROFILE 'Pulpit\MateuszM02\claude-global\memory-engine\store'), 'User')"`
 - `memory_write`, `memory_recall` and `memory_feedback` change files here (recall raises strength), so commit the store from time to time.
 - `appforge memory path` prints the folder AppForge is using. If it shows `%LOCALAPPDATA%\AppForge\memory`, the variable is missing in that process.
+- Each AppForge start rewrites the timestamp line in `INDEX.md`. When that is the only change, there is nothing to commit.
+- After committing store changes, run `py local/build-plugin.py` so the memory-archive skill picks them up.
 - Pull before writing on another machine: two machines writing between commits can conflict in `INDEX.md` and `stats.json`.

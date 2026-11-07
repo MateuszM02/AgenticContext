@@ -35,19 +35,19 @@ Prefer the narrowest row that covers where the server is needed. AppForge and Ag
 
 - Write `global-rules.md` as facts ("The user prefers…"). Hook docs warn that imperative text can trigger prompt-injection defenses.
 - Keep `chat/preferences.md` in step with it. Paste it into claude.ai profile preferences after a change, because hooks do not run in chat.
-- After changing the plugin, run `py local/build-plugin.py` and upload `dist/global-plugin.zip` on claude.ai again, unless the repo is added as a marketplace.
+- After changing the plugin or the memory store, run `py local/build-plugin.py`, commit the regenerated archive, and upload `dist/global-plugin.zip` on claude.ai again, unless the repo is added as a marketplace. The build also warns when `check-repo` or `find-repo` differ from their Agensi source.
 - `plugin.json` has no `version`, so with a marketplace each pushed commit counts as a new version.
 - Sync needs Claude Code v2.1.273 or later and runs at startup.
 
 ## Contents
 
 - `plugins/global/`: the plugin. `agents/` is an empty slot.
-- `plugins/global/skills/memory-archive/`: AppForge memories not moved into the rules, trimmed for reading.
+- `plugins/global/skills/memory-archive/`: AppForge memories not covered by the rules, generated from `memory-engine/store` by the build. Don't edit `references/` by hand.
 - `memory-engine/store/`: the live AppForge memory, its only copy, found through the `APPFORGE_MEMORY_DIR` user variable. `memory-engine/memory/` is an unmodified copy of the engine code. See its README for setup and upkeep.
-- `local/`: files the account can't carry, plus backups. Merge `settings.fragment.json` into `~/.claude/settings.json`.
+- `local/`: files the account can't carry, plus the retired `~/.claude/memory` files in `backup/`. Merge `settings.fragment.json` into `~/.claude/settings.json`.
 
 ## Known gaps
 
-- `check-repo` and `find-repo` live in the plugin because the standalone account skills sync without their `scripts/`. Their source is the repo-finder pack in MateuszM02/Agensi; copy changes from there.
+- `check-repo` and `find-repo` live in the plugin because the standalone account skills sync without their `scripts/`. Their source is the repo-finder pack in MateuszM02/Agensi; when the build warns, copy `repo-finder/skills/<name>/` from there.
 - The Agensi connector is off by default, not blocked. Desktop sessions follow its claude.ai toggle; turn it on at claude.ai/customize/connectors when needed. Terminal sessions list it as needing sign-in and load none of its tools until you connect it in `/mcp`. The Agensi project also has its own local-scope `agensi` server. Don't use `deniedMcpServers` for this: it is a hard block that needs a settings edit to undo.
 - Cloud sessions get account skills only, not the injected rules.

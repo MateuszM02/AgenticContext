@@ -46,5 +46,5 @@ These apply to every session. A project's CLAUDE.md or a direct request in the c
 
 - Project facts live in native auto memory.
 - General rules live in this file, kept in the private repo MateuszM02/claude-global at plugins/global/context/global-rules.md. A new general rule belongs there, not in auto memory.
-- Older lessons from AppForge memory are archived in the memory-archive skill. It is worth opening for work on repo_search, rerankers, the repo-finder skills, Agensi packaging, end-to-end skill tests on Haiku, or shopping research in Poland.
-- AppForge's memory_* tools are available only in projects where AppForge is enabled.
+- Lessons from AppForge memory are readable in the memory-archive skill. It is worth opening for Claude Code setup work, repo_search, rerankers, the repo-finder skills, Agensi packaging, end-to-end skill tests on Haiku, or shopping research in Poland.
+- AppForge's memory_* tools are available only in projects where AppForge is enabled. Their live store is memory-engine/store in the claude-global repo (APPFORGE_MEMORY_DIR), so a memory_write is followed by a commit there.
