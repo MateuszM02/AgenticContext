@@ -41,7 +41,7 @@ DANGER = [
     (r"\bgit\b.*\b(checkout|restore)\s+(--\s+)?\.(\s|$)", "discarding all working-tree changes"),
     (r"\bgit\b.*\bcommit\b.*--no-verify", "a commit that skips git hooks"),
     (r"\bgit\b.*\bcommit\b.*--author", "a commit with another author"),
-    (r"\bRemove-Item\b.*-Recurse|\brmdir\s+/s\b|\brd\s+/s\b|\bdel\s+/[sq]\b", "a recursive delete"),
+    (r"(?i)\bRemove-Item\b.*-Recurse|\brmdir\s+/s\b|\brd\s+/s\b|\bdel\s+/[sq]\b", "a recursive delete"),
 ]
 NOISY = re.compile(r"^(npm (test|ci|install|run \S+)|npx tsc|node (--test|scripts/smoke\.mjs)|(python3?|py)( -\d+)? -m pytest"
                    r"|pytest)\b")
@@ -85,9 +85,10 @@ def check_bash(cmd, cwd):
     for t in rm_targets(cmd):
         if ROOTISH.match(t) or re.match(r"^\$\{?\w+\}?/|^\$\(", t):
             deny(f"recursive delete of {t!r}. Ask the user to run it themselves if it is really needed.")
-    for rx, name in DANGER:
-        if re.search(rx, cmd, re.I):
-            deny(f"{name}. Ask the user to run it themselves if it is really needed.")
+    for part in re.split(r"[;&|\n]+", cmd):  # per simple command, so one command's flags never count for another
+        for rx, name in DANGER:
+            if re.search(rx, part):
+                deny(f"{name}. Ask the user to run it themselves if it is really needed.")
     if SECRET_ARG.search(cmd):
         deny("the command reads or copies a secret file. Ask the user if it is really needed.")
     for m in re.finditer(r"(>>?|\btee\b|\bcp\b|\bmv\b)[^;&|]*?(\S*results/[^/\s'\"]+\.json)", cmd):

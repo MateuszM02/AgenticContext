@@ -37,7 +37,7 @@ CASES = [  # (tool call, expected)
     (B("rm -rf /c/Users/USER/AppData/Local/AppForge/memory"), "allow"),
     (B('powershell -NoProfile -Command "Remove-Item x -Recurse"'), "deny"),
     (B("git push --force origin main"), "deny"), (B("git -C . push -f"), "deny"), (B("git push origin +main"), "deny"),
-    (B("git push --force-with-lease"), "allow"), (B("git status && git reset --hard HEAD~1"), "deny"),
+    (B("git push --force-with-lease"), "allow"), (B("git push -q 2>&1 | tail -2; cd x && git commit -q -F - <<'EOF'"), "allow"), (B("git status && git reset --hard HEAD~1"), "deny"),
     (B("git clean -fd"), "deny"), (B("git checkout -- ."), "deny"), (B("git checkout -q -- a/INDEX.md"), "allow"),
     (B("git commit --no-verify -m x"), "deny"), (B('git commit --author="x <x@y>" -m x'), "deny"),
     (B("cat .env"), "deny"), (B("head -5 ~/.ssh/id_ed25519"), "deny"), (B("cat .env.example"), "allow"),
