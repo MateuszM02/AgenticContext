@@ -43,7 +43,7 @@ Prefer the narrowest row that covers where the server is needed. AppForge and Ag
 
 - `plugins/global/`: the plugin. `agents/` is an empty slot.
 - `plugins/global/skills/memory-archive/`: AppForge memories not moved into the rules, trimmed for reading.
-- `memory-engine/`: unmodified copy of AppForge's memory code and full store. See its README.
+- `memory-engine/store/`: the live AppForge memory, its only copy, found through the `APPFORGE_MEMORY_DIR` user variable. `memory-engine/memory/` is an unmodified copy of the engine code. See its README for setup and upkeep.
 - `local/`: files the account can't carry, plus backups. Merge `settings.fragment.json` into `~/.claude/settings.json`.
 
 ## Known gaps
