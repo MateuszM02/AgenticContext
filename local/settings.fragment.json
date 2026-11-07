@@ -9,5 +9,6 @@
     "anthropic-skills:morning": "name-only",
     "anthropic-skills:check-repo": "off",
     "anthropic-skills:find-repo": "off"
-  }
+  },
+  "deniedMcpServers": [{ "serverName": "claude.ai Agensi" }]
 }

@@ -34,5 +34,6 @@ Check top to bottom and use the first row that fits.
 
 ## Known gaps
 
-- The account copies of `check-repo` and `find-repo` sync without their `scripts/`, so the local copies in `~/.claude/skills/` must stay. The fragment hides the account copies in Claude Code.
+- `check-repo` and `find-repo` live in the plugin because the standalone account skills sync without their `scripts/`. Their source is the repo-finder pack in MateuszM02/Agensi; copy changes from there.
+- The terminal fetches claude.ai connectors itself, so turning Agensi off on claude.ai doesn't reach it. `deniedMcpServers` in the fragment blocks it there. The Agensi project has its own local-scope `agensi` server.
 - Cloud sessions get account skills only, not the injected rules.
