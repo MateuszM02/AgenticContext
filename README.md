@@ -35,7 +35,7 @@ Prefer the narrowest row that covers where the server is needed. AppForge and Ag
 
 - Write `global-rules.md` as facts ("The user prefers…"). Hook docs warn that imperative text can trigger prompt-injection defenses.
 - Keep `chat/preferences.md` in step with it. Paste it into claude.ai profile preferences after a change, because hooks do not run in chat.
-- After changing the plugin or the memory store, run `py local/build-plugin.py`, commit the regenerated archive, and upload `dist/global-plugin.zip` on claude.ai again, unless the repo is added as a marketplace. The build also warns when `check-repo` or `find-repo` differ from their Agensi source.
+- After changing the plugin or the memory store, run `py local/build-plugin.py --open`, commit the regenerated archive, and drag the selected `dist/global-plugin.zip` onto the claude.ai plugins page it opens. claude.ai has no upload API for personal plugins (the Plugins API is Enterprise-only and read-mostly), so this step stays manual unless the repo is connected as a synced marketplace. The build also warns when `check-repo` or `find-repo` differ from their Agensi source.
 - `plugin.json` has no `version`, so with a marketplace each pushed commit counts as a new version.
 - Sync needs Claude Code v2.1.273 or later and runs at startup.
 

@@ -4,11 +4,17 @@
    starter entries and preferences, which global-rules.md already covers.
 2. Warns when check-repo or find-repo differ from their source in the Agensi repo (../Agensi or AGENSI_DIR).
 3. Writes dist/global-plugin.zip with the manifest at the zip root.
+
+With --open it also opens the claude.ai plugins page and shows the zip in Explorer, ready to drag in. claude.ai has no
+upload API for personal plugins, so that last step stays manual.
 """
 import json
 import os
 import re
 import shutil
+import subprocess
+import sys
+import webbrowser
 import zipfile
 from pathlib import Path
 
@@ -64,4 +70,10 @@ def build_zip():
 
 print(f"memory-archive: {export_archive()} entries")
 check_skill_drift()
-print(build_zip())
+zip_path = build_zip()
+print(zip_path)
+if "--open" in sys.argv:
+    webbrowser.open("https://claude.ai/customize/plugins")
+    if os.name == "nt":
+        subprocess.run(["explorer", f"/select,{zip_path}"])
+    print("Upload the selected zip under My Uploads; it replaces the plugin with the same name.")
