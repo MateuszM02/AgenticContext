@@ -1,0 +1,32 @@
+# claude-global
+
+Personal Claude setup. This repo is a plugin marketplace added to the claude.ai account, so the `global` plugin syncs to Claude Code on every signed-in machine.
+
+## Where things go
+
+Check top to bottom and use the first row that fits.
+
+| # | Layer | Holds | Home | Budget |
+|---|---|---|---|---|
+| 1 | Deterministic | Must happen every time, needs no reasoning | `plugins/global/hooks/` | No context unless the hook outputs text |
+| 2 | Always-on rules | General rules for every session | `plugins/global/context/global-rules.md` | 6,000 characters (hook cap 10,000) |
+| 3 | On-demand knowledge | Workflows and reference material | Account skill if it must reach chat, otherwise `plugins/global/skills/` | Description under 300 characters, SKILL.md is a router |
+| 4 | Isolated work | Noisy search, log reading, review | `plugins/global/agents/`, model pinned | Returns a summary only |
+| 5 | Machine facts | Shell and PATH quirks | `~/.claude/CLAUDE.md`, from `local/machine-CLAUDE.md` | 15 lines |
+| 6 | Machine settings | Model, effort, skill visibility | `~/.claude/settings.json` (plugins can't set these) | |
+| 7 | Project | Commands, path-scoped rules, project MCP | Repo `CLAUDE.md` from `local/project-CLAUDE.template.md`, `.claude/rules/`, local-scope MCP | 60 lines, must have a verify command |
+| 8 | Learned project facts | What Claude picks up while working | Native auto memory | First 200 lines load |
+
+## Rules for editing
+
+- Write `global-rules.md` as facts ("The user prefers…"). Hook docs warn that imperative text can trigger prompt-injection defenses.
+- Keep `chat/preferences.md` in step with it. Paste it into claude.ai profile preferences after a change, because hooks do not run in chat.
+- `plugin.json` has no `version`, so each pushed commit counts as a new version.
+- Sync needs Claude Code v2.1.273 or later and runs at startup.
+
+## Contents
+
+- `plugins/global/`: the plugin. `agents/` is an empty slot.
+- `plugins/global/skills/memory-archive/`: AppForge memories not moved into the rules, trimmed for reading.
+- `memory-engine/`: unmodified copy of AppForge's memory code and full store. See its README.
+- `local/`: files the account can't carry, plus backups.

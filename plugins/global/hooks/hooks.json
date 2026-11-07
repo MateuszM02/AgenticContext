@@ -1,0 +1,18 @@
+{
+  "description": "Injects the global rules. Skips resume, where they are already in the transcript.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/inject-rules.js"],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
