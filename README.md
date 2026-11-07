@@ -29,4 +29,9 @@ Check top to bottom and use the first row that fits.
 - `plugins/global/`: the plugin. `agents/` is an empty slot.
 - `plugins/global/skills/memory-archive/`: AppForge memories not moved into the rules, trimmed for reading.
 - `memory-engine/`: unmodified copy of AppForge's memory code and full store. See its README.
-- `local/`: files the account can't carry, plus backups.
+- `local/`: files the account can't carry, plus backups. Merge `settings.fragment.json` into `~/.claude/settings.json`.
+
+## Known gaps
+
+- The account copies of `check-repo` and `find-repo` sync without their `scripts/`, so the local copies in `~/.claude/skills/` must stay. The fragment hides the account copies in Claude Code.
+- Cloud sessions get account skills only, not the injected rules.
