@@ -21,7 +21,8 @@ Check top to bottom and use the first row that fits.
 
 - Write `global-rules.md` as facts ("The user prefers…"). Hook docs warn that imperative text can trigger prompt-injection defenses.
 - Keep `chat/preferences.md` in step with it. Paste it into claude.ai profile preferences after a change, because hooks do not run in chat.
-- `plugin.json` has no `version`, so each pushed commit counts as a new version.
+- After changing the plugin, run `py local/build-plugin.py` and upload `dist/global-plugin.zip` on claude.ai again, unless the repo is added as a marketplace.
+- `plugin.json` has no `version`, so with a marketplace each pushed commit counts as a new version.
 - Sync needs Claude Code v2.1.273 or later and runs at startup.
 
 ## Contents
