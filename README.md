@@ -49,5 +49,5 @@ Prefer the narrowest row that covers where the server is needed. AppForge and Ag
 ## Known gaps
 
 - `check-repo` and `find-repo` live in the plugin because the standalone account skills sync without their `scripts/`. Their source is the repo-finder pack in MateuszM02/Agensi; copy changes from there.
-- The terminal fetches claude.ai connectors itself, so turning Agensi off on claude.ai doesn't reach it. `deniedMcpServers` in the fragment blocks it there. The Agensi project has its own local-scope `agensi` server.
+- The Agensi connector is off by default, not blocked. Desktop sessions follow its claude.ai toggle; turn it on at claude.ai/customize/connectors when needed. Terminal sessions list it as needing sign-in and load none of its tools until you connect it in `/mcp`. The Agensi project also has its own local-scope `agensi` server. Don't use `deniedMcpServers` for this: it is a hard block that needs a settings edit to undo.
 - Cloud sessions get account skills only, not the injected rules.

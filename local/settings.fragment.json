@@ -23,6 +23,5 @@
     "artifact-design": "name-only",
     "artifact-diagramming": "name-only",
     "artifact-capabilities": "name-only"
-  },
-  "deniedMcpServers": [{ "serverName": "claude.ai Agensi" }]
+  }
 }
