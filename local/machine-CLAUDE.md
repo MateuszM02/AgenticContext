@@ -1,6 +1,6 @@
 # This machine
 
-- Windows 11. Default shell is Windows PowerShell 5.1; Git Bash is also available.
+- Windows 11. Claude's shell tool is Git Bash; the PowerShell tool is off. For cmdlets, run `powershell -NoProfile -Command "..."` (Windows PowerShell 5.1).
 - `rg`, `jq`, `uv`, `pwsh`, `prettier` and `ruff` are not on PATH.
 - `python` is 3.14 from msys64. `py` is the Windows launcher, 3.11.
 - The console code page is not UTF-8. Set `PYTHONIOENCODING=utf-8` when Python reads or prints non-ASCII text.
