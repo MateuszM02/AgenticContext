@@ -1,7 +1,13 @@
 {
   "enableArtifact": false,
-  "env": { "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0" },
-  "permissions": { "deny": ["ScheduleWakeup"] },
+  "env": {
+    "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0"
+  },
+  "permissions": {
+    "deny": [
+      "ScheduleWakeup"
+    ]
+  },
   "skillOverrides": {
     "anthropic-skills:docx": "name-only",
     "anthropic-skills:xlsx": "name-only",
@@ -23,5 +29,33 @@
     "artifact-design": "name-only",
     "artifact-diagramming": "name-only",
     "artifact-capabilities": "name-only"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Monitor|Read|Edit|Write|MultiEdit|NotebookEdit|mcp__.*(write|edit|create|push|update|send|post).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$HOME/Pulpit/MateuszM02/claude-global/local/hooks/pretool.py\"",
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.*appforge.*__memory_(write|update|forget)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$HOME/Pulpit/MateuszM02/claude-global/local/hooks/memory_commit.py\"",
+            "timeout": 30,
+            "async": true
+          }
+        ]
+      }
+    ]
   }
 }

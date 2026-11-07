@@ -8,7 +8,7 @@ Check top to bottom and use the first row that fits.
 
 | # | Layer | Holds | Home | Budget |
 |---|---|---|---|---|
-| 1 | Deterministic | Must happen every time, needs no reasoning | `plugins/global/hooks/` | No context unless the hook outputs text |
+| 1 | Deterministic | Must happen every time, needs no reasoning | `local/hooks/` via user settings while they change, `plugins/global/hooks/` once stable; repo rules in the repo's `.claude/settings.json` | No context unless the hook outputs text |
 | 2 | Always-on rules | General rules for every session | `plugins/global/context/global-rules.md` | 6,000 characters (hook cap 10,000) |
 | 3 | On-demand knowledge | Workflows and reference material | Account skill if it must reach chat, otherwise `plugins/global/skills/` | Description under 300 characters, SKILL.md is a router |
 | 4 | Isolated work | Noisy search, log reading, review | `plugins/global/agents/`, model pinned | Returns a summary only |
@@ -45,6 +45,10 @@ Prefer the narrowest row that covers where the server is needed. AppForge and Ag
 - `plugins/global/skills/memory-archive/`: AppForge memories not covered by the rules, generated from `memory-engine/store` by the build. Don't edit `references/` by hand.
 - `memory-engine/store/`: the live AppForge memory, its only copy, found through the `APPFORGE_MEMORY_DIR` user variable. `memory-engine/memory/` is an unmodified copy of the engine code. See its README for setup and upkeep.
 - `local/`: files the account can't carry, plus the retired `~/.claude/memory` files in `backup/`. Merge `settings.fragment.json` into `~/.claude/settings.json`.
+- `local/hooks/`: user-level hooks, registered by `settings.fragment.json` (they need `python` on PATH). Test them with `python -I local/hooks/test_hooks.py` after any change.
+  - `pretool.py` (PreToolUse): denies secrets in writes, commands, MCP writes and pending commits or pushes; reads of secret files; recursive deletes of roots, home or variable paths; force push, `reset --hard`, `clean -f`, discarding all changes; commits with `--no-verify`, `--author` or another email; overwriting benchmark `results/*.json`. It fails closed (`onFailure: block`), so a broken script blocks every tool call until fixed. It also reroutes known noisy test and build commands through `quiet.py`, which prints a summary and keeps the full log in `%TEMP%/claude-logs`; adding `# raw` to a command skips that.
+  - `memory_commit.py` (PostToolUse, async): commits the memory store after each AppForge `memory_write`, `memory_update` or `memory_forget`. It never pushes.
+- `reports/`, `research_notes/`: the research behind the hooks.
 
 ## Known gaps
 

@@ -1,0 +1,30 @@
+"""Runs a command through bash, keeps the full log on disk and prints only a summary. Keeps the exit code.
+
+On success: the last 10 lines. On failure: up to 40 lines that look like errors, then the last 20 lines.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+cmd = sys.argv[1]
+r = subprocess.run(["bash", "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+text = r.stdout.decode("utf-8", errors="replace")
+lines = text.splitlines()
+log_dir = os.path.join(tempfile.gettempdir(), "claude-logs")
+os.makedirs(log_dir, exist_ok=True)
+log = os.path.join(log_dir, time.strftime("%Y%m%d-%H%M%S-") + re.sub(r"\W+", "_", cmd)[:40] + ".log")
+with open(log, "w", encoding="utf-8") as f:
+    f.write(text)
+
+if r.returncode == 0:
+    shown = lines[-10:]
+else:
+    errors = [l for l in lines[:-20] if re.search(r"error|fail|✖|not ok|assert|traceback|exception", l, re.I)]
+    shown = errors[:40] + (["..."] if errors else []) + lines[-20:]
+out = "\n".join(shown) + (f"\n[quiet] exit {r.returncode}, {len(lines)} lines, full log: {log.replace(os.sep, '/')}"
+                          " (append '# raw' to the command for the full output)\n")
+sys.stdout.buffer.write(out.encode("utf-8"))
+sys.exit(r.returncode)

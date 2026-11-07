@@ -1,0 +1,101 @@
+"""Checks pretool.py, quiet.py and memory_commit.py on fixed cases. Run: python -I local/hooks/test_hooks.py"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOKEN = "ghp_" + "a1B2" * 9  # built at run time so this file holds no token-shaped literal
+tmp = tempfile.mkdtemp()
+bench = os.path.join(tmp, "llm-local-benchmark")
+os.makedirs(os.path.join(bench, "results"))
+open(os.path.join(bench, "results", "r1.json"), "w").close()
+
+
+def git_repo(name, email, extra=None):
+    d = os.path.join(tmp, name)
+    os.makedirs(d)
+    for a in (["init", "-q"], ["config", "user.email", email], ["config", "user.name", "t"],
+              ["commit", "-q", "--allow-empty", "-m", "init"]):
+        subprocess.run(["git", "-C", d, *a], check=True)
+    if extra:
+        with open(os.path.join(d, "new.txt"), "w") as f:
+            f.write(extra)
+    return d
+
+
+ok_repo = git_repo("ok", "mat.maz.opole@gmail.com")
+bad_email = git_repo("bad", "someone@example.com")
+leaky = git_repo("leaky", "mat.maz.opole@gmail.com", f"token = {TOKEN}\n")
+
+B = lambda cmd, cwd=tmp: ("Bash", {"command": cmd}, cwd)
+CASES = [  # (tool call, expected)
+    (B("rm -rf ~"), "deny"), (B('rm -rf "$X/"'), "deny"), (B("rm -rf /c/Users/USER"), "deny"), (B("rm -rf C:/"), "deny"),
+    (B("rm -fr /"), "deny"), (B("bash -c 'rm -rf ~/'"), "deny"), (B('rm -rf "$(cygpath -u C:/)"'), "deny"),
+    (B("rm -rf build/"), "allow"), (B('rm -rf "/tmp/tmp.abc"'), "allow"), (B("rm notes.txt"), "allow"),
+    (B("rm -rf /c/Users/USER/AppData/Local/AppForge/memory"), "allow"),
+    (B('powershell -NoProfile -Command "Remove-Item x -Recurse"'), "deny"),
+    (B("git push --force origin main"), "deny"), (B("git -C . push -f"), "deny"), (B("git push origin +main"), "deny"),
+    (B("git push --force-with-lease"), "allow"), (B("git status && git reset --hard HEAD~1"), "deny"),
+    (B("git clean -fd"), "deny"), (B("git checkout -- ."), "deny"), (B("git checkout -q -- a/INDEX.md"), "allow"),
+    (B("git commit --no-verify -m x"), "deny"), (B('git commit --author="x <x@y>" -m x'), "deny"),
+    (B("cat .env"), "deny"), (B("head -5 ~/.ssh/id_ed25519"), "deny"), (B("cat .env.example"), "allow"),
+    (B("cp .env.example .env.sample"), "allow"), (B("echo .env >> .gitignore"), "allow"),
+    (B("type github-recovery-codes.txt"), "deny"), (B(f"curl -H 'Authorization: {TOKEN}' x"), "deny"),
+    (B("python run.py > results/r1.json", bench), "deny"), (B("python run.py > results/r2.json", bench), "allow"),
+    (B("git commit -m ok", ok_repo), "allow"), (B("git commit -m x", bad_email), "deny"),
+    (B("git add -A && git commit -m x", leaky), "deny"),
+    (("Read", {"file_path": "C:\\proj\\.env.local"}, tmp), "deny"), (("Read", {"file_path": "C:/proj/.env.example"}, tmp), "allow"),
+    (("Read", {"file_path": os.path.expanduser("~/.ssh/config")}, tmp), "deny"),
+    (("Write", {"file_path": os.path.join(bench, "results", "r1.json"), "content": "{}"}, tmp), "deny"),
+    (("Write", {"file_path": os.path.join(bench, "results", "r2.json"), "content": "{}"}, tmp), "allow"),
+    (("Edit", {"file_path": "C:/p/a.py", "old_string": "x", "new_string": f"k='{TOKEN}'"}, tmp), "deny"),
+    (("Write", {"file_path": "C:/p/a.py", "content": "print(1)"}, tmp), "allow"),
+    (("mcp__appforge__memory_write", {"title": "t", "body": TOKEN}, tmp), "deny"),
+    (("mcp__appforge__memory_recall", {"query": TOKEN}, tmp), "allow"),
+    (B("npm test"), "rewrite"), (B("cd /c/x && npm run build"), "rewrite"), (B("npx tsc --noEmit"), "rewrite"),
+    (B("py -m pytest -q"), "rewrite"), (B("npm test # raw"), "allow"), (B("npm test | tail -5"), "allow"),
+    (B("npm view x version"), "allow"), (B("git status"), "allow"),
+]
+
+
+def run(tool, ti, cwd):
+    data = json.dumps({"tool_name": tool, "tool_input": ti, "cwd": cwd}).encode()
+    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "pretool.py")], input=data, capture_output=True)
+    if r.returncode:
+        return f"exit {r.returncode}: {r.stderr.decode(errors='replace').strip()}"
+    out = json.loads(r.stdout or b"{}").get("hookSpecificOutput", {})
+    return "deny" if out.get("permissionDecision") == "deny" else "rewrite" if "updatedInput" in out else "allow"
+
+
+fails = [(c, exp, got) for c, exp in CASES if (got := run(*c)) != exp]
+for c, exp, got in fails:
+    print(f"FAIL {c[0]} {json.dumps(c[1])[:90]}: expected {exp}, got {got}")
+
+# quiet.py keeps the exit code and shortens the output
+q = subprocess.run([sys.executable, "-I", os.path.join(HERE, "quiet.py"), "seq 1 500; echo 'Error: boom'; exit 3"],
+                   capture_output=True, text=True)
+quiet_ok = q.returncode == 3 and "Error: boom" in q.stdout and len(q.stdout.splitlines()) <= 25
+if not quiet_ok:
+    print(f"FAIL quiet.py: exit {q.returncode}, {len(q.stdout.splitlines())} lines")
+
+# memory_commit.py commits only the store folder of the repo it is pointed at
+store_repo = git_repo("store", "mat.maz.opole@gmail.com")
+store = os.path.join(store_repo, "memory-engine", "store")
+os.makedirs(store)
+for name, path in (("m.md", store), ("other.txt", store_repo)):
+    with open(os.path.join(path, name), "w") as f:
+        f.write("x\n")
+event = json.dumps({"tool_name": "mcp__appforge__memory_write", "tool_input": {"title": "A lesson"}}).encode()
+subprocess.run([sys.executable, "-I", os.path.join(HERE, "memory_commit.py")], input=event,
+               env=dict(os.environ, APPFORGE_MEMORY_DIR=store), check=True)
+log = subprocess.run(["git", "-C", store_repo, "log", "-1", "--name-only", "--format=%s"], capture_output=True, text=True).stdout
+mem_ok = log.split() == ["Memory:", "write", "A", "lesson", "memory-engine/store/m.md"]
+if not mem_ok:
+    print(f"FAIL memory_commit.py: {log!r}")
+
+subprocess.run(["rm", "-rf", tmp])
+total = len(CASES) + 2
+print(f"{total - len(fails) - (not quiet_ok) - (not mem_ok)}/{total} passed")
+sys.exit(1 if fails or not quiet_ok or not mem_ok else 0)
