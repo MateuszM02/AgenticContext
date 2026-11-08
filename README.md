@@ -14,7 +14,7 @@ winget install -e --id Git.Git; winget install -e --id GitHub.cli; $env:Path = [
 
 - regenerates the memory-archive skill from `memory-engine/store`;
 - sets the user variables `CLAUDE_GLOBAL_DIR` (this folder) and `APPFORGE_MEMORY_DIR` (the memory store);
-- installs the pinned npm tools (rulesync, the language servers) into `node_modules/`, RTK (Apache-2.0 edition) into `~/.local/bin`, and launchers for the two language servers next to it;
+- installs the pinned npm tools (rulesync, the language servers) into `node_modules/`; RTK (Apache-2.0 edition), Trivy and Opengrep into `~/.local/bin`; Opengrep's rules into `~/.cache/claude-global/opengrep-rules`; and launchers in `~/.local/bin` for the two language servers and `security-scan`;
 - runs [rulesync](https://github.com/dyoshikawa/rulesync) to write rules, skills, MCP servers and hooks for each agent in `rulesync.jsonc`;
 - merges `claude/settings.json` into `~/.claude/settings.json` and installs the Claude Code plugins it enables.
 
@@ -36,6 +36,7 @@ To update a machine, rerun `install.ps1` (or `python install.py` after `git pull
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
 | `memory-engine/` | The live AppForge memory store and a copy of its engine; see its README | |
 | `package.json`, `package-lock.json`, `deps.json` | Exact versions of the outside tools, and the names and checksums of their backup copies | |
+| `scripts/scan.py` | The `security-scan` command (see Security scan) | |
 | `scripts/update_deps.py` | Moves the pins to newer versions, tests them and publishes the backups (see Dependencies) | |
 | `scripts/build_archive.py` | Regenerates `.rulesync/skills/memory-archive/references/` (don't edit those by hand) and warns when check-repo or find-repo differ from their Agensi source | |
 | `local/project-CLAUDE.template.md` | Template for a project's `CLAUDE.md` | |
@@ -59,6 +60,10 @@ Test after any change: `python -I hooks/test_hooks.py`.
 
 The `typescript-lsp` and `pyright-lsp` plugins from `claude-plugins-official` give Claude go-to-definition and references. Their servers run from `node_modules/` through the launchers in `~/.local/bin`. TypeScript stays on major version 5, because TypeScript 7 has no `tsserver` for the language server to use.
 
+## Security scan
+
+`security-scan [PATH] [--all]` checks a folder without any LLM: Trivy for vulnerable dependencies (from lockfiles), secrets and misconfigurations, then Opengrep for risky code patterns. By default Opengrep shows only ERROR-level rules; `--all` adds WARNING, which is mostly audit-level noise. `node_modules` is skipped. It exits 1 when anything is found and 2 when a scanner fails. Expect false positives from Opengrep, such as `subprocess.run` with a fixed argument list.
+
 ## Dependencies
 
 | Tool | Source | Licence |
@@ -66,12 +71,15 @@ The `typescript-lsp` and `pyright-lsp` plugins from `claude-plugins-official` gi
 | rulesync | npm, pinned in `package-lock.json` | MIT |
 | typescript-language-server, TypeScript, pyright | npm, pinned in `package-lock.json` | MIT, Apache-2.0, MIT |
 | RTK, Apache-2.0 edition | GitHub release of rtk-ai/rtk, pinned in `deps.json` | Apache-2.0 |
+| Trivy | GitHub release of aquasecurity/trivy, pinned in `deps.json` | Apache-2.0 |
+| Opengrep | GitHub release of opengrep/opengrep, pinned in `deps.json` | LGPL-2.1 |
+| opengrep-rules (bash, dockerfile, javascript, python, typescript) | opengrep/opengrep-rules at the commit in `deps.json` | LGPL-2.1 with Commons Clause (no selling) |
 | typescript-lsp, pyright-lsp | anthropics/claude-plugins-official | Anthropic |
 | hippo-memory | copied into `memory-engine/memory/upstream` | MIT |
 
-Every pinned file also lives on this repo's private [`deps` release](https://github.com/MateuszM02/claude-global/releases/tag/deps): a zip of `node_modules/` named after the lockfile's hash, and the RTK zip. `install.py` uses them when npm or the RTK release can't be reached, after checking them against `deps.json`, so a deleted or private upstream doesn't stop a new install.
+Every pinned file also lives on this repo's private [`deps` release](https://github.com/MateuszM02/claude-global/releases/tag/deps): a zip of `node_modules/` named after the lockfile's hash, the three tool binaries and the rule YAML. Tool downloads are checked against the SHA-256 digest GitHub records for each release file. `install.py` uses the backups when npm, a release or the rules repo can't be reached, after checking them against `deps.json`, so a deleted or private upstream doesn't stop a new install.
 
-To update: `python scripts/update_deps.py` takes the newest versions (TypeScript within major 5), keeps the current pin for anything it can't fetch, runs the hook tests, a sandbox install and a start-up check of both language servers, restores the old pins if any of that fails, and otherwise uploads the new backups and rewrites `deps.json`. Then commit `package.json`, `package-lock.json` and `deps.json`, and run `python install.py`. `--keep` only re-tests and re-publishes the current pins. Old backups stay on the release, so older commits still install.
+To update: `python scripts/update_deps.py` takes the newest versions (TypeScript within major 5), keeps the current pin for anything it can't fetch, runs the hook tests, a sandbox install, a start-up check of both language servers and a `security-scan` of a planted AWS key and `shell=True` call with the new tools and rules, restores the old pins if any of that fails, and otherwise uploads the new backups and rewrites `deps.json`. Then commit `package.json`, `package-lock.json` and `deps.json`, and run `python install.py`. `--keep` only re-tests and re-publishes the current pins. Old backups stay on the release, so older commits still install.
 
 ## Known gaps
 

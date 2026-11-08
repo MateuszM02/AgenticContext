@@ -2,12 +2,13 @@
 
 1. Regenerates the memory-archive skill from memory-engine/store.
 2. Installs the pinned npm tools (package-lock.json) into node_modules/.
-3. Sets CLAUDE_GLOBAL_DIR and APPFORGE_MEMORY_DIR (user environment and Claude Code settings), installs RTK and puts
-   launchers for the two language servers in ~/.local/bin.
+3. Sets CLAUDE_GLOBAL_DIR and APPFORGE_MEMORY_DIR (user environment and Claude Code settings); installs RTK, Trivy
+   and Opengrep into ~/.local/bin, Opengrep's rules into ~/.cache/claude-global, and launchers there for the two
+   language servers and `security-scan` (scripts/scan.py).
 4. Runs rulesync, which writes rules, skills, MCP servers and hooks for every target in rulesync.jsonc.
 5. Merges claude/settings.json into ~/.claude/settings.json and installs the Claude Code plugins it enables.
 
-If npm or the RTK release can't be fetched, the copies on this repo's `deps` release are used instead (deps.json holds
+If npm, a tool release or the rules can't be fetched, the copies on this repo's `deps` release are used instead (deps.json holds
 their names and checksums; scripts/update_deps.py refreshes them).
 `--home DIR` writes the config into DIR instead of the real home and skips step 3 and plugin installs (for tests).
 Needs Node 22.22+, Python 3.10+, git and a signed-in GitHub CLI; install.ps1 sets these up on Windows.
@@ -25,6 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 BACKUP_REPO = "MateuszM02/claude-global"
+RULES = Path.home() / ".cache" / "claude-global" / "opengrep-rules"
 SERVERS = {"typescript-language-server": "typescript-language-server", "pyright-langserver": "pyright"}  # command: package
 
 
@@ -98,34 +100,70 @@ def user_bin():
     return bin_dir
 
 
-def link_servers(bin_dir):
+def launcher(bin_dir, command, program, script):
+    """Writes ~/.local/bin/<command> that runs `program script args...`."""
+    if os.name == "nt":
+        (bin_dir / f"{command}.cmd").write_text(f'@{program} "{script}" %*\r\n', encoding="ascii", newline="")
+    else:
+        (bin_dir / command).write_text(f'#!/bin/sh\nexec {program} "{script}" "$@"\n')
+        (bin_dir / command).chmod(0o755)
+
+
+def link_commands(bin_dir):
     for command, package in SERVERS.items():
-        target = bin_path(package, command)
-        if os.name == "nt":
-            (bin_dir / f"{command}.cmd").write_text(f'@node "{target}" %*\r\n', encoding="ascii", newline="")
-        else:
-            (bin_dir / command).write_text(f'#!/bin/sh\nexec node "{target}" "$@"\n')
-            (bin_dir / command).chmod(0o755)
+        launcher(bin_dir, command, "node", bin_path(package, command))
+    launcher(bin_dir, "security-scan", "python -I", REPO / "scripts" / "scan.py")
 
 
-def ensure_rtk(bin_dir):
-    rtk = deps()["rtk"]
-    if shutil.which("rtk") and rtk["tag"].lstrip("v") in out("rtk", "--version"):
+def ensure_tool(name, bin_dir):
+    """Installs a pinned Windows binary from deps.json: from its GitHub release, else from the deps release backup."""
+    tool = deps()["tools"][name]
+    if shutil.which(name) and tool["tag"].lstrip("v") in out(name, "--version"):
         return
     if os.name != "nt":
-        return print("note: install RTK with: curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/master/install.sh | RTK_EDITION=oss sh")
+        return print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
     with tempfile.TemporaryDirectory() as d:
         try:
-            run("gh", "release", "download", rtk["tag"], "-R", rtk["repo"], "-p", rtk["asset"], "-D", d)
-            path = Path(d) / rtk["asset"]
+            run("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", tool["asset"], "-D", d)
+            path = Path(d) / tool["asset"]
         except subprocess.CalledProcessError:
-            print("RTK release not reachable; using the backup copy from the deps release")
-            path = fetch_backup(rtk["backup"], rtk["sha256"], d)
-        if sha256(path) != rtk["sha256"]:
-            sys.exit(f"RTK checksum mismatch for {path.name}")
-        with zipfile.ZipFile(path) as z:
-            (bin_dir / "rtk.exe").write_bytes(z.read("rtk.exe"))
-    print(f"installed RTK {rtk['tag']} to {bin_dir}")
+            print(f"{name} release not reachable; using the backup copy from the deps release")
+            path = fetch_backup(tool["backup"], tool["sha256"], d)
+        if sha256(path) != tool["sha256"]:
+            sys.exit(f"{name}: checksum mismatch for {path.name}")
+        if path.suffix == ".zip":
+            with zipfile.ZipFile(path) as z:
+                (bin_dir / f"{name}.exe").write_bytes(z.read(f"{name}.exe"))
+        else:
+            shutil.copyfile(path, bin_dir / f"{name}.exe")
+    print(f"installed {name} {tool['tag']} to {bin_dir}")
+
+
+def extract_rules(zip_path, dest, dirs):
+    """Copies the rule YAML files of `dirs` from an opengrep-rules zip (with or without GitHub's top folder) to dest."""
+    shutil.rmtree(dest, ignore_errors=True)
+    with zipfile.ZipFile(zip_path) as z:
+        for name in z.namelist():
+            parts = name.split("/")
+            parts = parts[1:] if parts[0] not in dirs else parts
+            if parts[0] in dirs and name.endswith((".yaml", ".yml")) and ".test." not in name:
+                (dest / "/".join(parts)).parent.mkdir(parents=True, exist_ok=True)
+                (dest / "/".join(parts)).write_bytes(z.read(name))
+
+
+def ensure_rules(dest=RULES):
+    rules = deps()["opengrep_rules"]
+    if (dest / ".commit").is_file() and (dest / ".commit").read_text() == rules["commit"]:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "rules.zip"
+        try:
+            path.write_bytes(run("gh", "api", f"repos/{rules['repo']}/zipball/{rules['commit']}", capture_output=True).stdout)
+        except subprocess.CalledProcessError:
+            print("opengrep-rules not reachable; using the backup copy from the deps release")
+            path = fetch_backup(rules["backup"], rules["sha256"], d)
+        extract_rules(path, dest, rules["dirs"])
+    (dest / ".commit").write_text(rules["commit"])
 
 
 def rulesync_generate(home):
@@ -168,8 +206,10 @@ def main():
         set_user_env("CLAUDE_GLOBAL_DIR", str(REPO))
         set_user_env("APPFORGE_MEMORY_DIR", str(REPO / "memory-engine" / "store"))
         bin_dir = user_bin()
-        ensure_rtk(bin_dir)
-        link_servers(bin_dir)
+        for tool in deps()["tools"]:
+            ensure_tool(tool, bin_dir)
+        ensure_rules()
+        link_commands(bin_dir)
     rulesync_generate(home)
     plugins = merge_claude_settings(home)
     if not args.home and shutil.which("claude"):

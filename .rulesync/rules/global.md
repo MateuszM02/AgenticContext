@@ -26,6 +26,7 @@ These apply to every session. A project's CLAUDE.md or a direct request in the c
 
 - A change counts as done only after a runnable check passes: the build, the relevant tests, and the affected app or command.
 - A project's verify command is listed in its CLAUDE.md. Reports state what was verified and what was not.
+- `security-scan [PATH]` (Trivy and Opengrep, no LLM) is available for checking a repo for vulnerable dependencies, secrets and risky code.
 
 ## Context and tokens
 

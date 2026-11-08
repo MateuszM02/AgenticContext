@@ -1,10 +1,11 @@
 """Moves the pinned tools to their newest versions, tests them, and publishes the backup copies install.py falls back to.
 
-    python scripts/update_deps.py          # newest versions within MAJORS, then test and publish
+    python scripts/update_deps.py          # newest versions (npm within MAJORS), then test and publish
     python scripts/update_deps.py --keep   # keep the current pins; test and (re)publish their backups
 
 A version that can't be fetched keeps the current pin, so a deleted or private upstream changes nothing. If the tests
-fail, the old pins are restored. Afterwards, commit package.json, package-lock.json and deps.json.
+fail, the old pins are restored and nothing is published. Afterwards, commit package.json, package-lock.json and
+deps.json, then run install.py.
 """
 import argparse
 import json
@@ -18,11 +19,16 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from install import BACKUP_REPO, SERVERS, bin_path, ensure_node_modules, out, run, sha256  # noqa: E402
+from install import BACKUP_REPO, SERVERS, bin_path, ensure_node_modules, extract_rules, out, run, sha256  # noqa: E402
 
 RELEASE = "deps"
 MAJORS = {"rulesync": None, "typescript-language-server": None, "typescript": "5", "pyright": None}  # TS 7 has no tsserver
-RTK_REPO, RTK_ASSET = "rtk-ai/rtk", "rtk-oss-x86_64-pc-windows-msvc.zip"
+TOOLS = {  # name: (repo, Windows asset, with {v} for the version)
+    "rtk": ("rtk-ai/rtk", "rtk-oss-x86_64-pc-windows-msvc.zip"),
+    "trivy": ("aquasecurity/trivy", "trivy_{v}_windows-64bit.zip"),
+    "opengrep": ("opengrep/opengrep", "opengrep_windows_x86.exe"),
+}
+RULES_REPO, RULE_DIRS = "opengrep/opengrep-rules", ["bash", "dockerfile", "javascript", "python", "typescript"]
 
 
 def newest_npm():
@@ -47,19 +53,38 @@ def newest_npm():
         print("npm install failed; keeping the current pins")
 
 
-def fetch_rtk(tag, folder, current):
-    """Downloads RTK `tag` (newest when None); returns its deps.json entry and file, or the current entry and None."""
+def fetch_tool(name, tag, folder, current):
+    """Downloads `name` at `tag` (newest when None), checked against GitHub's digest; returns (entry, file) or (current, None)."""
+    repo, pattern = TOOLS[name]
     try:
-        tag = tag or out("gh", "release", "view", "-R", RTK_REPO, "--json", "tagName", "--jq", ".tagName")
-        run("gh", "release", "download", tag, "-R", RTK_REPO, "-p", RTK_ASSET, "-p", "checksums.txt", "-D", folder, "--clobber")
+        tag = tag or out("gh", "release", "view", "-R", repo, "--json", "tagName", "--jq", ".tagName")
+        asset = pattern.format(v=tag.lstrip("v"))
+        digest = out("gh", "api", f"repos/{repo}/releases/tags/{tag}", "--jq", f'.assets[] | select(.name=="{asset}") | .digest')
+        run("gh", "release", "download", tag, "-R", repo, "-p", asset, "-D", folder, "--clobber")
     except subprocess.CalledProcessError:
-        print(f"RTK: not reachable, keeping {current and current['tag']}")
+        print(f"{name}: not reachable, keeping {current and current['tag']}")
         return current, None
-    path = Path(folder) / RTK_ASSET
-    if f"{sha256(path)}  {RTK_ASSET}" not in (Path(folder) / "checksums.txt").read_text():
-        sys.exit(f"RTK {tag}: checksum mismatch")
-    backup = f"rtk-{tag}-oss-x86_64-pc-windows-msvc.zip"
-    return {"repo": RTK_REPO, "tag": tag, "asset": RTK_ASSET, "sha256": sha256(path), "backup": backup}, path
+    path = Path(folder) / asset
+    if digest != f"sha256:{sha256(path)}":
+        sys.exit(f"{name} {tag}: checksum mismatch")
+    entry = {"repo": repo, "tag": tag, "asset": asset, "sha256": sha256(path), "backup": f"{name}-{tag}-{asset}"}
+    return entry, path.rename(Path(folder) / entry["backup"])
+
+
+def fetch_rules(commit, folder, current):
+    """Downloads opengrep-rules at `commit` (newest when None) and repacks the RULE_DIRS YAML; returns (entry, zip)."""
+    try:
+        commit = commit or out("gh", "api", f"repos/{RULES_REPO}/commits/HEAD", "--jq", ".sha")
+        raw = Path(folder) / "rules-raw.zip"
+        raw.write_bytes(run("gh", "api", f"repos/{RULES_REPO}/zipball/{commit}", capture_output=True).stdout)
+    except subprocess.CalledProcessError:
+        print(f"opengrep-rules: not reachable, keeping {current and current['commit'][:12]}")
+        return current, None
+    tree = Path(folder) / "rules"
+    extract_rules(raw, tree, RULE_DIRS)
+    backup = Path(folder) / f"opengrep-rules-{commit[:12]}.zip"
+    deterministic_zip(tree, backup)
+    return {"repo": RULES_REPO, "commit": commit, "dirs": RULE_DIRS, "backup": backup.name, "sha256": sha256(backup)}, backup
 
 
 def answers_initialize(command, package):
@@ -85,7 +110,30 @@ def answers_initialize(command, package):
         p.kill()
 
 
-def test():
+def scan_finds_planted_problems(tool_files, rules_zip):
+    """Runs scan.py on a folder with an AWS key and a shell=True call, using the new tool files and rules if any."""
+    with tempfile.TemporaryDirectory() as d:
+        bin_dir, rules, project = Path(d, "bin"), Path(d, "rules"), Path(d, "project")
+        bin_dir.mkdir()
+        project.mkdir()
+        for name, f in tool_files.items():
+            if f.suffix == ".zip":
+                with zipfile.ZipFile(f) as z:
+                    (bin_dir / f"{name}.exe").write_bytes(z.read(f"{name}.exe"))
+            else:
+                (bin_dir / f"{name}.exe").write_bytes(f.read_bytes())
+        env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        if rules_zip:
+            extract_rules(rules_zip, rules, RULE_DIRS)
+            env["OPENGREP_RULES_DIR"] = str(rules)
+        key = "AKIA" + "Z7QW3RT5YU8IO2PA"  # built here so this file holds no key-shaped literal
+        (project / "app.py").write_text(f'import subprocess\nKEY = "{key}"\nsubprocess.call(input(), shell=True)\n')
+        r = subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "scan.py"), str(project)], env=env,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+        return r.returncode == 1 and "AWS" in r.stdout and "shell" in r.stdout.lower()
+
+
+def test(tool_files, rules_zip):
     ensure_node_modules()
     run(sys.executable, "-I", str(REPO / "hooks" / "test_hooks.py"))
     with tempfile.TemporaryDirectory() as home:
@@ -95,29 +143,28 @@ def test():
     for command, package in SERVERS.items():
         if not answers_initialize(command, package):
             sys.exit(f"{command} did not answer an LSP initialize request")
+    if not scan_finds_planted_problems(tool_files, rules_zip):
+        sys.exit("security-scan missed the planted AWS key or shell=True call")
 
 
-def zip_node_modules(path):
+def deterministic_zip(root, path, prefix=""):
     """Same files give the same zip bytes (fixed dates), so the checksum only changes with the content."""
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted((REPO / "node_modules").rglob("*")):
-            if f.is_file() and f.name != ".lock-sha256":
-                info = zipfile.ZipInfo(f.relative_to(REPO).as_posix(), (1980, 1, 1, 0, 0, 0))
+        for f in sorted(Path(root).rglob("*")):
+            if f.is_file() and f.name not in (".lock-sha256", ".commit"):
+                info = zipfile.ZipInfo(prefix + f.relative_to(root).as_posix(), (1980, 1, 1, 0, 0, 0))
                 info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
                 z.writestr(info, f.read_bytes())
 
 
-def publish(folder, rtk, rtk_file):
+def publish(folder, backups):
     lock = sha256(REPO / "package-lock.json", text=True)
     bundle = Path(folder) / f"node_modules-{lock[:12]}.zip"
-    zip_node_modules(bundle)
-    files = [bundle]
-    if rtk_file:
-        files.append(rtk_file.rename(Path(folder) / rtk["backup"]))
+    deterministic_zip(REPO / "node_modules", bundle, "node_modules/")
     if subprocess.run(["gh", "release", "view", RELEASE, "-R", BACKUP_REPO], capture_output=True).returncode:
         run("gh", "release", "create", RELEASE, "-R", BACKUP_REPO, "--title", "Dependency backups", "--notes",
             "Copies of the pinned tools that install.py falls back to. Managed by scripts/update_deps.py.")
-    run("gh", "release", "upload", RELEASE, "-R", BACKUP_REPO, "--clobber", *map(str, files))
+    run("gh", "release", "upload", RELEASE, "-R", BACKUP_REPO, "--clobber", str(bundle), *map(str, backups))
     return {"asset": bundle.name, "sha256": sha256(bundle), "lock_sha256": lock}
 
 
@@ -130,17 +177,24 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         if not args.keep:
             newest_npm()
-        rtk, rtk_file = fetch_rtk(current.get("rtk", {}).get("tag") if args.keep else None, d, current.get("rtk"))
+        tools, files = {}, {}
+        for name in TOOLS:
+            pin = current.get("tools", {}).get(name)
+            tools[name], f = fetch_tool(name, pin["tag"] if args.keep and pin else None, d, pin)
+            if f:
+                files[name] = f
+        pin = current.get("opengrep_rules")
+        rules, rules_zip = fetch_rules(pin["commit"] if args.keep and pin else None, d, pin)
         try:
-            test()
+            test(files, rules_zip)
         except (subprocess.CalledProcessError, SystemExit, subprocess.TimeoutExpired) as e:
             run("git", "checkout", "--", "package.json", "package-lock.json", cwd=REPO)
             ensure_node_modules()
             sys.exit(f"tests failed ({e}); the old pins are restored and nothing was published")
-        node_modules = publish(d, rtk, rtk_file)
-    deps_file.write_text(json.dumps({"release": RELEASE, "node_modules": node_modules, "rtk": rtk}, indent=2) + "\n",
-                         encoding="utf-8", newline="\n")
-    print("Tested and published. Commit package.json, package-lock.json and deps.json.")
+        node_modules = publish(d, [*files.values(), *([rules_zip] if rules_zip else [])])
+    deps_file.write_text(json.dumps({"release": RELEASE, "node_modules": node_modules, "tools": tools,
+                                     "opengrep_rules": rules}, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print("Tested and published. Commit package.json, package-lock.json and deps.json, then run install.py.")
 
 
 if __name__ == "__main__":
