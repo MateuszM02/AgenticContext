@@ -1,6 +1,7 @@
 """Checks pretool.py, quiet.py and memory_commit.py on fixed cases. Run: python -I local/hooks/test_hooks.py"""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,8 +55,9 @@ CASES = [  # (tool call, expected)
     (("Write", {"file_path": "C:/p/a.py", "content": "print(1)"}, tmp), "allow"),
     (("mcp__appforge__memory_write", {"title": "t", "body": TOKEN}, tmp), "deny"),
     (("mcp__appforge__memory_recall", {"query": TOKEN}, tmp), "allow"),
-    (B("npm test"), "rewrite"), (B("cd /c/x && npm run build"), "rewrite"), (B("npx tsc --noEmit"), "rewrite"),
-    (B("py -m pytest -q"), "rewrite"), (B("npm test # raw"), "allow"), (B("npm test | tail -5"), "allow"),
+    (B("npm test"), "rewrite"), (B("cd /c/x && npm ci"), "rewrite"), (B("py -m pytest -q"), "rewrite"),
+    (B("cd /c/x && npm run build"), "allow"), (B("npx tsc --noEmit"), "allow"), (B("pytest -q"), "allow"),  # left to RTK
+    (B("npm test # raw"), "allow"), (B("npm test | tail -5"), "allow"),
     (B("npm view x version"), "allow"), (B("git status"), "allow"),
 ]
 
@@ -72,6 +74,17 @@ def run(tool, ti, cwd):
 fails = [(c, exp, got) for c, exp in CASES if (got := run(*c)) != exp]
 for c, exp, got in fails:
     print(f"FAIL {c[0]} {json.dumps(c[1])[:90]}: expected {exp}, got {got}")
+
+# quiet.py and RTK must never rewrite the same command (two updatedInput results would clash)
+if shutil.which("rtk"):
+    for c, exp in CASES:
+        if exp == "rewrite":
+            data = json.dumps({"tool_name": "Bash", "tool_input": c[1], "cwd": tmp}).encode()
+            if subprocess.run(["rtk", "hook", "claude"], input=data, capture_output=True).stdout.strip():
+                fails.append((c, "RTK leaves it alone", "RTK rewrites it too"))
+                print(f"FAIL {c[1]['command']}: RTK rewrites it too")
+else:
+    print("note: rtk not on PATH, overlap check skipped")
 
 # quiet.py keeps the exit code and shortens the output
 q = subprocess.run([sys.executable, "-I", os.path.join(HERE, "quiet.py"), "seq 1 500; echo 'Error: boom'; exit 3"],

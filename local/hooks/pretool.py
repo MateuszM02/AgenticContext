@@ -43,8 +43,8 @@ DANGER = [
     (r"\bgit\b.*\bcommit\b.*--author", "a commit with another author"),
     (r"(?i)\bRemove-Item\b.*-Recurse|\brmdir\s+/s\b|\brd\s+/s\b|\bdel\s+/[sq]\b", "a recursive delete"),
 ]
-NOISY = re.compile(r"^(npm (test|ci|install|run \S+)|npx tsc|node (--test|scripts/smoke\.mjs)|(python3?|py)( -\d+)? -m pytest"
-                   r"|pytest)\b")
+# Only commands the RTK hook (`rtk hook claude`) leaves alone; it compresses npm run, tsc, pytest, git, grep and more.
+NOISY = re.compile(r"^(npm (test|ci|install)|node (--test|scripts/smoke\.mjs)|py( -\d+)? -m pytest)\b")
 QUIET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "quiet.py").replace("\\", "/")
 
 
