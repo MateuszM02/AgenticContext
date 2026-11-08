@@ -1,0 +1,11 @@
+{
+  "name": "claude-global",
+  "private": true,
+  "description": "Pinned tools for install.py. Change versions with scripts/update_deps.py, not by hand.",
+  "dependencies": {
+    "pyright": "1.1.414",
+    "rulesync": "43.7.0",
+    "typescript": "5.9.3",
+    "typescript-language-server": "5.3.0"
+  }
+}

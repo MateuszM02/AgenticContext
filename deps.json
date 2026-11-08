@@ -1,0 +1,15 @@
+{
+  "release": "deps",
+  "node_modules": {
+    "asset": "node_modules-cbd2fb19b9c1.zip",
+    "sha256": "18fcfeb3dfc33353761c94c485fbbefacac8114e85143191fc727b01dc5ee643",
+    "lock_sha256": "cbd2fb19b9c11da46c28cbccff250272686c24b343a78cea4b55cc0469d7a0b9"
+  },
+  "rtk": {
+    "repo": "rtk-ai/rtk",
+    "tag": "v1.2.0",
+    "asset": "rtk-oss-x86_64-pc-windows-msvc.zip",
+    "sha256": "d105aaaa55822252f04ac28989e9069c1ea61755ca561940d887cb0b89c785fc",
+    "backup": "rtk-v1.2.0-oss-x86_64-pc-windows-msvc.zip"
+  }
+}

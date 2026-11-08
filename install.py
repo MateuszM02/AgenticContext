@@ -1,13 +1,16 @@
 """Installs claude-global for the current user. Safe to rerun after `git pull`.
 
 1. Regenerates the memory-archive skill from memory-engine/store.
-2. Sets CLAUDE_GLOBAL_DIR and APPFORGE_MEMORY_DIR (user environment and Claude Code settings).
-3. Installs RTK (Apache-2.0 edition) and the npm language servers if missing.
+2. Installs the pinned npm tools (package-lock.json) into node_modules/.
+3. Sets CLAUDE_GLOBAL_DIR and APPFORGE_MEMORY_DIR (user environment and Claude Code settings), installs RTK and puts
+   launchers for the two language servers in ~/.local/bin.
 4. Runs rulesync, which writes rules, skills, MCP servers and hooks for every target in rulesync.jsonc.
 5. Merges claude/settings.json into ~/.claude/settings.json and installs the Claude Code plugins it enables.
 
-`--home DIR` writes the config into DIR instead of the real home and skips steps 2-3 and plugin installs (for tests).
-Needs Node 22.22+, Python 3.10+, git and, for RTK, a signed-in GitHub CLI; install.ps1 sets these up on Windows.
+If npm or the RTK release can't be fetched, the copies on this repo's `deps` release are used instead (deps.json holds
+their names and checksums; scripts/update_deps.py refreshes them).
+`--home DIR` writes the config into DIR instead of the real home and skips step 3 and plugin installs (for tests).
+Needs Node 22.22+, Python 3.10+, git and a signed-in GitHub CLI; install.ps1 sets these up on Windows.
 """
 import argparse
 import hashlib
@@ -21,9 +24,8 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
-RULESYNC = "rulesync@43.7.0"
-RTK = ("rtk-ai/rtk", "v1.1.0", "rtk-oss-x86_64-pc-windows-msvc.zip")
-NPM_GLOBALS = {"typescript-language-server": "5", "typescript": "5", "pyright": "1"}  # tsls 6 needs Node 22.22+ and TS 7 has no tsserver
+BACKUP_REPO = "MateuszM02/claude-global"
+SERVERS = {"typescript-language-server": "typescript-language-server", "pyright-langserver": "pyright"}  # command: package
 
 
 def run(*cmd, **kw):
@@ -35,6 +37,47 @@ def out(*cmd):
     return run(*cmd, capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
 
+def sha256(path, text=False):
+    data = Path(path).read_bytes()
+    return hashlib.sha256(data.replace(b"\r\n", b"\n") if text else data).hexdigest()  # text: same hash under autocrlf
+
+
+def deps():
+    return json.loads((REPO / "deps.json").read_text(encoding="utf-8"))
+
+
+def fetch_backup(asset, digest, folder):
+    run("gh", "release", "download", deps()["release"], "-R", BACKUP_REPO, "-p", asset, "-D", str(folder), "--clobber")
+    path = Path(folder) / asset
+    if sha256(path) != digest:
+        sys.exit(f"checksum mismatch for the backup {asset}")
+    return path
+
+
+def bin_path(package, command):
+    pkg = REPO / "node_modules" / package
+    entry = json.loads((pkg / "package.json").read_text(encoding="utf-8"))["bin"]
+    return pkg / (entry if isinstance(entry, str) else entry[command])
+
+
+def ensure_node_modules():
+    marker, lock = REPO / "node_modules" / ".lock-sha256", sha256(REPO / "package-lock.json", text=True)
+    if marker.exists() and marker.read_text() == lock:
+        return
+    try:
+        run("npm", "ci", "--no-audit", "--no-fund", cwd=REPO)
+    except subprocess.CalledProcessError:
+        backup = deps()["node_modules"]
+        if backup["lock_sha256"] != lock:
+            sys.exit("npm ci failed, and the backup was built from a different package-lock.json")
+        print("npm ci failed; using the backup copy from the deps release")
+        shutil.rmtree(REPO / "node_modules", ignore_errors=True)
+        with tempfile.TemporaryDirectory() as d:
+            with zipfile.ZipFile(fetch_backup(backup["asset"], backup["sha256"], d)) as z:
+                z.extractall(REPO)
+    marker.write_text(lock)
+
+
 def set_user_env(name, value):
     os.environ[name] = value
     if os.name == "nt":
@@ -43,38 +86,51 @@ def set_user_env(name, value):
         print(f"note: add `export {name}=\"{value}\"` to your shell profile")
 
 
-def ensure_rtk():
-    if shutil.which("rtk"):
+def user_bin():
+    bin_dir = Path.home() / ".local" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        run("powershell", "-NoProfile", "-Command",
+            f"$p=[Environment]::GetEnvironmentVariable('Path','User'); if (($p -split ';') -notcontains '{bin_dir}') "
+            f"{{[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';{bin_dir}'), 'User')}}")
+    if str(bin_dir) not in os.environ["PATH"].split(os.pathsep):
+        os.environ["PATH"] += os.pathsep + str(bin_dir)
+    return bin_dir
+
+
+def link_servers(bin_dir):
+    for command, package in SERVERS.items():
+        target = bin_path(package, command)
+        if os.name == "nt":
+            (bin_dir / f"{command}.cmd").write_text(f'@node "{target}" %*\r\n', encoding="ascii", newline="")
+        else:
+            (bin_dir / command).write_text(f'#!/bin/sh\nexec node "{target}" "$@"\n')
+            (bin_dir / command).chmod(0o755)
+
+
+def ensure_rtk(bin_dir):
+    rtk = deps()["rtk"]
+    if shutil.which("rtk") and rtk["tag"].lstrip("v") in out("rtk", "--version"):
         return
     if os.name != "nt":
         return print("note: install RTK with: curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/master/install.sh | RTK_EDITION=oss sh")
-    repo, tag, asset = RTK
-    bin_dir = Path.home() / ".local" / "bin"
     with tempfile.TemporaryDirectory() as d:
-        run("gh", "release", "download", tag, "-R", repo, "-p", asset, "-p", "checksums.txt", "-D", d)
-        digest = hashlib.sha256((Path(d) / asset).read_bytes()).hexdigest()
-        if f"{digest}  {asset}" not in (Path(d) / "checksums.txt").read_text():
-            sys.exit(f"RTK checksum mismatch for {asset}")
-        bin_dir.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(Path(d) / asset) as z:
+        try:
+            run("gh", "release", "download", rtk["tag"], "-R", rtk["repo"], "-p", rtk["asset"], "-D", d)
+            path = Path(d) / rtk["asset"]
+        except subprocess.CalledProcessError:
+            print("RTK release not reachable; using the backup copy from the deps release")
+            path = fetch_backup(rtk["backup"], rtk["sha256"], d)
+        if sha256(path) != rtk["sha256"]:
+            sys.exit(f"RTK checksum mismatch for {path.name}")
+        with zipfile.ZipFile(path) as z:
             (bin_dir / "rtk.exe").write_bytes(z.read("rtk.exe"))
-    run("powershell", "-NoProfile", "-Command",
-        f"$p=[Environment]::GetEnvironmentVariable('Path','User'); if (($p -split ';') -notcontains '{bin_dir}') "
-        f"{{[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';{bin_dir}'), 'User')}}")
-    os.environ["PATH"] += os.pathsep + str(bin_dir)
-    print(f"installed RTK {tag} to {bin_dir}")
-
-
-def ensure_npm_globals():
-    have = json.loads(out("npm", "ls", "-g", "--depth=0", "--json") or "{}").get("dependencies", {})
-    missing = [f"{n}@{v}" for n, v in NPM_GLOBALS.items() if not have.get(n, {}).get("version", "").startswith(v + ".")]
-    if missing:
-        run("npm", "install", "-g", *missing)
+    print(f"installed RTK {rtk['tag']} to {bin_dir}")
 
 
 def rulesync_generate(home):
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
-    run("npx", "-y", RULESYNC, "generate", cwd=REPO, env=env)
+    run("node", str(bin_path("rulesync", "rulesync")), "generate", cwd=REPO, env=env)
 
 
 def merge(base, extra):
@@ -107,11 +163,13 @@ def main():
     sys.path.insert(0, str(REPO / "scripts"))
     import build_archive
     build_archive.main()
+    ensure_node_modules()
     if not args.home:
         set_user_env("CLAUDE_GLOBAL_DIR", str(REPO))
         set_user_env("APPFORGE_MEMORY_DIR", str(REPO / "memory-engine" / "store"))
-        ensure_rtk()
-        ensure_npm_globals()
+        bin_dir = user_bin()
+        ensure_rtk(bin_dir)
+        link_servers(bin_dir)
     rulesync_generate(home)
     plugins = merge_claude_settings(home)
     if not args.home and shutil.which("claude"):

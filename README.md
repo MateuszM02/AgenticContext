@@ -14,7 +14,7 @@ winget install -e --id Git.Git; winget install -e --id GitHub.cli; $env:Path = [
 
 - regenerates the memory-archive skill from `memory-engine/store`;
 - sets the user variables `CLAUDE_GLOBAL_DIR` (this folder) and `APPFORGE_MEMORY_DIR` (the memory store);
-- installs RTK (Apache-2.0 edition) and the language servers for the LSP plugins;
+- installs the pinned npm tools (rulesync, the language servers) into `node_modules/`, RTK (Apache-2.0 edition) into `~/.local/bin`, and launchers for the two language servers next to it;
 - runs [rulesync](https://github.com/dyoshikawa/rulesync) to write rules, skills, MCP servers and hooks for each agent in `rulesync.jsonc`;
 - merges `claude/settings.json` into `~/.claude/settings.json` and installs the Claude Code plugins it enables.
 
@@ -35,6 +35,8 @@ To update a machine, rerun `install.ps1` (or `python install.py` after `git pull
 | `claude/settings.json` | Claude-only settings rulesync doesn't manage (skill visibility, env, LSP plugins) | merged into `~/.claude/settings.json` |
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
 | `memory-engine/` | The live AppForge memory store and a copy of its engine; see its README | |
+| `package.json`, `package-lock.json`, `deps.json` | Exact versions of the outside tools, and the names and checksums of their backup copies | |
+| `scripts/update_deps.py` | Moves the pins to newer versions, tests them and publishes the backups (see Dependencies) | |
 | `scripts/build_archive.py` | Regenerates `.rulesync/skills/memory-archive/references/` (don't edit those by hand) and warns when check-repo or find-repo differ from their Agensi source | |
 | `local/project-CLAUDE.template.md` | Template for a project's `CLAUDE.md` | |
 | `reports/`, `research_notes/` | Research behind the hooks | |
@@ -55,7 +57,21 @@ Test after any change: `python -I hooks/test_hooks.py`.
 
 ## Code navigation
 
-The `typescript-lsp` and `pyright-lsp` plugins from `claude-plugins-official` give Claude go-to-definition and references. `install.py` pins `typescript-language-server` 5 and TypeScript 5: version 6 of the server needs Node 22.22+, and TypeScript 7 has no `tsserver` for it to use.
+The `typescript-lsp` and `pyright-lsp` plugins from `claude-plugins-official` give Claude go-to-definition and references. Their servers run from `node_modules/` through the launchers in `~/.local/bin`. TypeScript stays on major version 5, because TypeScript 7 has no `tsserver` for the language server to use.
+
+## Dependencies
+
+| Tool | Source | Licence |
+|---|---|---|
+| rulesync | npm, pinned in `package-lock.json` | MIT |
+| typescript-language-server, TypeScript, pyright | npm, pinned in `package-lock.json` | MIT, Apache-2.0, MIT |
+| RTK, Apache-2.0 edition | GitHub release of rtk-ai/rtk, pinned in `deps.json` | Apache-2.0 |
+| typescript-lsp, pyright-lsp | anthropics/claude-plugins-official | Anthropic |
+| hippo-memory | copied into `memory-engine/memory/upstream` | MIT |
+
+Every pinned file also lives on this repo's private [`deps` release](https://github.com/MateuszM02/claude-global/releases/tag/deps): a zip of `node_modules/` named after the lockfile's hash, and the RTK zip. `install.py` uses them when npm or the RTK release can't be reached, after checking them against `deps.json`, so a deleted or private upstream doesn't stop a new install.
+
+To update: `python scripts/update_deps.py` takes the newest versions (TypeScript within major 5), keeps the current pin for anything it can't fetch, runs the hook tests, a sandbox install and a start-up check of both language servers, restores the old pins if any of that fails, and otherwise uploads the new backups and rewrites `deps.json`. Then commit `package.json`, `package-lock.json` and `deps.json`, and run `python install.py`. `--keep` only re-tests and re-publishes the current pins. Old backups stay on the release, so older commits still install.
 
 ## Known gaps
 
