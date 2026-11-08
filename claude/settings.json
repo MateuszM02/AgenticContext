@@ -1,0 +1,37 @@
+{
+  "enableArtifact": false,
+  "env": {
+    "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0"
+  },
+  "permissions": {
+    "deny": [
+      "ScheduleWakeup"
+    ]
+  },
+  "skillOverrides": {
+    "anthropic-skills:docx": "name-only",
+    "anthropic-skills:xlsx": "name-only",
+    "anthropic-skills:pptx": "name-only",
+    "anthropic-skills:pdf": "name-only",
+    "anthropic-skills:google-workspace": "name-only",
+    "anthropic-skills:import-memory": "name-only",
+    "anthropic-skills:morning": "name-only",
+    "dataviz": "name-only",
+    "code-review": "name-only",
+    "simplify": "name-only",
+    "security-review": "name-only",
+    "schedule": "name-only",
+    "loop": "name-only",
+    "run": "name-only",
+    "plugin-authoring": "name-only",
+    "keybindings-help": "name-only",
+    "fewer-permission-prompts": "name-only",
+    "artifact-design": "name-only",
+    "artifact-diagramming": "name-only",
+    "artifact-capabilities": "name-only"
+  },
+  "enabledPlugins": {
+    "typescript-lsp@claude-plugins-official": true,
+    "pyright-lsp@claude-plugins-official": true
+  }
+}

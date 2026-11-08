@@ -9,10 +9,10 @@ AppForge's memory: the live store, plus a preserved copy of the engine code. Not
 
 ## Store upkeep
 
-- New machine: clone this repo, then set the variable and restart the apps that launch AppForge (Claude desktop, VS Code, terminals):
+- New machine: the one-command setup in the main README sets the variable. By hand, run this, then restart the apps that launch AppForge (Claude desktop, VS Code, terminals):
   `powershell -NoProfile -Command "[Environment]::SetEnvironmentVariable('APPFORGE_MEMORY_DIR', (Join-Path $env:USERPROFILE 'Pulpit\MateuszM02\claude-global\memory-engine\store'), 'User')"`
-- The `memory_commit.py` hook in `local/hooks/` commits the store after each `memory_write`, `memory_update` or `memory_forget`. Recalls and feedback also change strengths; those changes ride along with the next write's commit. Push the repo yourself.
+- The `memory_commit.py` hook in `hooks/` commits the store after each `memory_write`, `memory_update` or `memory_forget`. Recalls and feedback also change strengths; those changes ride along with the next write's commit. Push the repo yourself.
 - `appforge memory path` prints the folder AppForge is using. If it shows `%LOCALAPPDATA%\AppForge\memory`, the variable is missing in that process.
 - Each AppForge start rewrites the timestamp line in `INDEX.md`. When that is the only change, there is nothing to commit.
-- After committing store changes, run `py local/build-plugin.py` so the memory-archive skill picks them up.
+- After committing store changes, run `python install.py` so the memory-archive skill picks them up.
 - Pull before writing on another machine: two machines writing between commits can conflict in `INDEX.md` and `stats.json`.

@@ -1,4 +1,4 @@
-"""Checks pretool.py, quiet.py and memory_commit.py on fixed cases. Run: python -I local/hooks/test_hooks.py"""
+"""Checks pretool.py, quiet.py and memory_commit.py on fixed cases. Run: python -I hooks/test_hooks.py"""
 import json
 import os
 import shutil

@@ -1,0 +1,9 @@
+// rulesync source for user-level (global) agent config; install.py runs `rulesync generate` here.
+// Add an agent by adding its target, e.g. "codexcli", "copilot", "copilotcli", "cursor", "opencode".
+{
+  "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
+  "global": true,
+  "targets": ["claudecode"],
+  "features": ["rules", "skills", "mcp", "hooks"],
+  "delete": false
+}

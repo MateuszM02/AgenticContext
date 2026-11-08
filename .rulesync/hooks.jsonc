@@ -1,0 +1,28 @@
+// Hooks are Claude Code only: their scripts read Claude's tool names and payloads, and hook formats have no standard.
+// install.py sets $CLAUDE_GLOBAL_DIR (user variable and Claude settings env). A missing script is
+// skipped rather than blocking every tool call; any other guard error blocks (failClosed).
+{
+  "version": 1,
+  "hooks": {},
+  "claudecode": {
+    "hooks": {
+      "preToolUse": [
+        {
+          "matcher": "Bash|PowerShell|Monitor|Read|Edit|Write|MultiEdit|NotebookEdit|mcp__.*(write|edit|create|push|update|send|post).*",
+          "command": "f=\"$CLAUDE_GLOBAL_DIR/hooks/pretool.py\"; [ ! -f \"$f\" ] || python -I \"$f\"",
+          "timeout": 15,
+          "failClosed": true
+        },
+        { "matcher": "Bash", "command": "rtk hook claude", "timeout": 10 }
+      ],
+      "postToolUse": [
+        {
+          "matcher": "mcp__.*appforge.*__memory_(write|update|forget)",
+          "command": "f=\"$CLAUDE_GLOBAL_DIR/hooks/memory_commit.py\"; [ ! -f \"$f\" ] || python -I \"$f\"",
+          "timeout": 30,
+          "async": true
+        }
+      ]
+    }
+  }
+}

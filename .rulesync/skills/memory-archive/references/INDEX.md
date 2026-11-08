@@ -1,6 +1,6 @@
 # Archive index
 
-Generated from memory-engine/store by local/build-plugin.py.
+Generated from memory-engine/store by scripts/build-archive.py.
 
 - [lesson] Account-wide Claude Code rules: an uploaded plugin with a SessionStart hook | global/mem_93a3f53c535d.md
 - [pitfall] Standalone claude.ai skills sync without their scripts/ folder | global/mem_7ff730d4a43e.md

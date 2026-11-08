@@ -1,3 +1,7 @@
+---
+root: false
+description: Facts about this machine
+---
 # This machine
 
 - Windows 11. Claude's shell tool is Git Bash; the PowerShell tool is off. For cmdlets, run `powershell -NoProfile -Command "..."` (Windows PowerShell 5.1).
