@@ -36,7 +36,7 @@ To update a machine, rerun `install.ps1` (or `python install.py` after `git pull
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
 | `memory-engine/` | The live AppForge memory store and a copy of its engine; see its README | |
 | `scripts/build_archive.py` | Regenerates `.rulesync/skills/memory-archive/references/` (don't edit those by hand) and warns when check-repo or find-repo differ from their Agensi source | |
-| `local/` | Project `CLAUDE.md` template, and the retired `~/.claude/memory` files in `backup/` | |
+| `local/project-CLAUDE.template.md` | Template for a project's `CLAUDE.md` | |
 | `reports/`, `research_notes/` | Research behind the hooks | |
 
 rulesync owns `hooks` and `mcpServers` in the Claude files and leaves every other key alone. With `"delete": false` it never removes skills it didn't write, so a skill removed from `.rulesync/skills/` must also be deleted from `~/.claude/skills/` by hand.
