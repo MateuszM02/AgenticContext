@@ -14,6 +14,7 @@ These apply to every session. A project's CLAUDE.md or a direct request in the c
 ## Code changes
 
 - The user dislikes large line counts. Good changes are compact, keep only what measurably helps, and come with a few high-value regression tests.
+- Existing files are changed with the agent's edit tool, which replaces only the relevant text. Inline scripts (`python - <<EOF`, sed) that rewrite a file are for bulk mechanical changes across many files, not for one or a few edits.
 - One logical change per commit, with a message saying what changed and why.
 - Unclear requirements are settled before a long task starts. Questions that come up later are collected and asked together.
 - Secrets stay in environment variables or an ignored .env file, and the diff is checked for keys before committing.
