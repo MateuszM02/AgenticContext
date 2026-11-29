@@ -26,9 +26,9 @@ def git_repo(name, email, extra=None):
     return d
 
 
-ok_repo = git_repo("ok", "mat.maz.opole@gmail.com")
+ok_repo = git_repo("ok", "96058912+MateuszM02@users.noreply.github.com")
 bad_email = git_repo("bad", "someone@example.com")
-leaky = git_repo("leaky", "mat.maz.opole@gmail.com", f"token = {TOKEN}\n")
+leaky = git_repo("leaky", "96058912+MateuszM02@users.noreply.github.com", f"token = {TOKEN}\n")
 
 B = lambda cmd, cwd=tmp: ("Bash", {"command": cmd}, cwd)
 CASES = [  # (tool call, expected)
@@ -94,7 +94,7 @@ if not quiet_ok:
     print(f"FAIL quiet.py: exit {q.returncode}, {len(q.stdout.splitlines())} lines")
 
 # memory_commit.py commits only the store folder of the repo it is pointed at
-store_repo = git_repo("store", "mat.maz.opole@gmail.com")
+store_repo = git_repo("store", "96058912+MateuszM02@users.noreply.github.com")
 store = os.path.join(store_repo, "memory-engine", "store")
 os.makedirs(store)
 for name, path in (("m.md", store), ("other.txt", store_repo)):

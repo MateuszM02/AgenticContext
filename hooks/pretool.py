@@ -13,7 +13,7 @@ import shlex
 import subprocess
 import sys
 
-EMAIL = "mat.maz.opole@gmail.com"
+EMAIL = "96058912+MateuszM02@users.noreply.github.com"  # GitHub noreply: public repos don't show the real address
 SECRETS = [  # from gitleaks default rules
     (r"sk-ant-(?:api03|admin01)-[\w-]{93}AA", "Anthropic key"),
     (r"gh[pousr]_[0-9A-Za-z]{36}", "GitHub token"),
