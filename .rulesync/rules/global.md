@@ -4,7 +4,7 @@ description: Standing preferences of this user
 ---
 # Standing preferences of this user
 
-These apply to every session. A project's CLAUDE.md or a direct request in the conversation takes priority.
+These apply to every session. A project's CLAUDE.md / AGENTS.md / GEMINI.md or a direct request in the conversation takes priority.
 
 ## Communication
 
@@ -26,7 +26,7 @@ These apply to every session. A project's CLAUDE.md or a direct request in the c
 ## Verification
 
 - A change counts as done only after a runnable check passes: the build, the relevant tests, and the affected app or command.
-- A project's verify command is listed in its CLAUDE.md. Reports state what was verified and what was not.
+- A project's verify command is listed in its project rules (CLAUDE.md / AGENTS.md / GEMINI.md). Reports state what was verified and what was not.
 - `security-scan [PATH]` (Trivy and Opengrep, no LLM) is available for checking a repo for vulnerable dependencies, secrets and risky code.
 
 ## Context and tokens
@@ -38,13 +38,13 @@ These apply to every session. A project's CLAUDE.md or a direct request in the c
 
 ## Model routing
 
-- Haiku: simple formatting, grammar, short translation, mechanical subagent work.
-- Sonnet: medium complexity and bulk agentic calls.
-- Opus: complex reasoning, structured tool use, long context.
+- Haiku / Gemini Flash-Lite or Flash: simple formatting, grammar, short translation, mechanical subagent work.
+- Sonnet / Gemini Flash or Pro: medium complexity and bulk agentic calls.
+- Opus / Gemini Pro (Neon): complex reasoning, structured tool use, long context.
 
 ## LLM-based tests
 
-- Any test needing a non-local LLM (subagents, `claude -p` runs, LLM judges) uses the newest Haiku only, never Sonnet or Opus. That is claude-haiku-5-5 as of 2026-11.
+- Any test needing a non-local LLM (subagents, `claude -p` runs, LLM judges) uses the newest Haiku (`claude-haiku-5-5` as of 2026-11) or Gemini Flash-Lite/Flash only, never Sonnet, Opus, or Pro/Neon.
 - The user is asked first, with the number of runs and rough token count. One final eval run is preferred over repeated grids.
 - Results report token usage only, never dollar estimates. CLI and subagent usage is covered by a subscription, but heavy runs on bigger models use up the session limit quickly.
 
@@ -52,5 +52,5 @@ These apply to every session. A project's CLAUDE.md or a direct request in the c
 
 - Project facts live in native auto memory.
 - General rules live in this file, kept in the private repo MateuszM02/claude-global at .rulesync/rules/global.md and installed by its install.py. A new general rule belongs there, not in auto memory.
-- Lessons from AppForge memory are readable in the memory-archive skill. It is worth opening for Claude Code setup work, repo_search, rerankers, the repo-finder skills, Agensi packaging, end-to-end skill tests on Haiku, or shopping research in Poland.
-- AppForge's memory_* tools are available only in projects where AppForge is enabled. Their live store is memory-engine/store in the claude-global repo (APPFORGE_MEMORY_DIR), and a hook commits each memory_write there.
+- Lessons from AppForge memory are readable in the memory-archive skill. It is worth opening for Claude Code/Antigravity setup work, repo_search, rerankers, the repo-finder skills, Agensi packaging, end-to-end skill tests on Haiku, or shopping research in Poland.
+- Both Claude Code and Antigravity/Gemini share the live `memory-engine/store` (`APPFORGE_MEMORY_DIR`) via AppForge's `memory_*` MCP tools or the `agent-memory` CLI (`scripts/memory_store.py`), and the `memory_commit.py` hook commits each write there.

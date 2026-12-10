@@ -1,5 +1,7 @@
 # <project>
 
+<!-- Copy to CLAUDE.md, AGENTS.md, or GEMINI.md at the project root. -->
+
 <One sentence: what this is.>
 
 ## Commands
