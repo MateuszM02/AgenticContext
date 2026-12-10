@@ -33,6 +33,22 @@ SECRET_PATH = re.compile(rf"(^|/)({SECRET_NAME})($|/)", re.I)
 SECRET_ARG = re.compile(rf"(\b(cat|head|tail|less|more|source|cp|mv|scp|base64|xxd|strings|sed|awk|grep|type|Get-Content)\b"
                         rf"[^;&|]*|<\s*)(^|[\s'\"/=])({SECRET_NAME})(?=$|[\s'\";&|)])", re.I)
 RESULTS = re.compile(r"llm-local-benchmark/results/[^/]+\.json$", re.I)
+PROTECTED_PATH = re.compile(
+    r"(?:/hooks/pretool\.py|/\.claude/settings(?:\.local)?\.json|/\.gemini/config/hooks\.json"
+    r"|/\.gemini/antigravity-cli/settings\.json|/\.gemini/config/plugins/agentic-context/hooks\.json)$",
+    re.I,
+)
+PIPE_SHELL = re.compile(
+    r"(?:\b(?:curl|wget|fetch)\b[^\n]*\|[^\n]*(?:\bsudo\s+)?\b(?:ba|z|da|a)?sh\b"
+    r"|\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n]*\|[^\n]*\b(?:iex|Invoke-Expression)\b)",
+    re.I,
+)
+SELF_PROTECT_SHELL = re.compile(
+    r"(?:>>?|\b(?:tee|cp|mv|rm|sed\s+-i\S*|chmod|truncate)\b)[^;&\n]*"
+    r"(?:hooks/pretool\.py|\.claude/settings(?:\.local)?\.json|\.gemini/config/hooks\.json"
+    r"|\.gemini/antigravity-cli/settings\.json|plugins/agentic-context/hooks\.json)\b",
+    re.I,
+)
 ROOTISH = re.compile(r"^(/|\\|~|\.|\.\.|\*|/\*|[a-z]:[/\\]?|/[a-z]/?|(/[a-z]|[a-z]:)[/\\]users([/\\][^/\\]*)?[/\\]?"
                      r"|/(?:users|home)(?:/[^/]+)?/?|~/?|\$\{?HOME\}?/?)\*?$", re.I)
 DANGER = [
@@ -76,8 +92,19 @@ def scan(text, where):
             deny(f"{name} pattern in {where}. Keep secrets in env vars or an ignored .env.")
 
 
-def norm(p):
-    return os.path.normcase(os.path.abspath(os.path.expanduser(p))).replace("\\", "/") if p else ""
+def norm(p, cwd=None):
+    if not p:
+        return ""
+    exp = os.path.expanduser(p)
+    if cwd and not os.path.isabs(exp):
+        exp = os.path.join(cwd, exp)
+    return os.path.normcase(os.path.abspath(exp)).replace("\\", "/")
+
+
+def is_protected_path(p):
+    if os.environ.get("AGENTIC_ALLOW_SELF_EDIT") == "1" or not p:
+        return False
+    return bool(PROTECTED_PATH.search(p))
 
 
 def rm_targets(cmd):
@@ -110,6 +137,11 @@ def check_bash(cmd, cwd):
         if ROOTISH.match(t) or re.match(r"^\$\{?\w+\}?/|^\$\(", t):
             deny(f"recursive delete of {t!r}. Ask the user to run it themselves if it is really needed.")
     parts = re.split(r"[;&|\n]+", cmd)
+    for pipeline in re.split(r"[;&\n]+", cmd):
+        if PIPE_SHELL.search(pipeline):
+            deny("piping remote content directly to a shell. Inspect the script first or ask the user.")
+        if os.environ.get("AGENTIC_ALLOW_SELF_EDIT") != "1" and SELF_PROTECT_SHELL.search(pipeline):
+            deny("modifying the guard hook or live agent settings via shell is blocked; set AGENTIC_ALLOW_SELF_EDIT=1 if intended.")
     for part in parts:  # per simple command, so one command's flags never count for another
         for rx, name in DANGER:
             if re.search(rx, part):
@@ -201,10 +233,13 @@ def main():
         tool, ti, cwd = d.get("tool_name", ""), d.get("tool_input") or {}, d.get("cwd") or "."
 
     if tool in READ_TOOLS or tool in WRITE_TOOLS:
-        p = norm(ti.get("file_path") or ti.get("notebook_path") or ti.get("Path") or ti.get("AbsolutePath") or ti.get("TargetFile") or "")
+        raw_p = ti.get("file_path") or ti.get("notebook_path") or ti.get("Path") or ti.get("AbsolutePath") or ti.get("TargetFile") or ""
+        p = norm(raw_p, cwd)
         if SECRET_PATH.search(p):
             deny(f"{p} is a secret file. Ask the user if it is really needed.")
         if tool in WRITE_TOOLS:
+            if is_protected_path(p):
+                deny(f"{p} is guard/settings protected. Ask the user or set AGENTIC_ALLOW_SELF_EDIT=1.")
             if RESULTS.search(p) and os.path.exists(p):
                 deny(f"{p} exists; benchmark results are never overwritten")
             for k in ("content", "new_string", "edits", "Content", "CodeContent", "Replacement", "ReplacementContent", "ReplacementChunks"):
