@@ -49,6 +49,43 @@ def resolve_store(arg: str | None) -> Path:
     return Path(arg or os.environ.get("APPFORGE_MEMORY_DIR") or (REPO / "memory-engine" / "store")).resolve()
 
 
+SCALAR_LOOKALIKE = re.compile(r"^(null|true|false|-?\d+(\.\d+)?)$")
+UNESCAPES = {"\\": "\\", '"': '"', "n": "\n", "r": "\r"}
+
+
+def escape_str(s: str) -> str:
+    if re.search(r'[:#\[\]{},\n\r"\']', s) or s.strip() != s or s == "" or SCALAR_LOOKALIKE.match(s):
+        escaped = s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+        return f'"{escaped}"'
+    return s
+
+
+def unescape_quoted(body: str) -> str:
+    return re.sub(r"\\([\s\S])", lambda m: UNESCAPES.get(m.group(1), m.group(0)), body)
+
+
+def parse_str(raw: str) -> str:
+    t = raw.strip()
+    return unescape_quoted(t[1:-1]) if len(t) >= 2 and t.startswith('"') and t.endswith('"') else t
+
+
+def split_inline_list(inner: str) -> list[str]:
+    items, start, in_quotes, i, n = [], 0, False, 0, len(inner)
+    while i < n:
+        ch = inner[i]
+        if in_quotes and ch == "\\":
+            i += 2
+            continue
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif ch == "," and not in_quotes:
+            items.append(inner[start:i])
+            start = i + 1
+        i += 1
+    items.append(inner[start:])
+    return [parse_str(x) for x in items]
+
+
 def parse_val(raw: str):
     s = raw.strip()
     if s in ("null", "~", ""):
@@ -59,9 +96,9 @@ def parse_val(raw: str):
         return False
     if s.startswith("[") and s.endswith("]"):
         inner = s[1:-1].strip()
-        return [x.strip().strip('"').strip("'") for x in inner.split(",") if x.strip()] if inner else []
-    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
-        return s[1:-1]
+        return split_inline_list(inner) if inner else []
+    if len(s) >= 2 and s.startswith('"') and s.endswith('"'):
+        return parse_str(s)
     if re.fullmatch(r"-?\d+", s):
         return int(s)
     if re.fullmatch(r"-?\d+\.\d+", s):
@@ -74,16 +111,11 @@ def fmt_val(v) -> str:
         return "null"
     if isinstance(v, bool):
         return "true" if v else "false"
-    if isinstance(v, list):
-        return "[" + ", ".join(str(x) for x in v) + "]"
     if isinstance(v, (int, float)):
-        if isinstance(v, float) and v.is_integer():
-            return str(int(v))
-        return str(v)
-    s = str(v)
-    if s == "" or re.search(r"[:#\n\"]|^\d{4}-\d{2}-\d{2}T", s):
-        return json.dumps(s)
-    return s
+        return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+    if isinstance(v, list):
+        return "[]" if not v else "[" + ", ".join(escape_str(str(x)) for x in v) + "]"
+    return escape_str(str(v))
 
 
 def parse_md(path: Path) -> tuple[dict, str]:
@@ -129,8 +161,18 @@ def project_name(store: Path, key: str) -> str:
     return key
 
 
+def validate_project_key(store: Path, key: str) -> Path:
+    if not key or key in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", key):
+        sys.exit(f"invalid project key: {key!r}")
+    projects_dir = (store / "projects").resolve()
+    root = (projects_dir / key).resolve()
+    if root.parent != projects_dir:
+        sys.exit(f"invalid project key: {key!r}")
+    return root
+
+
 def ensure_project(store: Path, key: str) -> None:
-    pfile = store / "projects" / key / "PROJECT.json"
+    pfile = validate_project_key(store, key) / "PROJECT.json"
     if not pfile.is_file():
         write_lf(pfile, json.dumps({"key": key, "name": key, "dir": None, "remote": None}, indent=2) + "\n")
 
@@ -275,12 +317,20 @@ def cmd_read(store: Path, args) -> None:
         print(f"[{it['kind']}] {it['title']} ({it['id']})\n\n{it['body']}")
 
 
+def clean_title(raw: str) -> str:
+    lines = raw.strip().splitlines()
+    if not lines or not lines[0].strip():
+        sys.exit("title cannot be empty")
+    return lines[0].strip()[:200]
+
+
 def cmd_write(store: Path, args) -> None:
-    check_secrets(f"{args.title}\n{args.body}")
+    title = clean_title(args.title)
+    check_secrets(f"{title}\n{args.body}")
     scope = args.scope or ("global" if args.kind in DEFAULT_GLOBAL_KINDS else "project")
     if scope == "project" and not args.project:
         sys.exit("--project is required when scope is project")
-    root = store / "global" if scope == "global" else store / "projects" / args.project
+    root = store / "global" if scope == "global" else validate_project_key(store, args.project)
     if scope == "project":
         ensure_project(store, args.project)
     hippo_id = f"mem_{uuid.uuid4().hex[:12]}"
@@ -288,7 +338,7 @@ def cmd_write(store: Path, args) -> None:
     tags = list(dict.fromkeys([args.kind, *extra]))
     meta = default_meta(hippo_id, tags, bool(args.pinned), now_iso())
     path = root / "episodic" / f"{hippo_id}.md"
-    write_lf(path, dump_md(meta, args.title.strip().splitlines()[0][:200], args.body.strip()))
+    write_lf(path, dump_md(meta, title, args.body.strip()))
     invalidate_db(root)
     write_index(store)
     full_id = f"global:{hippo_id}" if scope == "global" else f"project:{args.project}:{hippo_id}"
@@ -298,7 +348,7 @@ def cmd_write(store: Path, args) -> None:
 def cmd_update(store: Path, args) -> None:
     it = locate_id(store, args.id)
     meta = dict(it["meta"])
-    title = args.title.strip().splitlines()[0][:200] if args.title is not None else it["title"]
+    title = clean_title(args.title) if args.title is not None else it["title"]
     body = args.body.strip() if args.body is not None else it["body"]
     check_secrets(f"{title}\n{body}")
     kind = args.kind or it["kind"]
