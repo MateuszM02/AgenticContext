@@ -130,9 +130,35 @@ try:
     mem_ok = log.split() == ["Memory:", "write", "A", "lesson", "memory-engine/store/m.md"]
     if not mem_ok:
         print(f"FAIL memory_commit.py: {log!r}")
+
+    # Antigravity run_command bridges through rtk rewrite (except # raw or quiet.py commands)
+    rtk_dir = os.path.join(tmp, "rtk_bin")
+    os.makedirs(rtk_dir, exist_ok=True)
+    if os.name == "nt":
+        rtk_ok = True
+    else:
+        rtk_exe = os.path.join(rtk_dir, "rtk")
+        with open(rtk_exe, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\n[ \"$1\" = \"rewrite\" ] && [ \"$2\" = \"git status\" ] && printf 'rtk git status\\n' && exit 0\nexit 1\n")
+        os.chmod(rtk_exe, 0o755)
+        rtk_env = dict(os.environ, PATH=f"{rtk_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+        def agy_out(cmd):
+            ev = json.dumps({"hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}, "cwd": tmp}).encode()
+            res = subprocess.run([sys.executable, "-I", os.path.join(HERE, "pretool.py")], input=ev, env=rtk_env, capture_output=True)
+            return json.loads(res.stdout or b"{}")
+
+        o1 = agy_out("git status")
+        o2 = agy_out("git status # raw")
+        o3 = agy_out("npm test")
+        rtk_ok = (o1.get("overwrite", {}).get("CommandLine") == "rtk git status"
+                  and "overwrite" not in o2
+                  and "quiet.py" in o3.get("overwrite", {}).get("CommandLine", ""))
+        if not rtk_ok:
+            print(f"FAIL rtk_rewrite: o1={o1} o2={o2} o3={o3}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
-total = len(CASES) + len(AGY_CASES) + 2
-print(f"{total - len(fails) - (not quiet_ok) - (not mem_ok)}/{total} passed")
-sys.exit(1 if fails or not quiet_ok or not mem_ok else 0)
+total = len(CASES) + len(AGY_CASES) + 3
+print(f"{total - len(fails) - (not quiet_ok) - (not mem_ok) - (not rtk_ok)}/{total} passed")
+sys.exit(1 if fails or not quiet_ok or not mem_ok or not rtk_ok else 0)

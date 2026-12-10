@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -163,6 +164,30 @@ def quiet_rewrite(ti, key="command"):
     return True
 
 
+def rtk_rewrite(ti, key="command"):
+    """Rewrites Antigravity POSIX shell commands through `rtk rewrite` when quiet.py did not handle them."""
+    if not IS_AGY or os.name == "nt" or os.environ.get("AGENTIC_DISABLE_RTK") == "1":
+        return False
+    cmd = (ti.get(key) or "").strip()
+    if not cmd or "# raw" in cmd or cmd.startswith("rtk "):
+        return False
+    rtk_bin = shutil.which("rtk")
+    if not rtk_bin:
+        return False
+    try:
+        r = subprocess.run([rtk_bin, "rewrite", cmd], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=3)
+    except Exception:
+        return False
+    if r.returncode != 0:
+        return False
+    rewritten = r.stdout.strip()
+    if not rewritten or rewritten == cmd:
+        return False
+    allow({key: rewritten})
+    return True
+
+
 def main():
     global IS_AGY
     d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
@@ -188,8 +213,11 @@ def main():
     elif tool in CMD_TOOLS:
         key = "CommandLine" if "CommandLine" in ti else "command"
         check_bash(ti.get(key, ""), cwd)
-        if tool in ("Bash", "run_command") and quiet_rewrite(ti, key):
-            return
+        if tool in ("Bash", "run_command"):
+            if quiet_rewrite(ti, key):
+                return
+            if IS_AGY and rtk_rewrite(ti, key):
+                return
     elif (tool.startswith("mcp") or IS_AGY) and re.search(r"write|edit|create|push|update|send|post", tool, re.I):
         scan(json.dumps(ti), tool)
 
