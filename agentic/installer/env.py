@@ -1,0 +1,86 @@
+"""Shell profile, environment variables, install manifest, and ~/.local/bin launcher helpers."""
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import sys
+from pathlib import Path
+
+from agentic import REPO
+from agentic.common import MANIFEST_REL, SERVERS, read_json, run_cmd, upsert_managed_block, write_lf
+from agentic.installer.deps import bin_path
+
+
+def update_shell_profile(home: Path, env_vars: dict[str, str]) -> Path:
+    """Writes or updates a managed AgenticContext env + PATH block in ~/.zshrc or ~/.bashrc."""
+    profile = home / (".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc")
+    body = "\n".join([
+        *(f'export {k}="{v}"' for k, v in env_vars.items()),
+        'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac',
+    ])
+    return upsert_managed_block(profile, body)
+
+
+def set_user_env(name: str, value: str) -> None:
+    """Sets process env var and persists it in Windows User environment variables when on Windows."""
+    os.environ[name] = value
+    if os.name == "nt":
+        run_cmd("powershell", "-NoProfile", "-Command", f"[Environment]::SetEnvironmentVariable('{name}', '{value}', 'User')")
+
+
+def user_bin() -> Path:
+    """Ensures ~/.local/bin exists and is added to PATH."""
+    bin_dir = Path.home() / ".local" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        run_cmd(
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"$p=[Environment]::GetEnvironmentVariable('Path','User'); if (($p -split ';') -notcontains '{bin_dir}') "
+            f"{{[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';{bin_dir}'), 'User')}}",
+        )
+    if str(bin_dir) not in os.environ["PATH"].split(os.pathsep):
+        os.environ["PATH"] += os.pathsep + str(bin_dir)
+    return bin_dir
+
+
+def record_manifest(home: Path, updates: dict) -> Path:
+    """Merges install tracking metadata into home/.local/state/agentic-context/install-manifest.json."""
+    path = home / MANIFEST_REL
+    data = read_json(path)
+    for k, v in updates.items():
+        if isinstance(v, list):
+            cur = list(data.get(k, []))
+            for item in v:
+                if item not in cur:
+                    cur.append(item)
+            data[k] = cur
+        elif isinstance(v, dict) and isinstance(data.get(k), dict):
+            data[k] = {**data[k], **v}
+        else:
+            data[k] = v
+    write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return path
+
+
+def launcher(bin_dir: Path, command: str, program, script, flags: tuple[str, ...] = ()) -> None:
+    """Writes ~/.local/bin/<command> that runs `program [flags...] script args...`."""
+    if os.name == "nt":
+        args = " ".join([f'"{program}"', *flags, f'"{script}"'])
+        (bin_dir / f"{command}.cmd").write_bytes(f"@{args} %*\r\n".encode("utf-8"))
+    else:
+        args = " ".join([shlex.quote(str(program)), *flags, shlex.quote(str(script))])
+        target = bin_dir / command
+        write_lf(target, f"#!/bin/sh\nexec {args} \"$@\"\n")
+        target.chmod(0o755)
+
+
+def link_commands(bin_dir: Path) -> None:
+    """Writes launchers for language servers, security-scan, agent-memory, and agentic-doctor."""
+    for command, package in SERVERS.items():
+        launcher(bin_dir, command, "node", bin_path(package, command))
+    launcher(bin_dir, "security-scan", sys.executable, REPO / "scripts" / "scan.py", flags=("-I",))
+    launcher(bin_dir, "agent-memory", sys.executable, REPO / "scripts" / "memory_store.py", flags=("-I",))
+    launcher(bin_dir, "agentic-doctor", sys.executable, REPO / "scripts" / "doctor.py", flags=("-I",))

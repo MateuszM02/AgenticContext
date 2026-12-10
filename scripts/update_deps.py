@@ -7,6 +7,8 @@ A version that can't be fetched keeps the current pin, so a deleted or private u
 fail, the old pins are restored and nothing is published. Afterwards, commit package.json, package-lock.json and
 deps.json, then run install.py.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -18,8 +20,11 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO))
-from install import BACKUP_REPO, SERVERS, bin_path, ensure_node_modules, extract_rules, out, run, sha256  # noqa: E402
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from agentic.common import BACKUP_REPO, SERVERS, out_cmd as out, run_cmd as run, sha256  # noqa: E402
+from agentic.installer.deps import bin_path, ensure_node_modules, extract_rules  # noqa: E402
 
 RELEASE = "deps"
 MAJORS = {"rulesync": None, "typescript-language-server": None, "typescript": "5", "pyright": None}  # TS 7 has no tsserver
@@ -96,13 +101,17 @@ def fetch_rules(commit, folder, current):
 
 def answers_initialize(command, package):
     """Starts the server and reads messages until the reply to `initialize` (servers log first); killed after 60 s."""
-    p = subprocess.Popen(["node", str(bin_path(package, command)), "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(
+        ["node", str(bin_path(package, command)), "--stdio"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
     timer = threading.Timer(60, p.kill)
     timer.start()
     try:
-        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                           "params": {"processId": os.getpid(), "rootUri": None, "capabilities": {}}}).encode()
+        body = json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"processId": os.getpid(), "rootUri": None, "capabilities": {}},
+        }).encode()
         p.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
         p.stdin.flush()
         while (line := p.stdout.readline()).startswith(b"Content-Length:"):
@@ -138,7 +147,7 @@ def scan_finds_planted_problems(tool_files, rules_zip):
         if rules_zip:
             extract_rules(rules_zip, rules, RULE_DIRS)
             env["OPENGREP_RULES_DIR"] = str(rules)
-        key = "AKIA" + "Z7QW3RT5YU8IO2PA"  # built here so this file holds no key-shaped literal
+        key = "AKIA" + "Z7QW3RT5YU8IO2PA"
         (project / "app.py").write_text(f'import subprocess\nKEY = "{key}"\nsubprocess.call(input(), shell=True)\n')
         r = subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "scan.py"), str(project)], env=env,
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)

@@ -47,6 +47,7 @@ To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `py
 |---|---|---|
 | `install.sh`, `install.ps1`, `install.py` | Per-OS bootstrappers and cross-platform installer (writes install manifest) | `~/.local/state/agentic-context/install-manifest.json` |
 | `uninstall.sh`, `uninstall.ps1`, `uninstall.py` | Uninstallers reverting env vars, configs, launchers, caches, `node_modules/`, and tracked system deps | |
+| `agentic/` | Modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `guard/`, `memory/`, `plugin/`, `installer/`) | |
 | `.rulesync/rules/global.md` | Always-on rules, written as facts ("The user prefers…"), under 6,000 characters | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` |
 | `.rulesync/rules/machine.md` | OS-specific shell and PATH facts generated during `install.py` (15 lines at most) | `~/.claude/rules/machine.md`, `~/.gemini/config/rules/machine.md` |
 | `.rulesync/skills/` | Agent Skills (`SKILL.md` folders); descriptions under 300 characters | `~/.claude/skills/`, `~/.gemini/config/skills/`, `~/.gemini/antigravity-cli/skills/` |
@@ -67,6 +68,7 @@ To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `py
 | `scripts/update_deps.py` | Moves the pins to newer versions, tests them and publishes the backups (see Dependencies) | |
 | `scripts/build_archive.py` | Regenerates `.rulesync/skills/memory-archive/references/` (don't edit those by hand) and warns when check-repo or find-repo differ from their Agensi source | |
 | `scripts/verify_parity.py` | Parity & regression verification suite for Claude + Antigravity/Gemini | |
+| `scripts/test_modular.py` | Unit & edge-case tests covering `agentic/` modules and CLIs | |
 | `local/project-CLAUDE.template.md` | Template for a project's `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` | |
 | `reports/`, `research_notes/` | Research behind the hooks | |
 

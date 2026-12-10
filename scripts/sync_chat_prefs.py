@@ -7,6 +7,11 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from agentic.common import write_lf  # noqa: E402
+
 DEFAULT_GLOBAL = REPO / ".rulesync" / "rules" / "global.md"
 DEFAULT_OUT = REPO / "chat" / "preferences.md"
 
@@ -80,8 +85,7 @@ def main() -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     if args.write:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_bytes(expected.encode("utf-8"))
+        write_lf(args.out, expected)
         print(f"synced {args.out}")
         return 0
 

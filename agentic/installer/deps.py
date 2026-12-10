@@ -1,0 +1,188 @@
+"""Dependency downloads, backup release fallback, npm verification, and rule extraction."""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+from agentic import REPO
+from agentic.common import BACKUP_REPO, out_cmd, run_cmd, sha256
+
+RULES = Path.home() / ".cache" / "agentic-context" / "opengrep-rules"
+
+
+def deps() -> dict:
+    """Loads pinned tool metadata and checksums from deps.json."""
+    return json.loads((REPO / "deps.json").read_text(encoding="utf-8"))
+
+
+def fetch_backup(asset: str, digest: str, folder) -> Path:
+    """Downloads and verifies a fallback release asset from the deps release."""
+    run_cmd("gh", "release", "download", deps()["release"], "-R", BACKUP_REPO, "-p", asset, "-D", str(folder), "--clobber")
+    path = Path(folder) / asset
+    if sha256(path) != digest:
+        sys.exit(f"checksum mismatch for the backup {asset}")
+    return path
+
+
+def bin_path(package: str, command: str) -> Path:
+    """Resolves the JS entrypoint path inside node_modules/<package>."""
+    pkg = REPO / "node_modules" / package
+    entry = json.loads((pkg / "package.json").read_text(encoding="utf-8"))["bin"]
+    return pkg / (entry if isinstance(entry, str) else entry[command])
+
+
+def ensure_node_modules() -> None:
+    """Ensures non-deprecated pinned npm packages are installed in node_modules/."""
+    lock_file = REPO / "package-lock.json"
+    lock_data = json.loads(lock_file.read_text(encoding="utf-8"))
+    deprecated = [
+        (k or "<root>", v.get("version"), v["deprecated"])
+        for k, v in lock_data.get("packages", {}).items()
+        if isinstance(v, dict) and v.get("deprecated")
+    ]
+    if deprecated:
+        details = "; ".join(f"{k}@{ver}: {msg}" for k, ver, msg in deprecated[:5])
+        sys.exit(f"refusing deprecated npm dependencies in package-lock.json: {details}")
+    marker, lock = REPO / "node_modules" / ".lock-sha256", sha256(lock_file, text=True)
+    if marker.exists() and marker.read_text(encoding="utf-8").strip() == lock:
+        return
+    try:
+        run_cmd("npm", "ci", "--no-audit", "--no-fund", cwd=REPO)
+    except subprocess.CalledProcessError:
+        backup = deps()["node_modules"]
+        if backup["lock_sha256"] != lock:
+            sys.exit("npm ci failed, and the backup was built from a different package-lock.json")
+        print("npm ci failed; using the backup copy from the deps release")
+        shutil.rmtree(REPO / "node_modules", ignore_errors=True)
+        with tempfile.TemporaryDirectory() as d:
+            with zipfile.ZipFile(fetch_backup(backup["asset"], backup["sha256"], d)) as z:
+                z.extractall(REPO)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(lock, encoding="utf-8")
+
+
+def macos_asset(name: str, tag: str) -> str | None:
+    """Maps a tool name and tag to the macOS asset filename matching host CPU arch."""
+    v = tag.lstrip("v")
+    arm = platform.machine().lower() in ("arm64", "aarch64")
+    return {
+        "rtk": "rtk-oss-aarch64-apple-darwin.tar.gz" if arm else "rtk-oss-x86_64-apple-darwin.tar.gz",
+        "trivy": f"trivy_{v}_macOS-ARM64.tar.gz" if arm else f"trivy_{v}_macOS-64bit.tar.gz",
+        "opengrep": "opengrep_osx_arm64" if arm else "opengrep_osx_x86",
+    }.get(name)
+
+
+def extract_tar_binary(archive_path: Path, name: str, dest: Path) -> None:
+    """Extracts a safe single binary named `name` from a .tar.gz archive into dest."""
+    with tarfile.open(archive_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            parts = Path(member.name).parts
+            if ".." in parts or Path(member.name).is_absolute():
+                continue
+            if Path(member.name).name == name:
+                src = tf.extractfile(member)
+                if src:
+                    dest.write_bytes(src.read())
+                    return
+    sys.exit(f"{name}: binary not found in {archive_path.name}")
+
+
+def ensure_tool(name: str, bin_dir: Path) -> str | None:
+    """Installs a pinned tool binary from deps.json (Windows or macOS) from its GitHub release."""
+    tool = deps()["tools"][name]
+    if shutil.which(name):
+        try:
+            if tool["tag"].lstrip("v") in out_cmd(name, "--version"):
+                return None
+        except subprocess.CalledProcessError:
+            pass
+    if os.name == "nt":
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                run_cmd("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", tool["asset"], "-D", d)
+                path = Path(d) / tool["asset"]
+            except subprocess.CalledProcessError:
+                print(f"{name} release not reachable; using the backup copy from the deps release")
+                path = fetch_backup(tool["backup"], tool["sha256"], d)
+            if sha256(path) != tool["sha256"]:
+                sys.exit(f"{name}: checksum mismatch for {path.name}")
+            if path.suffix == ".zip":
+                with zipfile.ZipFile(path) as z:
+                    (bin_dir / f"{name}.exe").write_bytes(z.read(f"{name}.exe"))
+            else:
+                shutil.copyfile(path, bin_dir / f"{name}.exe")
+        print(f"installed {name} {tool['tag']} to {bin_dir}")
+        return f"{name}.exe"
+
+    asset = macos_asset(name, tool["tag"]) if sys.platform == "darwin" else None
+    if not asset or not shutil.which("gh"):
+        print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+        return None
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            digest = out_cmd(
+                "gh",
+                "api",
+                f"repos/{tool['repo']}/releases/tags/{tool['tag']}",
+                "--jq",
+                f'.assets[] | select(.name=="{asset}") | .digest',
+            )
+            run_cmd("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", asset, "-D", d, "--clobber")
+        except subprocess.CalledProcessError:
+            print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+            return None
+        path = Path(d) / asset
+        if digest.startswith("sha256:") and sha256(path) != digest.split(":", 1)[1]:
+            sys.exit(f"{name}: checksum mismatch for {path.name}")
+        target = bin_dir / name
+        if asset.endswith(".tar.gz"):
+            extract_tar_binary(path, name, target)
+        else:
+            shutil.copyfile(path, target)
+        target.chmod(0o755)
+    print(f"installed {name} {tool['tag']} to {bin_dir}")
+    return target.name
+
+
+def extract_rules(zip_path: Path, dest: Path, dirs: list[str] | tuple[str, ...]) -> None:
+    """Copies the rule YAML files of `dirs` from an opengrep-rules zip to dest."""
+    shutil.rmtree(dest, ignore_errors=True)
+    dest_root = dest.resolve()
+    with zipfile.ZipFile(zip_path) as z:
+        for name in z.namelist():
+            parts = [p for p in name.split("/") if p and p != "."]
+            if not parts or name.startswith("/") or ".." in parts:
+                continue
+            parts = parts[1:] if len(parts) > 1 and parts[0] not in dirs else parts
+            if parts[0] in dirs and name.endswith((".yaml", ".yml")) and ".test." not in name:
+                target = (dest_root / Path(*parts)).resolve()
+                if dest_root not in target.parents:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(z.read(name))
+
+
+def ensure_rules(dest: Path = RULES) -> None:
+    """Downloads or restores pinned opengrep rule YAML directories into dest."""
+    rules = deps()["opengrep_rules"]
+    if (dest / ".commit").is_file() and (dest / ".commit").read_text() == rules["commit"]:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "rules.zip"
+        try:
+            path.write_bytes(run_cmd("gh", "api", f"repos/{rules['repo']}/zipball/{rules['commit']}", capture_output=True).stdout)
+        except subprocess.CalledProcessError:
+            print("opengrep-rules not reachable; using the backup copy from the deps release")
+            path = fetch_backup(rules["backup"], rules["sha256"], d)
+        extract_rules(path, dest, rules["dirs"])
+    (dest / ".commit").write_text(rules["commit"])

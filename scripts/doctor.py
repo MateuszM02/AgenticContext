@@ -11,9 +11,21 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from agentic.common import strip_jsonc  # noqa: E402
+from agentic.memory import load_entries, resolve_default_memory_dir  # noqa: E402
+from agentic.plugin import validate_plugin  # noqa: E402
+from agentic.yaml_frontmatter import split_frontmatter  # noqa: E402
+
+SCRIPTS_DIR = str(REPO / "scripts")
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
+import sync_chat_prefs  # noqa: E402
 
 
-def check_rule_budgets(build_plugin_mod) -> dict:
+def check_rule_budgets() -> dict:
     errors: list[str] = []
     g_path = REPO / ".rulesync" / "rules" / "global.md"
     if not g_path.is_file():
@@ -36,7 +48,7 @@ def check_rule_budgets(build_plugin_mod) -> dict:
         for sd in sorted(skills_dir.iterdir()):
             sm = sd / "SKILL.md"
             if sd.is_dir() and sm.is_file():
-                fm, _ = build_plugin_mod.split_frontmatter(sm.read_text(encoding="utf-8"))
+                fm, _ = split_frontmatter(sm.read_text(encoding="utf-8"))
                 desc = str(fm.get("description") or "")
                 if not desc:
                     errors.append(f"{sd.name}: missing description")
@@ -50,7 +62,7 @@ def check_rule_budgets(build_plugin_mod) -> dict:
     }
 
 
-def check_json_configs(home: Path, install_mod, build_plugin_mod) -> dict:
+def check_json_configs(home: Path) -> dict:
     errors: list[str] = []
     checked = 0
     for rel in (
@@ -65,7 +77,7 @@ def check_json_configs(home: Path, install_mod, build_plugin_mod) -> dict:
             continue
         checked += 1
         try:
-            data = json.loads(install_mod.strip_jsonc(p.read_text(encoding="utf-8")))
+            data = json.loads(strip_jsonc(p.read_text(encoding="utf-8")))
             if not isinstance(data, dict):
                 errors.append(f"{rel}: top-level must be JSON object")
         except ValueError as e:
@@ -74,7 +86,7 @@ def check_json_configs(home: Path, install_mod, build_plugin_mod) -> dict:
     plug_dir = home / ".gemini" / "config" / "plugins" / "agentic-context"
     if plug_dir.is_dir():
         checked += 1
-        errors.extend(f"plugin: {e}" for e in build_plugin_mod.validate_plugin(plug_dir, run_agy_cli=False))
+        errors.extend(f"plugin: {e}" for e in validate_plugin(plug_dir, run_agy_cli=False))
 
     if checked == 0:
         return {"name": "json_configs", "status": "warn", "detail": f"no config files found under {home}"}
@@ -129,13 +141,16 @@ def check_hooks_live() -> dict:
     }
 
 
-def check_memory_store(home: Path, custom_home: bool, memory_store_mod) -> dict:
-    env = ({k: v for k, v in os.environ.items() if k not in ("APPFORGE_MEMORY_DIR", "BACKUP321_COMMON_DIR")}
-           if custom_home else None)
-    store = memory_store_mod.resolve_default_memory_dir(home=home, env=env)
+def check_memory_store(home: Path, custom_home: bool) -> dict:
+    env = (
+        {k: v for k, v in os.environ.items() if k not in ("APPFORGE_MEMORY_DIR", "BACKUP321_COMMON_DIR")}
+        if custom_home
+        else None
+    )
+    store = resolve_default_memory_dir(home=home, env=env)
     if not store.is_dir():
         return {"name": "memory_store", "status": "ok", "detail": f"store not yet created ({store})"}
-    items = memory_store_mod.load_entries(store)
+    items = load_entries(store)
     quarantine = (store / "archive" / "unparsed-conflicts").resolve()
     conflicts = [
         p for p in store.rglob("*.conflict*")
@@ -150,9 +165,9 @@ def check_memory_store(home: Path, custom_home: bool, memory_store_mod) -> dict:
     return {"name": "memory_store", "status": "ok", "detail": f"{len(items)} active entries in {store}"}
 
 
-def check_chat_preferences(sync_mod) -> dict:
+def check_chat_preferences() -> dict:
     try:
-        ok = sync_mod.is_in_sync()
+        ok = sync_chat_prefs.is_in_sync()
         detail = "chat/preferences.md matches global.md" if ok else "chat/preferences.md drifted (run scripts/sync_chat_prefs.py --write)"
     except Exception as e:
         ok = False
@@ -198,20 +213,12 @@ def check_env_and_tools() -> dict:
 
 
 def run_checks(home: Path, custom_home: bool) -> dict:
-    for p in (str(REPO), str(REPO / "scripts")):
-        if p not in sys.path:
-            sys.path.insert(0, p)
-    import build_plugin  # type: ignore
-    import install  # type: ignore
-    import memory_store  # type: ignore
-    import sync_chat_prefs  # type: ignore
-
     checks = [
-        check_rule_budgets(build_plugin),
-        check_json_configs(home, install, build_plugin),
+        check_rule_budgets(),
+        check_json_configs(home),
         check_hooks_live(),
-        check_memory_store(home, custom_home, memory_store),
-        check_chat_preferences(sync_chat_prefs),
+        check_memory_store(home, custom_home),
+        check_chat_preferences(),
         check_deps_lockfile(),
         check_env_and_tools(),
     ]
