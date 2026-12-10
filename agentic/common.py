@@ -1,0 +1,194 @@
+"""Shared filesystem, JSON/JSONC, managed-block, and subprocess utilities."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+BACKUP_REPO = "MateuszM02/AgenticContext"
+MANIFEST_REL = Path(".local") / "state" / "agentic-context" / "install-manifest.json"
+SERVERS = {
+    "typescript-language-server": "typescript-language-server",
+    "pyright-langserver": "pyright",
+}
+ENV_KEYS = ("AGENTIC_CONTEXT_DIR", "CLAUDE_GLOBAL_DIR", "APPFORGE_MEMORY_DIR")
+TOOL_NAMES = ("rtk", "trivy", "opengrep")
+LAUNCHER_NAMES = (*SERVERS.keys(), "security-scan", "agent-memory", "agentic-doctor")
+MANAGED_HOOK_MARKERS = (
+    "pretool.py",
+    "memory_commit.py",
+    "precompact.py",
+    "session_start.py",
+    "session_end.py",
+    "rtk hook claude",
+)
+STATUSLINE_MARKERS = ("scripts/statusline.py", "scripts\\statusline.py")
+BLOCK_START = "# >>> AgenticContext >>>"
+BLOCK_END = "# <<< AgenticContext <<<"
+
+
+def ensure_homebrew_path() -> None:
+    """Prepends standard macOS Homebrew binary directories to PATH when present."""
+    if sys.platform != "darwin":
+        return
+    for p in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if os.path.isdir(p) and p not in os.environ.get("PATH", "").split(os.pathsep):
+            os.environ["PATH"] = f"{p}{os.pathsep}{os.environ.get('PATH', '')}"
+
+
+def run_cmd(*cmd, **kw):
+    """Runs an executable located on PATH with check=True."""
+    exe = shutil.which(cmd[0]) or sys.exit(
+        f"{cmd[0]} not found on PATH; run install.ps1 (Windows) or install.sh (macOS) first"
+    )
+    return subprocess.run([exe, *cmd[1:]], check=True, **kw)
+
+
+def out_cmd(*cmd) -> str:
+    """Runs a command and returns stripped UTF-8 stdout."""
+    return run_cmd(*cmd, capture_output=True, text=True, encoding="utf-8").stdout.strip()
+
+
+def sha256(path, text: bool = False) -> str:
+    """Computes SHA-256 hex digest, normalizing CRLF to LF when text=True."""
+    data = Path(path).read_bytes()
+    return hashlib.sha256(data.replace(b"\r\n", b"\n") if text else data).hexdigest()
+
+
+def write_lf(path: Path, text: str) -> None:
+    """Writes UTF-8 text with normalized LF line endings, creating parent directories."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def _scan_jsonc_pass(text: str, strip_comments: bool) -> str:
+    out: list[str] = []
+    i, n = 0, len(text)
+    in_str, esc = False, False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+        elif c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+        elif strip_comments and text[i : i + 2] == "//":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif strip_comments and text[i : i + 2] == "/*":
+            i += 2
+            while i < n and text[i : i + 2] != "*/":
+                i += 1
+            i += 2
+        elif not strip_comments and c == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+            out.append(c)
+            i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def strip_jsonc(text: str) -> str:
+    """Strips // line comments, /* */ block comments, and trailing commas outside JSON strings."""
+    return _scan_jsonc_pass(_scan_jsonc_pass(text, strip_comments=True), strip_comments=False)
+
+
+def read_json(path: Path) -> dict:
+    """Reads a JSON or JSONC file as a top-level dict, or returns {} if absent."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+    except ValueError as e:
+        sys.exit(f"{path}: invalid JSON/JSONC ({e})")
+    if not isinstance(data, dict):
+        sys.exit(f"{path}: expected a top-level JSON object")
+    return data
+
+
+def write_json(path: Path, data: dict) -> None:
+    """Serializes a dict as formatted UTF-8 JSON with LF line endings."""
+    write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+def mcp_servers_of(data: dict, path: Path) -> dict:
+    """Extracts the validated mcpServers mapping from a parsed config dict."""
+    servers = data.get("mcpServers")
+    if servers is None:
+        return {}
+    if not isinstance(servers, dict):
+        sys.exit(f"{path}: expected 'mcpServers' to be an object")
+    return servers
+
+
+def deep_merge(base: dict, extra: dict) -> dict:
+    """Recursively merges extra into base, appending unseen items for list values."""
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            deep_merge(base[k], v)
+        elif isinstance(v, list) and isinstance(base.get(k), list):
+            base[k] += [x for x in v if x not in base[k]]
+        else:
+            base[k] = v
+    return base
+
+
+def upsert_managed_block(path: Path, body: str) -> Path:
+    """Writes or updates a managed AgenticContext block in a line-based file while preserving user lines."""
+    block = f"{BLOCK_START}\n{body.strip()}\n{BLOCK_END}"
+    existing = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else ""
+    pattern = re.compile(rf"{re.escape(BLOCK_START)}\n.*?\n{re.escape(BLOCK_END)}", re.S)
+    if pattern.search(existing):
+        updated = pattern.sub(lambda _: block, existing, count=1)
+    else:
+        sep = "" if not existing or existing.endswith("\n") else "\n"
+        updated = f"{existing}{sep}{block}\n"
+    if not updated.endswith("\n"):
+        updated += "\n"
+    write_lf(path, updated)
+    return path
+
+
+def strip_managed_block(path: Path) -> bool:
+    """Removes the managed AgenticContext block from a file if present; returns True when updated."""
+    if not path.is_file():
+        return False
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    pattern = re.compile(rf"\n?{re.escape(BLOCK_START)}\n.*?\n{re.escape(BLOCK_END)}\n?", re.S)
+    updated = pattern.sub("\n", text)
+    if updated == text:
+        return False
+    updated = updated.lstrip("\n")
+    if updated and not updated.endswith("\n"):
+        updated += "\n"
+    write_lf(path, updated)
+    return True
+
+
+def remove_if_empty(path: Path) -> None:
+    """Removes an empty directory, ignoring non-empty or missing directory errors."""
+    try:
+        path.rmdir()
+    except OSError:
+        pass
