@@ -273,7 +273,12 @@ def merge_claude_settings(home: Path, memory_dir: Path | None = None) -> list[st
     env["APPFORGE_MEMORY_DIR"] = (memory_dir or (REPO / "memory-engine" / "store")).as_posix()
     cur_sl = current.get("statusLine")
     cur_cmd = cur_sl.get("command") if isinstance(cur_sl, dict) else None
-    if not isinstance(cur_sl, dict) or (isinstance(cur_cmd, str) and any(m in cur_cmd for m in STATUSLINE_MARKERS)):
+    if (
+        not isinstance(cur_sl, dict)
+        or not isinstance(cur_cmd, str)
+        or not cur_cmd.strip()
+        or any(m in cur_cmd for m in STATUSLINE_MARKERS)
+    ):
         extra["statusLine"] = {"type": "command", "command": statusline_command()}
     write_lf(path, json.dumps(deep_merge(current, extra), indent=2, ensure_ascii=False) + "\n")
     return [p for p, on in extra.get("enabledPlugins", {}).items() if on]
