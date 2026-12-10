@@ -250,6 +250,20 @@ def clean_bins_and_caches(home, manifest, keep_tools):
                 remove_if_empty(d.parent)
 
 
+def clean_git_hook(home):
+    hooks_dir = (home / ".config" / "agentic-context" / "git-hooks").resolve()
+    gitconfig = home / ".gitconfig"
+    if gitconfig.is_file():
+        r = subprocess.run(["git", "config", "--file", str(gitconfig), "core.hooksPath"],
+                           capture_output=True, text=True, check=False)
+        cur = r.stdout.strip()
+        if r.returncode == 0 and cur and Path(cur).expanduser().resolve() == hooks_dir:
+            subprocess.run(["git", "config", "--file", str(gitconfig), "--unset", "core.hooksPath"], check=False)
+    if hooks_dir.exists():
+        shutil.rmtree(hooks_dir, ignore_errors=True)
+        remove_if_empty(hooks_dir.parent)
+
+
 def clean_claude_plugins(manifest):
     if not shutil.which("claude"):
         return
@@ -284,6 +298,7 @@ def main():
     clean_mcp_file(home / ".gemini" / "config" / "mcp_config.json", managed_mcp)
     clean_agy_hooks(home)
     clean_rules_and_skills(home)
+    clean_git_hook(home)
     if os.name != "nt" or not args.home:
         clean_env(home, manifest)
     clean_bins_and_caches(home, manifest, args.keep_tools)

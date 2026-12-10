@@ -680,11 +680,26 @@ def merge_claude_settings(home, memory_dir=None):
     return [p for p, on in extra.get("enabledPlugins", {}).items() if on]
 
 
+def install_git_precommit(home):
+    """Installs global git pre-commit hook (secret + email guard) and sets core.hooksPath in home/.gitconfig."""
+    hooks_dir = home / ".config" / "agentic-context" / "git-hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    hook_file = hooks_dir / "pre-commit"
+    py = shlex.quote(sys.executable.replace("\\", "/"))
+    script = shlex.quote((REPO / "hooks" / "git_precommit.py").as_posix())
+    write_lf(hook_file, f"#!/bin/sh\nexec {py} -I {script} \"$@\"\n")
+    hook_file.chmod(0o755)
+    run("git", "config", "--file", str(home / ".gitconfig"), "core.hooksPath", hooks_dir.as_posix())
+    return hooks_dir
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--home", type=Path, help="write config into this folder instead of the real home (tests)")
     ap.add_argument("--antigravity-plugin", action="store_true",
                     help="install Antigravity bundle as ~/.gemini/config/plugins/agentic-context/ without loose IDE duplicates")
+    ap.add_argument("--with-git-hook", action="store_true",
+                    help="install global git pre-commit hook (~/.config/agentic-context/git-hooks) in ~/.gitconfig")
     args = ap.parse_args()
     home = (args.home or Path.home()).resolve()
     memory_dir = resolve_install_memory_dir(home, bool(args.home))
@@ -736,6 +751,7 @@ def main():
             except OSError:
                 pass
     plugins = merge_claude_settings(home, memory_dir)
+    git_hooks_dir = install_git_precommit(home) if args.with_git_hook else None
     if not args.home and shutil.which("claude"):
         installed = out("claude", "plugin", "list")
         for p in plugins:
@@ -751,6 +767,7 @@ def main():
             "shell_profile": str(prof) if prof else None,
             "claude_plugins": installed_plugins,
             "antigravity_plugin": str(agy_plugin_dir) if agy_plugin_dir else None,
+            "git_hooks_dir": str(git_hooks_dir) if git_hooks_dir else None,
         })
     print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
     print("First time on this machine: sign in to agensi via /mcp in Claude Code or MCP settings in Antigravity.")
