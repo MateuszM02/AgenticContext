@@ -27,6 +27,8 @@ def main() -> None:
         ev = json.loads(raw) if raw else {}
     except Exception:
         ev = {}
+    if not isinstance(ev, dict):
+        ev = {}
 
     is_agy = args.format == "agy" or (
         args.format == "auto" and any(k in ev for k in ("conversationId", "terminationReason", "agentId"))

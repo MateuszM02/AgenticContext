@@ -73,7 +73,8 @@ def run(tool, ti, cwd):
 
 def run_agy(tool, args, cwd=tmp):
     data = json.dumps({"hookEventName": "PreToolUse", "toolCall": {"name": tool, "args": args}, "cwd": cwd}).encode()
-    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "pretool.py")], input=data, capture_output=True)
+    env = dict(os.environ, AGENTIC_DISABLE_RTK="1")
+    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "pretool.py")], input=data, env=env, capture_output=True)
     if r.returncode:
         return f"exit {r.returncode}: {r.stderr.decode(errors='replace').strip()}"
     out = json.loads(r.stdout or b"{}")
@@ -131,7 +132,7 @@ try:
     if not mem_ok:
         print(f"FAIL memory_commit.py: {log!r}")
 
-    # Antigravity run_command bridges through rtk rewrite (except # raw or quiet.py commands)
+    # Antigravity run_command bridges through rtk rewrite (exit 0 and exit 3; # raw and quiet.py skipped)
     rtk_dir = os.path.join(tmp, "rtk_bin")
     os.makedirs(rtk_dir, exist_ok=True)
     if os.name == "nt":
@@ -139,9 +140,19 @@ try:
     else:
         rtk_exe = os.path.join(rtk_dir, "rtk")
         with open(rtk_exe, "w", encoding="utf-8") as f:
-            f.write("#!/bin/sh\n[ \"$1\" = \"rewrite\" ] && [ \"$2\" = \"git status\" ] && printf 'rtk git status\\n' && exit 0\nexit 1\n")
+            f.write(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"rewrite\" ]; then\n"
+                "  case \"$2\" in\n"
+                "    \"git status\") printf 'rtk git status\\n'; exit 0 ;;\n"
+                "    \"git diff\") printf 'rtk git diff\\n'; exit 3 ;;\n"
+                "  esac\n"
+                "fi\n"
+                "exit 1\n"
+            )
         os.chmod(rtk_exe, 0o755)
-        rtk_env = dict(os.environ, PATH=f"{rtk_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+        rtk_env = {k: v for k, v in os.environ.items() if k != "AGENTIC_DISABLE_RTK"}
+        rtk_env["PATH"] = f"{rtk_dir}{os.pathsep}{rtk_env.get('PATH', '')}"
 
         def agy_out(cmd):
             ev = json.dumps({"hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}, "cwd": tmp}).encode()
@@ -149,13 +160,15 @@ try:
             return json.loads(res.stdout or b"{}")
 
         o1 = agy_out("git status")
-        o2 = agy_out("git status # raw")
-        o3 = agy_out("npm test")
+        o2 = agy_out("git diff")
+        o3 = agy_out("git status # raw")
+        o4 = agy_out("npm test")
         rtk_ok = (o1.get("overwrite", {}).get("CommandLine") == "rtk git status"
-                  and "overwrite" not in o2
-                  and "quiet.py" in o3.get("overwrite", {}).get("CommandLine", ""))
+                  and o2.get("overwrite", {}).get("CommandLine") == "rtk git diff"
+                  and "overwrite" not in o3
+                  and "quiet.py" in o4.get("overwrite", {}).get("CommandLine", ""))
         if not rtk_ok:
-            print(f"FAIL rtk_rewrite: o1={o1} o2={o2} o3={o3}")
+            print(f"FAIL rtk_rewrite: o1={o1} o2={o2} o3={o3} o4={o4}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

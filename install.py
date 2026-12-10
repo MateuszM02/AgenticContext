@@ -499,7 +499,8 @@ def resolve_install_memory_dir(home, is_temp_home=False):
         sys.path.insert(0, scripts_dir)
     import memory_store  # type: ignore
 
-    env = ({k: v for k, v in os.environ.items() if k != "APPFORGE_MEMORY_DIR"} if is_temp_home else None)
+    env = ({k: v for k, v in os.environ.items() if k not in ("APPFORGE_MEMORY_DIR", "BACKUP321_COMMON_DIR")}
+           if is_temp_home else None)
     return memory_store.resolve_default_memory_dir(home=home, env=env)
 
 

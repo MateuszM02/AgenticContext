@@ -19,7 +19,7 @@ DECAY_BASE = 0.5
 REWARD_SLOPE = 0.5
 RETRIEVAL_BOOST_SLOPE = 0.1
 MAX_WRONG_HALVINGS = 3
-EMOTIONAL_MULTIPLIERS = {"neutral": 1.0, "positive": 1.15, "negative": 1.3, "critical": 1.5}
+EMOTIONAL_MULTIPLIERS = {"neutral": 1.0, "positive": 1.0, "negative": 2.0, "critical": 2.0}
 BM25_K1 = 1.5
 BM25_B = 0.75
 DEFAULT_MAX_ENTRIES = int(os.environ.get("APPFORGE_MEMORY_MAX_ENTRIES") or 500)
@@ -272,7 +272,8 @@ def tokenize(text: str) -> list[str]:
 def text_overlap(a: str, b: str) -> float:
     sa, sb = set(tokenize(a)), set(tokenize(b))
     if not sa and not sb:
-        return 1.0
+        sa_s, sb_s = (a or "").strip().lower(), (b or "").strip().lower()
+        return 1.0 if sa_s == sb_s else 0.0
     if not sa or not sb:
         return 0.0
     return len(sa & sb) / len(sa | sb)
@@ -295,11 +296,12 @@ def calculate_strength(meta: dict, now: datetime.datetime | None = None) -> floa
 
     days_since = max(0.0, (now - last_dt).total_seconds() / 86400.0)
     reward_factor = 1.0 if (pos == 0 and neg == 0) else 1.0 + REWARD_SLOPE * ((pos - neg) / (pos + neg + 1))
-    eff_hl = float(meta.get("half_life_days") or 365) * reward_factor
+    raw_hl = meta.get("half_life_days")
+    eff_hl = (365.0 if raw_hl is None else float(raw_hl)) * reward_factor
     if eff_hl <= 0:
         return 0.0
     decay = DECAY_BASE ** (days_since / eff_hl)
-    uses = int(meta.get("retrieval_count") or 0)
+    uses = max(0, int(meta.get("retrieval_count") or 0))
     retrieval_boost = 1.0 if net_wrong > 0 else (1.0 + RETRIEVAL_BOOST_SLOPE * math.log2(uses + 1))
     emo = EMOTIONAL_MULTIPLIERS.get(str(meta.get("emotional_valence") or "neutral"), 1.0)
     clamped = min(1.0, max(0.0, decay * retrieval_boost * emo))
@@ -318,7 +320,10 @@ def load_entries(store: Path, scope: str = "all", project_key: str | None = None
             if not ldir.is_dir():
                 continue
             for f in sorted(ldir.glob("mem_*.md")):
-                meta, text = parse_md(f)
+                try:
+                    meta, text = parse_md(f)
+                except (ValueError, OSError):
+                    continue
                 if meta.get("kind") in ("superseded", "archived") or meta.get("superseded_by"):
                     continue
                 lines = text.splitlines()
@@ -622,7 +627,8 @@ def cmd_consolidate(store: Path, args) -> None:
                     continue
                 Path(drop["path"]).unlink(missing_ok=True)
                 invalidate_db(Path(drop["root"]))
-                strengthen_entry(keep, positive=True)
+                keep["meta"] = strengthen_entry(keep, positive=True)
+                keep["strength"] = keep["meta"]["strength"]
                 gone.add(drop["id"])
                 merged.append({"removed": drop["id"], "kept": keep["id"]})
 
@@ -677,20 +683,31 @@ def merge_stats_file(base: Path, conflict: Path) -> None:
             merged[k] = v
     for int_k in ("total_remembered", "total_recalled", "total_forgotten"):
         merged[int_k] = max(int(a.get(int_k) or 0), int(b.get(int_k) or 0))
-    runs = list(dict.fromkeys([*(a.get("consolidation_runs") or []), *(b.get("consolidation_runs") or [])]))
+    runs: list = []
+    seen_runs: set[str] = set()
+    for item in [*(a.get("consolidation_runs") or []), *(b.get("consolidation_runs") or [])]:
+        sig = json.dumps(item, sort_keys=True, ensure_ascii=False)
+        if sig not in seen_runs:
+            seen_runs.add(sig)
+            runs.append(item)
     if "consolidation_runs" in a or "consolidation_runs" in b:
         merged["consolidation_runs"] = runs
     write_lf(base, json.dumps(merged, indent=2) + "\n")
     conflict.unlink(missing_ok=True)
 
 
+def quarantine_conflict(store: Path, conflict: Path) -> None:
+    safe_name = re.sub(r"\.conflict", ".quarantined", conflict.name, count=1)
+    dest = store / "archive" / "unparsed-conflicts" / safe_name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    conflict.replace(dest)
+
+
 def merge_conflict_memory(store: Path, base: Path, conflict: Path) -> str:
     try:
         meta_c, text_c = parse_md(conflict)
     except ValueError:
-        dest = store / "archive" / "unparsed-conflicts" / conflict.name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        conflict.replace(dest)
+        quarantine_conflict(store, conflict)
         return "unparsed"
 
     lines_c = text_c.splitlines()
@@ -752,7 +769,11 @@ def sync_store(store: Path) -> dict:
     if not store.is_dir():
         return counts
 
-    conflicts = sorted(p for p in store.rglob("*.conflict*") if p.is_file())
+    quarantine_dir = (store / "archive" / "unparsed-conflicts").resolve()
+    conflicts = sorted(
+        p for p in store.rglob("*.conflict*")
+        if p.is_file() and quarantine_dir not in p.resolve().parents
+    )
     for cpath in conflicts:
         m = re.match(r"^(.+)\.conflict[^/]*$", cpath.name)
         if not m:
@@ -794,11 +815,18 @@ def sync_store(store: Path) -> dict:
             else:
                 base_txt = base.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
                 conf_txt = cpath.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                existing_headings = {ln.strip() for ln in base_txt.splitlines() if ln.startswith("## ")}
                 secs = re.split(r"(?=^## )", conf_txt, flags=re.M)
-                new_secs = [s for s in secs if s.startswith("## ") and s.splitlines()[0].strip() not in base_txt]
+                new_secs = []
+                for s in secs:
+                    if s.startswith("## "):
+                        hd = s.splitlines()[0].strip()
+                        if hd not in existing_headings:
+                            existing_headings.add(hd)
+                            new_secs.append(s.strip())
                 if new_secs:
                     sep = "" if base_txt.endswith("\n\n") else ("\n" if base_txt.endswith("\n") else "\n\n")
-                    write_lf(base, base_txt + sep + "\n".join(s.strip() for s in new_secs) + "\n")
+                    write_lf(base, base_txt + sep + "\n\n".join(new_secs) + "\n")
                 cpath.unlink(missing_ok=True)
                 counts["merged"] += 1
         else:
@@ -806,9 +834,7 @@ def sync_store(store: Path) -> dict:
                 cpath.replace(base)
                 counts["promoted"] += 1
             else:
-                dest = store / "archive" / "unparsed-conflicts" / cpath.name
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                cpath.replace(dest)
+                quarantine_conflict(store, cpath)
         counts["reconciled"] += 1
 
     newest_md = 0.0

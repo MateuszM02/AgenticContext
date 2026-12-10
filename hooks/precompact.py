@@ -9,11 +9,13 @@ import sys
 from pathlib import Path
 
 
-def git_out(cwd: str, *args: str) -> str:
+def git_out(cwd: str, *args: str, strip: bool = True) -> str:
     try:
         r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=3)
-        return r.stdout.strip() if r.returncode == 0 else ""
+        if r.returncode != 0:
+            return ""
+        return r.stdout.strip() if strip else r.stdout.rstrip("\r\n")
     except Exception:
         return ""
 
@@ -49,7 +51,7 @@ def main() -> None:
     branch = git_out(cwd, "rev-parse", "--abbrev-ref", "HEAD")
     if branch:
         lines.append(f"Git branch: {branch}")
-    status = git_out(cwd, "status", "--short", "-uall")
+    status = git_out(cwd, "status", "--short", "-uall", strip=False)
     if status:
         dirty = status.splitlines()[:10]
         lines.append("Uncommitted files:")

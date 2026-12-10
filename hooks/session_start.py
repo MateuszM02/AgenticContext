@@ -123,13 +123,19 @@ def main() -> None:
         ev = json.loads(raw) if raw else {}
     except Exception:
         ev = {}
+    if not isinstance(ev, dict):
+        ev = {}
 
     is_agy = args.format == "agy" or (
         args.format == "auto" and any(k in ev for k in ("conversationId", "workspacePath", "agentId"))
     )
     cwd = ev.get("workspacePath") or ev.get("cwd") or os.getcwd()
 
-    parts = [p for p in (read_handoff(cwd), memory_context_block(cwd)) if p]
+    try:
+        mem_block = memory_context_block(cwd)
+    except Exception:
+        mem_block = ""
+    parts = [p for p in (read_handoff(cwd), mem_block) if p]
     msg = "\n\n".join(parts)
 
     if is_agy:
@@ -143,6 +149,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception:
-        if "--format" in sys.argv and "agy" in sys.argv:
+        if any(a == "--format=agy" for a in sys.argv) or ("--format" in sys.argv and "agy" in sys.argv):
             print("{}")
     sys.exit(0)

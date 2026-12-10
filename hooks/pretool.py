@@ -179,7 +179,8 @@ def rtk_rewrite(ti, key="command"):
                            encoding="utf-8", errors="replace", timeout=3)
     except Exception:
         return False
-    if r.returncode != 0:
+    # rtk >= 1.2 exits 3 when no allow-rule matches while still printing the rewritten command
+    if r.returncode not in (0, 3):
         return False
     rewritten = r.stdout.strip()
     if not rewritten or rewritten == cmd:

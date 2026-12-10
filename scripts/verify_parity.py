@@ -174,9 +174,11 @@ def check_pretool_agy():
         out = run_pretool_agy("run_command", {"CommandLine": ""}, tmp)
         assert out.get("decision") == "allow", f"empty CommandLine: {out}"
 
-        # Allow git status
+        # Allow git status (# raw always skips RTK overwrite even if host rtk is on PATH)
         out = run_pretool_agy("run_command", {"CommandLine": "git status"}, tmp)
-        assert out == {"decision": "allow"}, f"git status: {out}"
+        assert out.get("decision") == "allow", f"git status: {out}"
+        out_raw = run_pretool_agy("run_command", {"CommandLine": "git status # raw"}, tmp)
+        assert out_raw == {"decision": "allow"}, f"git status # raw: {out_raw}"
 
         # Quiet rewrite uses executable Python
         out = run_pretool_agy("run_command", {"CommandLine": "npm test"}, tmp)
