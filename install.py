@@ -372,6 +372,40 @@ def mcp_servers_of(data, path):
     return servers
 
 
+def render_machine_rules(platform_name=None, which_fn=shutil.which):
+    """Generates OS-accurate machine.md facts and local PATH tool inventory."""
+    plat = platform_name or sys.platform
+    tools = ("rg", "jq", "uv", "pwsh", "prettier", "ruff", "rtk", "gh", "node", "python3", "python")
+    present = [f"`{c}`" for c in tools if which_fn(c)]
+    missing = [f"`{c}`" for c in tools if not which_fn(c)]
+    inv = "; ".join(p for p in (
+        f"On PATH: {', '.join(present)}" if present else "",
+        f"Not on PATH: {', '.join(missing)}" if missing else "",
+    ) if p)
+
+    lines = ["---", "root: false", "description: Facts about this machine", "---", "# This machine", ""]
+    if plat == "darwin":
+        lines.extend([
+            "- macOS. Default shell is zsh; Homebrew binaries live under `/opt/homebrew/bin` or `/usr/local/bin`.",
+            "- Terminal and Python/Node tooling use UTF-8 natively.",
+            "- Quote paths with spaces and use forward slashes in Python and Node code; avoid hard-coding `/Users/<name>`.",
+        ])
+    elif plat.startswith("win"):
+        lines.extend([
+            "- Windows 11. Claude's shell tool is Git Bash; for cmdlets run `powershell -NoProfile -Command \"...\"`.",
+            "- The console code page is not UTF-8. Set `PYTHONIOENCODING=utf-8` when Python reads or prints non-ASCII text.",
+            "- Quote paths with spaces. Use forward slashes in Node and Python code, and never hard-code `C:\\Users\\<name>`.",
+        ])
+    else:
+        lines.extend([
+            "- Linux / POSIX. Default shell is POSIX sh/bash; user binaries live in `~/.local/bin`.",
+            "- Quote paths with spaces and use forward slashes in Python and Node code.",
+        ])
+    if inv:
+        lines.append(f"- {inv}.")
+    return "\n".join(lines) + "\n"
+
+
 def hook_command(script_name, fallback_json, extra_args=()):
     py = sys.executable.replace("\\", "/")
     extra = (" " + " ".join(extra_args)) if extra_args else ""
@@ -442,6 +476,10 @@ def rulesync_generate(home):
                     h["command"] = hook_command("session_end.py", "{}", extra_args=("--format", "agy"))
         merged_hooks = {**prev_agy_hooks, **hooks}
         write_lf(agy_hooks_file, json.dumps(merged_hooks, indent=2, ensure_ascii=False) + "\n")
+
+    machine_md = render_machine_rules()
+    for dest in (home / ".claude" / "rules" / "machine.md", home / ".gemini" / "config" / "rules" / "machine.md"):
+        write_lf(dest, machine_md)
 
 
 def merge(base, extra):
