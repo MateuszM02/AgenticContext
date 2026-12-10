@@ -98,14 +98,11 @@ def ensure_node_modules():
     marker.write_text(lock, encoding="utf-8")
 
 
-def update_shell_profile(home, env_vars):
-    """Writes or updates a managed AgenticContext env + PATH block in ~/.zshrc or ~/.bashrc."""
-    profile = home / (".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc")
+def upsert_managed_block(path, body):
+    """Writes or updates a managed AgenticContext block in a line-based file while preserving user lines."""
     start, end = "# >>> AgenticContext >>>", "# <<< AgenticContext <<<"
-    lines = [start, *(f'export {k}="{v}"' for k, v in env_vars.items()),
-             'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac', end]
-    block = "\n".join(lines)
-    existing = profile.read_text(encoding="utf-8").replace("\r\n", "\n") if profile.exists() else ""
+    block = f"{start}\n{body.strip()}\n{end}"
+    existing = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else ""
     pattern = re.compile(rf"{re.escape(start)}\n.*?\n{re.escape(end)}", re.S)
     if pattern.search(existing):
         updated = pattern.sub(lambda _: block, existing, count=1)
@@ -114,8 +111,18 @@ def update_shell_profile(home, env_vars):
         updated = f"{existing}{sep}{block}\n"
     if not updated.endswith("\n"):
         updated += "\n"
-    write_lf(profile, updated)
-    return profile
+    write_lf(path, updated)
+    return path
+
+
+def update_shell_profile(home, env_vars):
+    """Writes or updates a managed AgenticContext env + PATH block in ~/.zshrc or ~/.bashrc."""
+    profile = home / (".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc")
+    body = "\n".join([
+        *(f'export {k}="{v}"' for k, v in env_vars.items()),
+        'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac',
+    ])
+    return upsert_managed_block(profile, body)
 
 
 def set_user_env(name, value):
@@ -460,6 +467,31 @@ def managed_permission_denies(target, home=None):
     return denies
 
 
+def snapshot_user_permissions(data, managed_deny):
+    """Captures pre-existing user allow, ask, and non-managed deny rules before rulesync overwrites them."""
+    perms = data.get("permissions")
+    if not isinstance(perms, dict):
+        return {}
+    snap = {}
+    for key in ("allow", "ask", "deny"):
+        vals = perms.get(key)
+        if not isinstance(vals, list):
+            continue
+        kept = [v for v in vals if key != "deny" or v not in managed_deny]
+        if kept:
+            snap[key] = kept
+    return snap
+
+
+def restore_user_permissions(data, snap):
+    if not snap:
+        return
+    perms = data.setdefault("permissions", {})
+    for key, prev in snap.items():
+        cur = perms.get(key) if isinstance(perms.get(key), list) else []
+        perms[key] = [*prev, *[x for x in cur if x not in prev]]
+
+
 def rulesync_generate(home):
     claude_mcp_file = home / ".claude.json"
     claude_settings_file = home / ".claude" / "settings.json"
@@ -470,19 +502,13 @@ def rulesync_generate(home):
     prev_claude_mcp = mcp_servers_of(read_json(claude_mcp_file), claude_mcp_file)
     prev_agy_mcp = mcp_servers_of(read_json(agy_mcp_file), agy_mcp_file)
     prev_agy_hooks = {k: v for k, v in read_json(agy_hooks_file).items() if k != "rulesync"}
-    managed_claude_denies = managed_permission_denies("claudecode")
-    prev_claude_denies = [
-        d for d in (read_json(claude_settings_file).get("permissions") or {}).get("deny", [])
-        if d not in managed_claude_denies
-    ]
-    managed_agy_denies = managed_permission_denies("antigravity-cli", home=home)
-    prev_agy_denies = [
-        d for d in (read_json(agy_cli_settings_file).get("permissions") or {}).get("deny", [])
-        if d not in managed_agy_denies
-    ]
+    claude_data = read_json(claude_settings_file)
+    prev_claude_perms = snapshot_user_permissions(claude_data, managed_permission_denies("claudecode"))
+    agy_cli_data = read_json(agy_cli_settings_file)
+    prev_agy_perms = snapshot_user_permissions(agy_cli_data, managed_permission_denies("antigravity-cli", home=home))
     managed_markers = ("pretool.py", "memory_commit.py", "precompact.py", "session_start.py", "session_end.py", "rtk hook claude")
     prev_claude_hooks = {}
-    raw_claude_hooks = read_json(claude_settings_file).get("hooks")
+    raw_claude_hooks = claude_data.get("hooks")
     if isinstance(raw_claude_hooks, dict):
         for ev, entries in raw_claude_hooks.items():
             if isinstance(entries, list):
@@ -498,29 +524,24 @@ def rulesync_generate(home):
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
     run("node", str(bin_path("rulesync", "rulesync")), "generate", cwd=REPO, env=env)
 
-    if (prev_claude_hooks or prev_claude_denies) and claude_settings_file.exists():
+    if (prev_claude_hooks or prev_claude_perms) and claude_settings_file.exists():
         cs = read_json(claude_settings_file)
         if prev_claude_hooks:
             cur_hooks = cs.get("hooks") if isinstance(cs.get("hooks"), dict) else {}
             for ev, entries in prev_claude_hooks.items():
                 cur_hooks[ev] = [*entries, *(cur_hooks.get(ev) or [])]
             cs["hooks"] = cur_hooks
-        if prev_claude_denies:
-            perms = cs.setdefault("permissions", {})
-            cur_denies = perms.get("deny") if isinstance(perms.get("deny"), list) else []
-            perms["deny"] = [*prev_claude_denies, *[d for d in cur_denies if d not in prev_claude_denies]]
+        restore_user_permissions(cs, prev_claude_perms)
         write_lf(claude_settings_file, json.dumps(cs, indent=2, ensure_ascii=False) + "\n")
 
-    if prev_agy_denies and agy_cli_settings_file.exists():
+    if prev_agy_perms and agy_cli_settings_file.exists():
         ag = read_json(agy_cli_settings_file)
-        perms = ag.setdefault("permissions", {})
-        cur_denies = perms.get("deny") if isinstance(perms.get("deny"), list) else []
-        perms["deny"] = [*prev_agy_denies, *[d for d in cur_denies if d not in prev_agy_denies]]
+        restore_user_permissions(ag, prev_agy_perms)
         write_lf(agy_cli_settings_file, json.dumps(ag, indent=2, ensure_ascii=False) + "\n")
 
     aiignore = REPO / ".rulesync" / ".aiignore"
     if aiignore.is_file():
-        write_lf(home / ".gemini" / ".geminiignore", aiignore.read_text(encoding="utf-8"))
+        upsert_managed_block(home / ".gemini" / ".geminiignore", aiignore.read_text(encoding="utf-8"))
 
     for path, prev_servers in ((claude_mcp_file, prev_claude_mcp), (agy_mcp_file, prev_agy_mcp)):
         if prev_servers and path.exists():
@@ -553,7 +574,7 @@ def rulesync_generate(home):
         write_lf(dest, machine_md)
 
 
-def stage_antigravity_plugin(home, env):
+def stage_antigravity_plugin(home):
     """Installs AgenticContext as an Antigravity plugin and strips duplicate loose IDE configs."""
     scripts_dir = str(REPO / "scripts")
     if scripts_dir not in sys.path:
@@ -691,7 +712,17 @@ def main():
         ext = ".cmd" if os.name == "nt" else ""
         installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "security-scan", "agent-memory")])
     rulesync_generate(home)
-    agy_plugin_dir = stage_antigravity_plugin(home, os.environ) if args.antigravity_plugin else None
+    if args.antigravity_plugin:
+        agy_plugin_dir = stage_antigravity_plugin(home)
+    else:
+        agy_plugin_dir = None
+        stale_plug = home / ".gemini" / "config" / "plugins" / "agentic-context"
+        if stale_plug.exists():
+            shutil.rmtree(stale_plug, ignore_errors=True)
+            try:
+                stale_plug.parent.rmdir()
+            except OSError:
+                pass
     plugins = merge_claude_settings(home, memory_dir)
     if not args.home and shutil.which("claude"):
         installed = out("claude", "plugin", "list")

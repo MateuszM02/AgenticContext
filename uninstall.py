@@ -141,12 +141,18 @@ def clean_rules_and_skills(home):
         Path(".claude") / "rules" / "machine.md",
         Path(".gemini") / "GEMINI.md",
         Path(".gemini") / "config" / "rules" / "machine.md",
-        Path(".gemini") / ".geminiignore",
     ):
         p = home / rel
         if p.is_file() or p.is_symlink():
             p.unlink()
         remove_if_empty(p.parent)
+
+    gem_ignore = home / ".gemini" / ".geminiignore"
+    if gem_ignore.is_file():
+        strip_shell_block(gem_ignore)
+        if not gem_ignore.read_text(encoding="utf-8").strip():
+            gem_ignore.unlink()
+            remove_if_empty(gem_ignore.parent)
 
     skill_names = [p.name for p in (REPO / ".rulesync" / "skills").iterdir() if p.is_dir()]
     for root in (

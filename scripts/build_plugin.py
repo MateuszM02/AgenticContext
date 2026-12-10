@@ -44,44 +44,145 @@ def split_frontmatter(text: str) -> tuple[dict, str]:
     return parse_simple_yaml(fm_raw), body
 
 
+UNESCAPES = {"\\": "\\", '"': '"', "n": "\n", "r": "\r", "t": "\t"}
+
+
+def split_inline_list(inner: str) -> list[str]:
+    items, start, in_q, q_ch, i, n = [], 0, False, "", 0, len(inner)
+    while i < n:
+        ch = inner[i]
+        if in_q:
+            if q_ch == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == q_ch:
+                if q_ch == "'" and i + 1 < n and inner[i + 1] == "'":
+                    i += 2
+                    continue
+                in_q = False
+        elif ch in ('"', "'"):
+            in_q, q_ch = True, ch
+        elif ch == ",":
+            items.append(inner[start:i])
+            start = i + 1
+        i += 1
+    items.append(inner[start:])
+    return items
+
+
 def parse_yaml_scalar(raw: str):
     s = raw.strip()
     if s in ("true", "True"):
         return True
     if s in ("false", "False"):
         return False
-    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
-        return s[1:-1]
+    if len(s) >= 2 and s.startswith('"') and s.endswith('"'):
+        return re.sub(r"\\([\s\S])", lambda m: UNESCAPES.get(m.group(1), m.group(0)), s[1:-1])
+    if len(s) >= 2 and s.startswith("'") and s.endswith("'"):
+        return s[1:-1].replace("''", "'")
     if s.startswith("[") and s.endswith("]"):
         inner = s[1:-1].strip()
         if not inner:
             return []
-        return [parse_yaml_scalar(p) for p in inner.split(",")]
+        return [parse_yaml_scalar(p) for p in split_inline_list(inner)]
     return s
 
 
-def parse_simple_yaml(text: str) -> dict:
-    """Parses 2-level YAML frontmatter blocks used in .rulesync rules, skills, and subagents."""
-    root: dict = {}
-    cur_map: dict | None = None
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
+def read_block_scalar(lines: list[str], start: int, parent_indent: int, style: str) -> tuple[str, int]:
+    """Reads YAML folded (>/>-/+) or literal (|/|-/+) multiline block scalars."""
+    block: list[str] = []
+    block_indent: int | None = None
+    i = start
+    while i < len(lines):
+        ln = lines[i]
+        if not ln.strip():
+            block.append("")
+            i += 1
             continue
-        indent = len(line) - len(line.lstrip(" "))
-        if indent == 0:
-            cur_map = None
-            if ":" not in line:
-                continue
-            k, v = line.split(":", 1)
-            k = k.strip()
-            if v.strip() == "":
-                root[k] = {}
-                cur_map = root[k]
+        ind = len(ln) - len(ln.lstrip(" "))
+        if ind <= parent_indent:
+            break
+        if block_indent is None:
+            block_indent = ind
+        block.append(ln[min(len(ln), block_indent):])
+        i += 1
+    while block and block[-1] == "":
+        block.pop()
+    if style.startswith(">"):
+        paragraphs: list[str] = []
+        cur: list[str] = []
+        for ln in block:
+            if ln == "":
+                if cur:
+                    paragraphs.append(" ".join(cur))
+                    cur = []
+                else:
+                    paragraphs.append("")
             else:
-                root[k] = parse_yaml_scalar(v)
-        elif cur_map is not None and ":" in line:
-            k, v = line.strip().split(":", 1)
-            cur_map[k.strip()] = parse_yaml_scalar(v)
+                cur.append(ln.strip())
+        if cur:
+            paragraphs.append(" ".join(cur))
+        val = "\n".join(paragraphs)
+    else:
+        val = "\n".join(block)
+    return (val if style.endswith("-") else val), i
+
+
+def parse_simple_yaml(text: str) -> dict:
+    """Parses YAML frontmatter blocks including nested maps, block lists, and folded/literal scalars."""
+    lines = text.splitlines()
+    root: dict = {}
+    stack: list[tuple[int, dict]] = [(-1, root)]
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        ind = len(raw) - len(raw.lstrip(" "))
+        while len(stack) > 1 and ind <= stack[-1][0]:
+            stack.pop()
+        container = stack[-1][1]
+        if ":" not in stripped or stripped.startswith("- "):
+            i += 1
+            continue
+        k, v = stripped.split(":", 1)
+        k, v_str = k.strip(), v.strip()
+        if v_str in (">", ">-", ">+", "|", "|-", "|+"):
+            val, i = read_block_scalar(lines, i + 1, ind, v_str)
+            container[k] = val
+            continue
+        if v_str == "":
+            # Peek ahead to determine block list vs nested mapping
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or lines[j].lstrip().startswith("#")):
+                j += 1
+            if j < len(lines):
+                next_raw = lines[j]
+                next_ind = len(next_raw) - len(next_raw.lstrip(" "))
+                if next_ind >= ind and next_raw.lstrip().startswith("- "):
+                    lst = []
+                    i = j
+                    while i < len(lines):
+                        item_raw = lines[i]
+                        if not item_raw.strip() or item_raw.lstrip().startswith("#"):
+                            i += 1
+                            continue
+                        item_ind = len(item_raw) - len(item_raw.lstrip(" "))
+                        if item_ind < ind or not item_raw.lstrip().startswith("- "):
+                            break
+                        lst.append(parse_yaml_scalar(item_raw.lstrip()[2:]))
+                        i += 1
+                    container[k] = lst
+                    continue
+            sub: dict = {}
+            container[k] = sub
+            stack.append((ind, sub))
+            i += 1
+            continue
+        container[k] = parse_yaml_scalar(v_str)
+        i += 1
     return root
 
 
@@ -203,7 +304,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
         servers_out = {}
         for sname, spec in servers_in.items():
             if isinstance(spec, dict) and spec.get("url"):
-                entry = {"serverUrl": spec["url"]}
+                entry = {"url": spec["url"]}
                 if spec.get("headers"):
                     entry["headers"] = spec["headers"]
                 servers_out[sname] = entry
@@ -289,13 +390,25 @@ def validate_plugin(plugin_dir: Path, run_agy_cli: bool = True) -> list[str]:
                     for ev, lst in cfg.items():
                         if ev == "enabled":
                             continue
+                        if ev not in FLAT_HOOK_EVENTS and ev not in GROUPED_HOOK_EVENTS:
+                            errors.append(f"hooks.json {hname}.{ev}: unsupported Antigravity event")
+                            continue
                         if not isinstance(lst, list):
                             errors.append(f"hooks.json {hname}.{ev} must be a list")
                             continue
-                        if ev in FLAT_HOOK_EVENTS and any(not isinstance(x, dict) or "command" not in x for x in lst):
+                        if ev in FLAT_HOOK_EVENTS and any(
+                            not isinstance(x, dict) or not isinstance(x.get("command"), str) or not x["command"].strip()
+                            for x in lst
+                        ):
                             errors.append(f"hooks.json {hname}.{ev} must be a flat list of command handlers")
-                        if ev in GROUPED_HOOK_EVENTS and any(not isinstance(x, dict) or "hooks" not in x for x in lst):
-                            errors.append(f"hooks.json {hname}.{ev} must use matcher+hooks wrapper")
+                        if ev in GROUPED_HOOK_EVENTS:
+                            for g in lst:
+                                hs = g.get("hooks") if isinstance(g, dict) else None
+                                if not isinstance(hs, list) or not hs or any(
+                                    not isinstance(h, dict) or not isinstance(h.get("command"), str) or not h["command"].strip()
+                                    for h in hs
+                                ):
+                                    errors.append(f"hooks.json {hname}.{ev} must use matcher+hooks wrapper with command")
         except ValueError as e:
             errors.append(f"invalid hooks.json: {e}")
 
