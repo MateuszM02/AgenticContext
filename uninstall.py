@@ -48,7 +48,7 @@ def clean_claude_settings(home):
         data.pop("enableArtifact", None)
 
     if isinstance(data.get("permissions"), dict) and isinstance(data["permissions"].get("deny"), list):
-        managed_deny = set(extra.get("permissions", {}).get("deny", []))
+        managed_deny = set(extra.get("permissions", {}).get("deny", [])) | install.managed_permission_denies("claudecode")
         data["permissions"]["deny"] = [x for x in data["permissions"]["deny"] if x not in managed_deny]
         if not data["permissions"]["deny"]:
             data["permissions"].pop("deny", None)
@@ -116,12 +116,32 @@ def clean_agy_hooks(home):
         install.write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
+def clean_agy_cli_settings(home):
+    path = home / ".gemini" / "antigravity-cli" / "settings.json"
+    if not path.is_file():
+        return
+    data = install.read_json(path)
+    managed_deny = install.managed_permission_denies("antigravity-cli", home=home)
+    if isinstance(data.get("permissions"), dict) and isinstance(data["permissions"].get("deny"), list):
+        data["permissions"]["deny"] = [x for x in data["permissions"]["deny"] if x not in managed_deny]
+        if not data["permissions"]["deny"]:
+            data["permissions"].pop("deny", None)
+        if not data["permissions"]:
+            data.pop("permissions", None)
+    if not data:
+        path.unlink()
+        remove_if_empty(path.parent)
+    else:
+        install.write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
 def clean_rules_and_skills(home):
     for rel in (
         Path(".claude") / "CLAUDE.md",
         Path(".claude") / "rules" / "machine.md",
         Path(".gemini") / "GEMINI.md",
         Path(".gemini") / "config" / "rules" / "machine.md",
+        Path(".gemini") / ".geminiignore",
     ):
         p = home / rel
         if p.is_file() or p.is_symlink():
@@ -235,6 +255,7 @@ def main():
     if not args.home:
         clean_claude_plugins(manifest)
     clean_claude_settings(home)
+    clean_agy_cli_settings(home)
     clean_mcp_file(home / ".claude.json", managed_mcp)
     clean_mcp_file(home / ".gemini" / "config" / "mcp_config.json", managed_mcp)
     clean_agy_hooks(home)

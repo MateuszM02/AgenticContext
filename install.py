@@ -416,15 +416,70 @@ def hook_command(script_name, fallback_json, extra_args=()):
             f'if [ -f "$d" ]; then {shlex.quote(py)} -I "$d"{extra}; else echo \'{fallback_json}\'; fi')
 
 
+def managed_permission_denies(target, home=None):
+    """Returns deny strings generated from .rulesync/permissions.jsonc for `claudecode` or `antigravity-cli`."""
+    perm_file = REPO / ".rulesync" / "permissions.jsonc"
+    if not perm_file.is_file():
+        return set()
+    cfg = read_json(perm_file).get("permission") or {}
+    tool_map = (
+        {"read": "Read", "edit": "Edit", "write": "Write", "bash": "Bash"}
+        if target == "claudecode"
+        else {"read": "read_file", "edit": "write_file", "write": "write_file", "bash": "command"}
+    )
+    homes = {h.as_posix().rstrip("/") for h in ((home, home.resolve()) if home else (Path.home(), Path.home().resolve()))}
+    denies = set()
+    for cat, rules in cfg.items():
+        if not isinstance(rules, dict):
+            continue
+        tname = tool_map.get(cat, cat)
+        for pat, action in rules.items():
+            if action != "deny":
+                continue
+            denies.add(f"{tname}({pat})")
+            if target != "claudecode":
+                if cat == "read":
+                    if pat.startswith("~/"):
+                        rel = pat[2:]
+                        if rel.endswith("/**"):
+                            rel = rel[:-3]
+                        elif rel.endswith("/*"):
+                            rel = rel[:-2]
+                        for h in homes:
+                            denies.add(f"{tname}({h}/{rel})")
+                    elif pat.startswith("**/"):
+                        denies.add(f"{tname}({pat[3:]})")
+                elif cat == "bash":
+                    stripped = pat.rstrip(" *")
+                    if stripped:
+                        denies.add(f"{tname}({stripped})")
+                    tokens = pat.split()
+                    esc = lambda s: re.sub(r"([.*+?^${}()|[\]\\])", r"\\\1", s)
+                    body = " ".join(f"^{esc(t[:-1])}.*$" if t.endswith("*") else f"^{esc(t)}$" for t in tokens)
+                    denies.add(f"{tname}(regex:{body})")
+    return denies
+
+
 def rulesync_generate(home):
     claude_mcp_file = home / ".claude.json"
     claude_settings_file = home / ".claude" / "settings.json"
     agy_mcp_file = home / ".gemini" / "config" / "mcp_config.json"
     agy_hooks_file = home / ".gemini" / "config" / "hooks.json"
+    agy_cli_settings_file = home / ".gemini" / "antigravity-cli" / "settings.json"
 
     prev_claude_mcp = mcp_servers_of(read_json(claude_mcp_file), claude_mcp_file)
     prev_agy_mcp = mcp_servers_of(read_json(agy_mcp_file), agy_mcp_file)
     prev_agy_hooks = {k: v for k, v in read_json(agy_hooks_file).items() if k != "rulesync"}
+    managed_claude_denies = managed_permission_denies("claudecode")
+    prev_claude_denies = [
+        d for d in (read_json(claude_settings_file).get("permissions") or {}).get("deny", [])
+        if d not in managed_claude_denies
+    ]
+    managed_agy_denies = managed_permission_denies("antigravity-cli", home=home)
+    prev_agy_denies = [
+        d for d in (read_json(agy_cli_settings_file).get("permissions") or {}).get("deny", [])
+        if d not in managed_agy_denies
+    ]
     managed_markers = ("pretool.py", "memory_commit.py", "precompact.py", "session_start.py", "session_end.py", "rtk hook claude")
     prev_claude_hooks = {}
     raw_claude_hooks = read_json(claude_settings_file).get("hooks")
@@ -443,13 +498,29 @@ def rulesync_generate(home):
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
     run("node", str(bin_path("rulesync", "rulesync")), "generate", cwd=REPO, env=env)
 
-    if prev_claude_hooks and claude_settings_file.exists():
+    if (prev_claude_hooks or prev_claude_denies) and claude_settings_file.exists():
         cs = read_json(claude_settings_file)
-        cur_hooks = cs.get("hooks") if isinstance(cs.get("hooks"), dict) else {}
-        for ev, entries in prev_claude_hooks.items():
-            cur_hooks[ev] = [*entries, *(cur_hooks.get(ev) or [])]
-        cs["hooks"] = cur_hooks
+        if prev_claude_hooks:
+            cur_hooks = cs.get("hooks") if isinstance(cs.get("hooks"), dict) else {}
+            for ev, entries in prev_claude_hooks.items():
+                cur_hooks[ev] = [*entries, *(cur_hooks.get(ev) or [])]
+            cs["hooks"] = cur_hooks
+        if prev_claude_denies:
+            perms = cs.setdefault("permissions", {})
+            cur_denies = perms.get("deny") if isinstance(perms.get("deny"), list) else []
+            perms["deny"] = [*prev_claude_denies, *[d for d in cur_denies if d not in prev_claude_denies]]
         write_lf(claude_settings_file, json.dumps(cs, indent=2, ensure_ascii=False) + "\n")
+
+    if prev_agy_denies and agy_cli_settings_file.exists():
+        ag = read_json(agy_cli_settings_file)
+        perms = ag.setdefault("permissions", {})
+        cur_denies = perms.get("deny") if isinstance(perms.get("deny"), list) else []
+        perms["deny"] = [*prev_agy_denies, *[d for d in cur_denies if d not in prev_agy_denies]]
+        write_lf(agy_cli_settings_file, json.dumps(ag, indent=2, ensure_ascii=False) + "\n")
+
+    aiignore = REPO / ".rulesync" / ".aiignore"
+    if aiignore.is_file():
+        write_lf(home / ".gemini" / ".geminiignore", aiignore.read_text(encoding="utf-8"))
 
     for path, prev_servers in ((claude_mcp_file, prev_claude_mcp), (agy_mcp_file, prev_agy_mcp)):
         if prev_servers and path.exists():

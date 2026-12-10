@@ -1,0 +1,37 @@
+// Cross-agent harness-level deny rules compiled by rulesync into Claude Code and Antigravity CLI settings.
+// Uses explicit .env variants rather than .env.* so .env.example remains readable.
+{
+  "permission": {
+    "read": {
+      ".env": "deny",
+      ".env.local": "deny",
+      ".env.prod": "deny",
+      ".env.production": "deny",
+      ".env.dev": "deny",
+      ".env.development": "deny",
+      ".env.test": "deny",
+      ".env.staging": "deny",
+      "**/.env": "deny",
+      "**/.env.local": "deny",
+      "**/.env.prod": "deny",
+      "**/.env.production": "deny",
+      "**/.env.dev": "deny",
+      "**/.env.development": "deny",
+      "**/.env.test": "deny",
+      "**/.env.staging": "deny",
+      "~/.ssh/**": "deny",
+      "~/.aws/credentials": "deny",
+      "~/.git-credentials": "deny",
+      "~/.netrc": "deny",
+      "**/github-recovery-codes.txt": "deny"
+    },
+    "bash": {
+      "git reset --hard*": "deny",
+      "git push --force *": "deny",
+      "git push -f *": "deny",
+      "git clean -f*": "deny",
+      "git clean -df*": "deny",
+      "git clean -fd*": "deny"
+    }
+  }
+}
