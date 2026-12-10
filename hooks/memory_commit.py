@@ -1,17 +1,47 @@
-"""PostToolUse hook (async) for AppForge memory_write/update/forget: commits the memory store folder.
+"""PostToolUse hook (async) for AppForge MCP memory tools and `agent-memory` CLI writes: commits the store folder.
 
-Commits only paths under APPFORGE_MEMORY_DIR, never pushes, and does nothing during a merge or rebase. The guard
-hook has already scanned the memory text for secrets. Always exits 0 and prints nothing, so it costs no tokens.
+Commits only paths under APPFORGE_MEMORY_DIR, never pushes, and does nothing during a merge or rebase.
+Unrelated Bash / run_command calls return immediately with zero git subprocesses. Always exits 0.
 """
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
+
+CLI_MUTATE = re.compile(r"\bagent-memory\b.*\b(write|update|forget|feedback|consolidate|sync)\b")
+
+
+def extract_cli_action(cmd):
+    m = CLI_MUTATE.search(cmd or "")
+    if not m:
+        return None, ""
+    what = m.group(1)
+    label = ""
+    try:
+        tokens = shlex.split(cmd, posix=True)
+    except ValueError:
+        tokens = (cmd or "").split()
+    for i, tok in enumerate(tokens):
+        if tok == "--title" and i + 1 < len(tokens):
+            label = tokens[i + 1]
+            break
+        if tok.startswith("--title="):
+            label = tok.split("=", 1)[1]
+            break
+    return what, label[:72]
+
 
 is_agy = False
 try:
     default_store = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "memory-engine", "store")
-    store = os.environ.get("APPFORGE_MEMORY_DIR") or default_store
+    store = (
+        os.environ.get("APPFORGE_MEMORY_DIR")
+        or (os.path.join(os.path.expanduser(os.environ["BACKUP321_COMMON_DIR"]), "agentic-memory")
+            if os.environ.get("BACKUP321_COMMON_DIR") else None)
+        or default_store
+    )
     event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     is_agy = "toolCall" in event
     if is_agy:
@@ -20,7 +50,16 @@ try:
         failed = bool(event.get("error"))
     else:
         tool_name, ti, failed = event.get("tool_name", ""), event.get("tool_input") or {}, False
-    if not failed and store and os.path.isdir(store):
+
+    what, label = None, ""
+    if "memory_" in tool_name:
+        what = tool_name.rsplit("memory_", 1)[-1]
+        label = (ti.get("title") or ti.get("id") or "").strip()[:72]
+    elif tool_name in ("Bash", "run_command"):
+        cmd = ti.get("CommandLine") or ti.get("command") or ""
+        what, label = extract_cli_action(cmd)
+
+    if what and not failed and store and os.path.isdir(store):
         def git(*a):
             return subprocess.run(["git", "-C", store, *a], capture_output=True, text=True, encoding="utf-8")
 
@@ -29,8 +68,6 @@ try:
         if git_dir and not busy:
             git("add", "-A", "--", ".")
             if git("diff", "--cached", "--quiet", "--", ".").returncode == 1:
-                what = tool_name.rsplit("memory_", 1)[-1]
-                label = (ti.get("title") or ti.get("id") or "").strip()[:72]
                 git("commit", "-q", "-m", f"Memory: {what} {label}".strip(), "--", ".")
 except Exception:
     pass

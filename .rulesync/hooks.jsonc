@@ -17,7 +17,7 @@
       ],
       "postToolUse": [
         {
-          "matcher": "mcp__.*appforge.*__memory_(write|update|forget)",
+          "matcher": "mcp__.*appforge.*__memory_(write|update|forget|feedback)|Bash",
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_commit.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\"",
           "timeout": 30,
           "async": true
@@ -48,7 +48,7 @@
       ],
       "postToolUse": [
         {
-          "matcher": ".*memory_(write|update|forget)",
+          "matcher": ".*memory_(write|update|forget|feedback)|run_command",
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_commit.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{}'; fi",
           "timeout": 30
         }
@@ -72,7 +72,7 @@
       ],
       "postToolUse": [
         {
-          "matcher": ".*memory_(write|update|forget)",
+          "matcher": ".*memory_(write|update|forget|feedback)|run_command",
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_commit.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{}'; fi",
           "timeout": 30
         }
