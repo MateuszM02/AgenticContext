@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Zero-token terminal statusline for Claude Code: model, branch, true free context, and session rate limits."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+
+def git_branch(cwd: str) -> str:
+    if not cwd or not os.path.isdir(cwd):
+        return ""
+    try:
+        r = subprocess.run(["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def num(val):
+    return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+
+
+def format_status(d: dict) -> str:
+    parts: list[str] = []
+    model = d.get("model")
+    if isinstance(model, dict):
+        name = (model.get("display_name") or model.get("id") or "").strip()
+        if name:
+            parts.append(name.replace("$", ""))
+    elif isinstance(model, str) and model.strip():
+        parts.append(model.strip().replace("$", ""))
+
+    ws = d.get("workspace") if isinstance(d.get("workspace"), dict) else {}
+    cwd = ws.get("current_dir") or d.get("cwd") or ""
+    branch = git_branch(str(cwd))
+    if branch:
+        parts.append(branch.replace("$", ""))
+
+    cw = d.get("context_window") if isinstance(d.get("context_window"), dict) else {}
+    rem = num(cw.get("remaining_percentage"))
+    used = num(cw.get("used_percentage"))
+    if rem is not None:
+        parts.append(f"free {round(max(0.0, rem - 16.5))}%")
+    elif used is not None:
+        parts.append(f"free {round(max(0.0, (100.0 - used) - 16.5))}%")
+
+    rl = d.get("rate_limits") if isinstance(d.get("rate_limits"), dict) else {}
+    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
+        bucket = rl.get(key)
+        if isinstance(bucket, dict):
+            pct = num(bucket.get("used_percentage"))
+            if pct is not None:
+                parts.append(f"{label} {round(max(0.0, pct))}%")
+
+    return " | ".join(parts)
+
+
+def main() -> None:
+    try:
+        raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
+        d = json.loads(raw) if raw else {}
+    except Exception:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    line = format_status(d)
+    if line:
+        print(line)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        pass
+    sys.exit(0)

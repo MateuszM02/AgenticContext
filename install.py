@@ -656,6 +656,15 @@ def resolve_install_memory_dir(home, is_temp_home=False):
     return memory_store.resolve_default_memory_dir(home=home, env=env)
 
 
+def statusline_command():
+    py = sys.executable.replace("\\", "/")
+    if os.name == "nt":
+        win_script = str(REPO / "scripts" / "statusline.py")
+        return f'if exist "{win_script}" ("{sys.executable}" -I "{win_script}")'
+    return (f'd="${{AGENTIC_CONTEXT_DIR:-${{CLAUDE_GLOBAL_DIR:-{REPO.as_posix()}}}}}/scripts/statusline.py"; '
+            f'[ ! -f "$d" ] || {shlex.quote(py)} -I "$d"')
+
+
 def merge_claude_settings(home, memory_dir=None):
     path = home / ".claude" / "settings.json"
     current = read_json(path)
@@ -664,6 +673,9 @@ def merge_claude_settings(home, memory_dir=None):
     env["AGENTIC_CONTEXT_DIR"] = REPO.as_posix()
     env["CLAUDE_GLOBAL_DIR"] = REPO.as_posix()
     env["APPFORGE_MEMORY_DIR"] = (memory_dir or (REPO / "memory-engine" / "store")).as_posix()
+    cur_sl = current.get("statusLine")
+    if not isinstance(cur_sl, dict) or "statusline.py" in cur_sl.get("command", ""):
+        extra["statusLine"] = {"type": "command", "command": statusline_command()}
     write_lf(path, json.dumps(merge(current, extra), indent=2, ensure_ascii=False) + "\n")
     return [p for p, on in extra.get("enabledPlugins", {}).items() if on]
 

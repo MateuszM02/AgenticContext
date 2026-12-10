@@ -80,6 +80,10 @@ def clean_claude_settings(home):
         if not data["hooks"]:
             data.pop("hooks", None)
 
+    sl = data.get("statusLine")
+    if isinstance(sl, dict) and "statusline.py" in sl.get("command", ""):
+        data.pop("statusLine", None)
+
     if not data or set(data.keys()) <= {"$schema"}:
         path.unlink()
     else:
