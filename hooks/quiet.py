@@ -4,18 +4,24 @@ On success: the last 10 lines. On failure: up to 40 lines that look like errors,
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
+if len(sys.argv) < 2:
+    print("usage: quiet.py <command>", file=sys.stderr)
+    sys.exit(2)
+
 cmd = sys.argv[1]
-r = subprocess.run(["bash", "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+shell = shutil.which("bash") or shutil.which("sh") or "sh"
+r = subprocess.run([shell, "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 text = r.stdout.decode("utf-8", errors="replace")
 lines = text.splitlines()
 log_dir = os.path.join(tempfile.gettempdir(), "claude-logs")
 os.makedirs(log_dir, exist_ok=True)
-log = os.path.join(log_dir, time.strftime("%Y%m%d-%H%M%S-") + re.sub(r"\W+", "_", cmd)[:40] + ".log")
+log = os.path.join(log_dir, time.strftime("%Y%m%d-%H%M%S-") + f"{os.getpid()}-" + re.sub(r"\W+", "_", cmd)[:40] + ".log")
 with open(log, "w", encoding="utf-8") as f:
     f.write(text)
 

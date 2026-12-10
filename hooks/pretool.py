@@ -33,7 +33,7 @@ SECRET_ARG = re.compile(rf"(\b(cat|head|tail|less|more|source|cp|mv|scp|base64|x
                         rf"[^;&|]*|<\s*)(^|[\s'\"/=])({SECRET_NAME})(?=$|[\s'\";&|)])", re.I)
 RESULTS = re.compile(r"llm-local-benchmark/results/[^/]+\.json$", re.I)
 ROOTISH = re.compile(r"^(/|\\|~|\.|\.\.|\*|/\*|[a-z]:[/\\]?|/[a-z]/?|(/[a-z]|[a-z]:)[/\\]users([/\\][^/\\]*)?[/\\]?"
-                     r"|~/?|\$\{?HOME\}?/?)\*?$", re.I)
+                     r"|/(?:users|home)(?:/[^/]+)?/?|~/?|\$\{?HOME\}?/?)\*?$", re.I)
 DANGER = [
     (r"\bgit\b(\s+-[cC]\s+\S+)*\s+push\b.*(\s--force(?!-with-lease)\b|\s-f\b|\s\+\S+)", "force push"),
     (r"\bgit\b.*\breset\s+--hard\b", "git reset --hard"),
@@ -46,12 +46,27 @@ DANGER = [
 # Only commands the RTK hook (`rtk hook claude`) leaves alone; it compresses npm run, tsc, pytest, git, grep and more.
 NOISY = re.compile(r"^(npm (test|ci|install)|node (--test|scripts/smoke\.mjs)|py( -\d+)? -m pytest)\b")
 QUIET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "quiet.py").replace("\\", "/")
+IS_AGY = False
+READ_TOOLS = {"Read", "read_file", "view_file"}
+WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "write_to_file",
+               "edit_file", "replace_file_content", "multi_replace_file_content"}
+CMD_TOOLS = {"Bash", "PowerShell", "Monitor", "run_command"}
 
 
 def deny(why):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                             "permissionDecisionReason": f"guard: {why}"}}))
+    if IS_AGY:
+        print(json.dumps({"decision": "deny", "reason": f"guard: {why}"}))
+    else:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                 "permissionDecisionReason": f"guard: {why}"}}))
     sys.exit(0)
+
+
+def allow(overwrite=None):
+    out = {"decision": "allow"}
+    if overwrite:
+        out["overwrite"] = overwrite
+    print(json.dumps(out))
 
 
 def scan(text, where):
@@ -61,7 +76,7 @@ def scan(text, where):
 
 
 def norm(p):
-    return os.path.normcase(os.path.abspath(p)).replace("\\", "/") if p else ""
+    return os.path.normcase(os.path.abspath(os.path.expanduser(p))).replace("\\", "/") if p else ""
 
 
 def rm_targets(cmd):
@@ -73,7 +88,7 @@ def rm_targets(cmd):
             words = part.split()
         if len(words) > 2 and words[0] in ("bash", "sh") and words[1].startswith("-") and "c" in words[1]:
             yield from rm_targets(words[2])
-        while words and words[0] in ("sudo", "command", "nice", "env"):
+        while words and (words[0] in ("sudo", "command", "nice", "env") or re.match(r"^[A-Za-z_]\w*=.*$", words[0])):
             words = words[1:]
         if words and os.path.basename(words[0]) == "rm":
             flags = [w for w in words[1:] if w.startswith("-")]
@@ -81,11 +96,20 @@ def rm_targets(cmd):
                 yield from (w for w in words[1:] if not w.startswith("-"))
 
 
+def git_cwd(part, default_cwd):
+    m = re.search(r"\bgit\b\s+-C\s+(\"([^\"]+)\"|'([^']+)'|(\S+))", part)
+    if not m:
+        return default_cwd
+    target = m.group(2) or m.group(3) or m.group(4)
+    return os.path.join(default_cwd, target)
+
+
 def check_bash(cmd, cwd):
     for t in rm_targets(cmd):
         if ROOTISH.match(t) or re.match(r"^\$\{?\w+\}?/|^\$\(", t):
             deny(f"recursive delete of {t!r}. Ask the user to run it themselves if it is really needed.")
-    for part in re.split(r"[;&|\n]+", cmd):  # per simple command, so one command's flags never count for another
+    parts = re.split(r"[;&|\n]+", cmd)
+    for part in parts:  # per simple command, so one command's flags never count for another
         for rx, name in DANGER:
             if re.search(rx, part):
                 deny(f"{name}. Ask the user to run it themselves if it is really needed.")
@@ -96,51 +120,79 @@ def check_bash(cmd, cwd):
             deny(f"{m.group(2)} exists; benchmark results are never overwritten")
     scan(cmd, "the command")
 
-    def git(*a):
-        return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace").stdout
+    def git(repo_cwd, *a):
+        return subprocess.run(["git", "-C", repo_cwd, *a], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace")
 
-    if re.search(r"\bgit\b.*\bcommit\b", cmd):
-        email = git("config", "user.email").strip()
-        if email and email != EMAIL:
-            deny(f"git user.email is {email}, expected {EMAIL}")
-        scan(git("diff", "HEAD"), "the changes about to be committed")
-        for f in git("ls-files", "--others", "--exclude-standard").splitlines():
-            p = os.path.join(cwd, f)
-            if os.path.getsize(p) < 1_000_000:
-                with open(p, encoding="utf-8", errors="replace") as fh:
-                    scan(fh.read(), f)
-    if re.search(r"\bgit\b.*\bpush\b", cmd):
-        scan(git("log", "-p", "@{u}..HEAD"), "the commits about to be pushed")
+    for part in parts:
+        repo_cwd = git_cwd(part, cwd)
+        if re.search(r"\bgit\b.*\bcommit\b", part):
+            email = git(repo_cwd, "config", "user.email").stdout.strip()
+            if email and email != EMAIL:
+                deny(f"git user.email is {email}, expected {EMAIL}")
+            scan(git(repo_cwd, "diff", "--cached").stdout, "the staged changes about to be committed")
+            scan(git(repo_cwd, "diff", "HEAD").stdout, "the changes about to be committed")
+            for f in git(repo_cwd, "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard").stdout.splitlines():
+                p = os.path.join(repo_cwd, f)
+                if os.path.isfile(p) and os.path.getsize(p) < 1_000_000:
+                    with open(p, encoding="utf-8", errors="replace") as fh:
+                        scan(fh.read(), f)
+        if re.search(r"\bgit\b.*\bpush\b", part):
+            has_upstream = git(repo_cwd, "rev-parse", "--verify", "--quiet", "@{u}").returncode == 0
+            log_args = ("log", "-p", "@{u}..HEAD") if has_upstream else ("log", "-p", "HEAD", "--not", "--remotes")
+            scan(git(repo_cwd, *log_args).stdout, "the commits about to be pushed")
 
 
-def quiet_rewrite(ti):
+def quiet_rewrite(ti, key="command"):
     """Wraps a known noisy command (optionally after `cd <dir> &&`) so only a summary reaches the context."""
-    cmd = ti.get("command", "")
+    cmd = ti.get(key, "")
     m = re.match(r"^(cd\s+\S+\s*&&\s*)?(.+)$", cmd.strip(), re.S)
+    if not m:
+        return False
     prefix, rest = m.group(1) or "", m.group(2)
     if "# raw" in cmd or re.search(r"[|<>;&\n]|\$\(|`", rest) or not NOISY.match(rest):
-        return
-    new = dict(ti, command=f"{prefix}python -I {shlex.quote(QUIET)} {shlex.quote(rest)}")
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": new}}))
+        return False
+    py = shlex.quote(sys.executable.replace("\\", "/"))
+    rewritten = f"{prefix}{py} -I {shlex.quote(QUIET)} {shlex.quote(rest)}"
+    if IS_AGY:
+        allow({key: rewritten})
+    else:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": dict(ti, **{key: rewritten})}}))
+    return True
 
 
 def main():
+    global IS_AGY
     d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    tool, ti, cwd = d.get("tool_name", ""), d.get("tool_input") or {}, d.get("cwd") or "."
-    if tool in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit"):
-        p = norm(ti.get("file_path") or ti.get("notebook_path") or "")
+    IS_AGY = "toolCall" in d
+    if IS_AGY:
+        tc = d.get("toolCall") or {}
+        tool, ti = tc.get("name", ""), tc.get("args") or {}
+        cwd = ti.get("Cwd") or d.get("cwd") or "."
+    else:
+        tool, ti, cwd = d.get("tool_name", ""), d.get("tool_input") or {}, d.get("cwd") or "."
+
+    if tool in READ_TOOLS or tool in WRITE_TOOLS:
+        p = norm(ti.get("file_path") or ti.get("notebook_path") or ti.get("Path") or ti.get("AbsolutePath") or ti.get("TargetFile") or "")
         if SECRET_PATH.search(p):
             deny(f"{p} is a secret file. Ask the user if it is really needed.")
-        if tool != "Read" and RESULTS.search(p) and os.path.exists(p):
-            deny(f"{p} exists; benchmark results are never overwritten")
-        scan(ti.get("content") or ti.get("new_string") or json.dumps(ti.get("edits", "")), p)
-    elif tool in ("Bash", "PowerShell", "Monitor"):
-        check_bash(ti.get("command", ""), cwd)
-        if tool == "Bash":
-            quiet_rewrite(ti)
-    elif tool.startswith("mcp__") and re.search(r"write|edit|create|push|update|send|post", tool, re.I):
+        if tool in WRITE_TOOLS:
+            if RESULTS.search(p) and os.path.exists(p):
+                deny(f"{p} exists; benchmark results are never overwritten")
+            for k in ("content", "new_string", "edits", "Content", "CodeContent", "Replacement", "ReplacementContent", "ReplacementChunks"):
+                val = ti.get(k)
+                if val:
+                    scan(val if isinstance(val, str) else json.dumps(val), p)
+    elif tool in CMD_TOOLS:
+        key = "CommandLine" if "CommandLine" in ti else "command"
+        check_bash(ti.get(key, ""), cwd)
+        if tool in ("Bash", "run_command") and quiet_rewrite(ti, key):
+            return
+    elif (tool.startswith("mcp") or IS_AGY) and re.search(r"write|edit|create|push|update|send|post", tool, re.I):
         scan(json.dumps(ti), tool)
+
+    if IS_AGY:
+        allow()
 
 
 try:

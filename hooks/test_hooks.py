@@ -71,44 +71,64 @@ def run(tool, ti, cwd):
     return "deny" if out.get("permissionDecision") == "deny" else "rewrite" if "updatedInput" in out else "allow"
 
 
-fails = [(c, exp, got) for c, exp in CASES if (got := run(*c)) != exp]
-for c, exp, got in fails:
-    print(f"FAIL {c[0]} {json.dumps(c[1])[:90]}: expected {exp}, got {got}")
+def run_agy(tool, args, cwd=tmp):
+    data = json.dumps({"hookEventName": "PreToolUse", "toolCall": {"name": tool, "args": args}, "cwd": cwd}).encode()
+    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "pretool.py")], input=data, capture_output=True)
+    if r.returncode:
+        return f"exit {r.returncode}: {r.stderr.decode(errors='replace').strip()}"
+    out = json.loads(r.stdout or b"{}")
+    return "deny" if out.get("decision") == "deny" else "rewrite" if "overwrite" in out else "allow"
 
-# quiet.py and RTK must never rewrite the same command (two updatedInput results would clash)
-if shutil.which("rtk"):
-    for c, exp in CASES:
-        if exp == "rewrite":
-            data = json.dumps({"tool_name": "Bash", "tool_input": c[1], "cwd": tmp}).encode()
-            if subprocess.run(["rtk", "hook", "claude"], input=data, capture_output=True).stdout.strip():
-                fails.append((c, "RTK leaves it alone", "RTK rewrites it too"))
-                print(f"FAIL {c[1]['command']}: RTK rewrites it too")
-else:
-    print("note: rtk not on PATH, overlap check skipped")
 
-# quiet.py keeps the exit code and shortens the output
-q = subprocess.run([sys.executable, "-I", os.path.join(HERE, "quiet.py"), "seq 1 500; echo 'Error: boom'; exit 3"],
-                   capture_output=True, text=True)
-quiet_ok = q.returncode == 3 and "Error: boom" in q.stdout and len(q.stdout.splitlines()) <= 25
-if not quiet_ok:
-    print(f"FAIL quiet.py: exit {q.returncode}, {len(q.stdout.splitlines())} lines")
+AGY_CASES = [
+    (("run_command", {"CommandLine": "rm -rf ~"}, tmp), "deny"),
+    (("run_command", {"CommandLine": "npm test"}, tmp), "rewrite"),
+    (("run_command", {"CommandLine": "git status"}, tmp), "allow"),
+    (("read_file", {"Path": "/p/.env.local"}, tmp), "deny"),
+    (("write_file", {"Path": "/p/a.py", "Content": f"k='{TOKEN}'"}, tmp), "deny"),
+]
 
-# memory_commit.py commits only the store folder of the repo it is pointed at
-store_repo = git_repo("store", "96058912+MateuszM02@users.noreply.github.com")
-store = os.path.join(store_repo, "memory-engine", "store")
-os.makedirs(store)
-for name, path in (("m.md", store), ("other.txt", store_repo)):
-    with open(os.path.join(path, name), "w") as f:
-        f.write("x\n")
-event = json.dumps({"tool_name": "mcp__appforge__memory_write", "tool_input": {"title": "A lesson"}}).encode()
-subprocess.run([sys.executable, "-I", os.path.join(HERE, "memory_commit.py")], input=event,
-               env=dict(os.environ, APPFORGE_MEMORY_DIR=store), check=True)
-log = subprocess.run(["git", "-C", store_repo, "log", "-1", "--name-only", "--format=%s"], capture_output=True, text=True).stdout
-mem_ok = log.split() == ["Memory:", "write", "A", "lesson", "memory-engine/store/m.md"]
-if not mem_ok:
-    print(f"FAIL memory_commit.py: {log!r}")
+try:
+    fails = [(c, exp, got) for c, exp in CASES if (got := run(*c)) != exp]
+    fails += [(c, exp, got) for c, exp in AGY_CASES if (got := run_agy(*c)) != exp]
+    for c, exp, got in fails:
+        print(f"FAIL {c[0]} {json.dumps(c[1])[:90]}: expected {exp}, got {got}")
 
-subprocess.run(["rm", "-rf", tmp])
-total = len(CASES) + 2
+    # quiet.py and RTK must never rewrite the same command (two updatedInput results would clash)
+    if shutil.which("rtk"):
+        for c, exp in CASES:
+            if exp == "rewrite":
+                data = json.dumps({"tool_name": "Bash", "tool_input": c[1], "cwd": tmp}).encode()
+                if subprocess.run(["rtk", "hook", "claude"], input=data, capture_output=True).stdout.strip():
+                    fails.append((c, "RTK leaves it alone", "RTK rewrites it too"))
+                    print(f"FAIL {c[1]['command']}: RTK rewrites it too")
+    else:
+        print("note: rtk not on PATH, overlap check skipped")
+
+    # quiet.py keeps the exit code and shortens the output
+    q = subprocess.run([sys.executable, "-I", os.path.join(HERE, "quiet.py"), "seq 1 500; echo 'Error: boom'; exit 3"],
+                       capture_output=True, text=True)
+    quiet_ok = q.returncode == 3 and "Error: boom" in q.stdout and len(q.stdout.splitlines()) <= 25
+    if not quiet_ok:
+        print(f"FAIL quiet.py: exit {q.returncode}, {len(q.stdout.splitlines())} lines")
+
+    # memory_commit.py commits only the store folder of the repo it is pointed at
+    store_repo = git_repo("store", "96058912+MateuszM02@users.noreply.github.com")
+    store = os.path.join(store_repo, "memory-engine", "store")
+    os.makedirs(store)
+    for name, path in (("m.md", store), ("other.txt", store_repo)):
+        with open(os.path.join(path, name), "w") as f:
+            f.write("x\n")
+    event = json.dumps({"tool_name": "mcp__appforge__memory_write", "tool_input": {"title": "A lesson"}}).encode()
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "memory_commit.py")], input=event,
+                   env=dict(os.environ, APPFORGE_MEMORY_DIR=store), check=True)
+    log = subprocess.run(["git", "-C", store_repo, "log", "-1", "--name-only", "--format=%s"], capture_output=True, text=True).stdout
+    mem_ok = log.split() == ["Memory:", "write", "A", "lesson", "memory-engine/store/m.md"]
+    if not mem_ok:
+        print(f"FAIL memory_commit.py: {log!r}")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+total = len(CASES) + len(AGY_CASES) + 2
 print(f"{total - len(fails) - (not quiet_ok) - (not mem_ok)}/{total} passed")
 sys.exit(1 if fails or not quiet_ok or not mem_ok else 0)
