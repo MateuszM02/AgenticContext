@@ -10,11 +10,22 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from agentic.memory.paths import resolve_store  # noqa: E402
+from agentic.memory.sync import sync_store  # noqa: E402
 
 
 def git_run(store: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(store), *args], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=5)
+    return subprocess.run(
+        ["git", "-C", str(store), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5,
+    )
 
 
 def main() -> None:
@@ -35,14 +46,9 @@ def main() -> None:
     )
 
     try:
-        scripts_dir = str(REPO / "scripts")
-        if scripts_dir not in sys.path:
-            sys.path.insert(0, scripts_dir)
-        import memory_store  # type: ignore
-
-        store = memory_store.resolve_store(None)
+        store = resolve_store(None)
         if store.is_dir():
-            memory_store.sync_store(store)
+            sync_store(store)
             git_dir = git_run(store, "rev-parse", "--absolute-git-dir").stdout.strip()
             busy = git_dir and any(
                 os.path.exists(os.path.join(git_dir, n)) for n in ("MERGE_HEAD", "rebase-merge", "rebase-apply")

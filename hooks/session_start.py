@@ -5,27 +5,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SECRETS = (
-    r"sk-ant-(?:api03|admin01)-[\w-]{93}AA",
-    r"gh[pousr]_[0-9A-Za-z]{36}",
-    r"github_pat_\w{82}",
-    r"\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}\b",
-    r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----",
-    r"\bsk-(?:proj|svcacct|admin)-[\w-]{20,}",
-    r"\bAIza[\w-]{35}\b",
-    r"\bhf_[A-Za-z]{34}\b",
-    r"xox[baprs]-[0-9A-Za-z-]{10,}",
-    r"\b(?:sk|rk)_live_[A-Za-z0-9]{10,99}\b",
-)
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
 
-
-def has_secret(text: str) -> bool:
-    return any(re.search(rx, text or "") for rx in SECRETS)
+from agentic.memory.paths import resolve_store  # noqa: E402
+from agentic.memory.store import load_entries  # noqa: E402
+from agentic.security import has_secret  # noqa: E402
 
 
 def read_handoff(cwd: str) -> str:
@@ -80,15 +69,10 @@ def matching_project_keys(store: Path, cwd: str) -> set[str]:
 
 
 def memory_context_block(cwd: str) -> str:
-    scripts_dir = str(REPO / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import memory_store  # type: ignore
-
-    store = memory_store.resolve_store(None)
+    store = resolve_store(None)
     if not store.is_dir():
         return ""
-    items = memory_store.load_entries(store)
+    items = load_entries(store)
     if not items:
         return ""
 

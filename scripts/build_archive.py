@@ -2,28 +2,31 @@
 leaving out starter entries and preferences, which the global rules already cover. Warns when check-repo or find-repo
 differ from their source in the Agensi repo (../Agensi or AGENSI_DIR). install.py runs this before generating.
 """
+from __future__ import annotations
+
 import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 repo = Path(__file__).resolve().parent.parent
+if str(repo) not in sys.path:
+    sys.path.insert(0, str(repo))
+
+from agentic.common import write_lf  # noqa: E402
+
 skills = repo / ".rulesync" / "skills"
 store = repo / "memory-engine" / "store"
 refs = skills / "memory-archive" / "references"
-
-
-def write_lf(path, text):
-    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
 
 
 def export_archive(store=store, refs=refs):
     index_file = store / "INDEX.md"
     if not index_file.is_file():
         return 0
-    names = {p.parent.name: json.loads(p.read_text(encoding="utf-8"))["name"]
-             for p in store.glob("projects/*/PROJECT.json")}
+    names = {p.parent.name: json.loads(p.read_text(encoding="utf-8"))["name"] for p in store.glob("projects/*/PROJECT.json")}
     index = []
     shutil.rmtree(refs, ignore_errors=True)
     for line in index_file.read_text(encoding="utf-8").splitlines():
