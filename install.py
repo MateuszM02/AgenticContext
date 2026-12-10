@@ -675,7 +675,10 @@ def merge_claude_settings(home, memory_dir=None):
     env["CLAUDE_GLOBAL_DIR"] = REPO.as_posix()
     env["APPFORGE_MEMORY_DIR"] = (memory_dir or (REPO / "memory-engine" / "store")).as_posix()
     cur_sl = current.get("statusLine")
-    if not isinstance(cur_sl, dict) or "statusline.py" in cur_sl.get("command", ""):
+    cur_cmd = cur_sl.get("command") if isinstance(cur_sl, dict) else None
+    if not isinstance(cur_sl, dict) or (isinstance(cur_cmd, str) and ("scripts/statusline.py" in cur_cmd or "scripts\\statusline.py" in cur_cmd)):
+        extra["statusLine"] = {"type": "command", "command": statusline_command()}
+    elif not isinstance(cur_sl, dict):
         extra["statusLine"] = {"type": "command", "command": statusline_command()}
     write_lf(path, json.dumps(merge(current, extra), indent=2, ensure_ascii=False) + "\n")
     return [p for p, on in extra.get("enabledPlugins", {}).items() if on]
@@ -686,11 +689,17 @@ def install_git_precommit(home):
     hooks_dir = home / ".config" / "agentic-context" / "git-hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
     hook_file = hooks_dir / "pre-commit"
+    gitconfig = home / ".gitconfig"
+    if gitconfig.is_file():
+        prev = subprocess.run(["git", "config", "--file", str(gitconfig), "core.hooksPath"],
+                              capture_output=True, text=True, check=False).stdout.strip()
+        if prev and Path(prev).expanduser().resolve() != hooks_dir.resolve():
+            print(f"note: replacing previous core.hooksPath ({prev}) in {gitconfig} with {hooks_dir.as_posix()}")
     py = shlex.quote(sys.executable.replace("\\", "/"))
     script = shlex.quote((REPO / "hooks" / "git_precommit.py").as_posix())
     write_lf(hook_file, f"#!/bin/sh\nexec {py} -I {script} \"$@\"\n")
     hook_file.chmod(0o755)
-    run("git", "config", "--file", str(home / ".gitconfig"), "core.hooksPath", hooks_dir.as_posix())
+    run("git", "config", "--file", str(gitconfig), "core.hooksPath", hooks_dir.as_posix())
     return hooks_dir
 
 

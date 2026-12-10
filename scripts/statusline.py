@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -20,14 +21,17 @@ def git_branch(cwd: str) -> str:
 
 
 def num(val):
-    return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+        return float(val)
+    return None
 
 
 def format_status(d: dict) -> str:
     parts: list[str] = []
     model = d.get("model")
     if isinstance(model, dict):
-        name = (model.get("display_name") or model.get("id") or "").strip()
+        raw_name = model.get("display_name") or model.get("id") or ""
+        name = raw_name.strip() if isinstance(raw_name, str) else ""
         if name:
             parts.append(name.replace("$", ""))
     elif isinstance(model, str) and model.strip():

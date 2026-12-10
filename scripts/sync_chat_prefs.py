@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from pathlib import Path
 
@@ -13,16 +12,19 @@ DEFAULT_OUT = REPO / "chat" / "preferences.md"
 
 
 def extract_light_models(global_text: str) -> tuple[str, str]:
-    haiku = "Haiku"
-    flash = "Gemini Flash"
+    in_routing = False
     for line in global_text.splitlines():
-        if line.lstrip().startswith("- Haiku") or "Gemini Flash" in line:
-            if "Gemini Flash" in line:
-                flash = "Gemini Flash"
-            if "Haiku" in line:
-                haiku = "Haiku"
-            break
-    return haiku, flash
+        s = line.strip()
+        if s.startswith("## "):
+            in_routing = s.lower() == "## model routing"
+            continue
+        if in_routing and s.startswith("- ") and ":" in s and "/" in s:
+            head = s[2:].split(":", 1)[0]
+            left, right = [p.strip() for p in head.split("/", 1)]
+            if left and right:
+                norm_right = "Gemini Flash" if right == "Gemini Flash-Lite or Flash" else right
+                return left, norm_right
+    raise ValueError("global.md missing '## Model routing' bullet with '<light-claude> / <light-gemini>: ...'")
 
 
 def render_chat_preferences(global_md_path: Path = DEFAULT_GLOBAL) -> str:
@@ -55,9 +57,12 @@ def render_chat_preferences(global_md_path: Path = DEFAULT_GLOBAL) -> str:
 def is_in_sync(out_path: Path = DEFAULT_OUT, global_md_path: Path = DEFAULT_GLOBAL) -> bool:
     if not out_path.is_file() or not global_md_path.is_file():
         return False
-    expected = render_chat_preferences(global_md_path)
-    actual = out_path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    return actual == expected
+    try:
+        expected = render_chat_preferences(global_md_path)
+        actual = out_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        return actual == expected
+    except (ValueError, OSError):
+        return False
 
 
 def main() -> int:
@@ -69,7 +74,11 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = ap.parse_args()
 
-    expected = render_chat_preferences(args.global_md)
+    try:
+        expected = render_chat_preferences(args.global_md)
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     if args.write:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_bytes(expected.encode("utf-8"))

@@ -38,17 +38,16 @@ PROTECTED_PATH = re.compile(
     r"|/\.gemini/antigravity-cli/settings\.json|/\.gemini/config/plugins/agentic-context/hooks\.json)$",
     re.I,
 )
-PIPE_SHELL = re.compile(
-    r"(?:\b(?:curl|wget|fetch)\b[^\n]*\|[^\n]*(?:\bsudo\s+)?\b(?:ba|z|da|a)?sh\b"
-    r"|\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n]*\|[^\n]*\b(?:iex|Invoke-Expression)\b)",
+PROTECTED_INLINE = re.compile(
+    r"(?:hooks[/\\]pretool\.py|\.claude[/\\]settings(?:\.local)?\.json"
+    r"|\.gemini[/\\]config[/\\]hooks\.json|\.gemini[/\\]antigravity-cli[/\\]settings\.json"
+    r"|plugins[/\\]agentic-context[/\\]hooks\.json)",
     re.I,
 )
-SELF_PROTECT_SHELL = re.compile(
-    r"(?:>>?|\b(?:tee|cp|mv|rm|sed\s+-i\S*|chmod|truncate)\b)[^;&\n]*"
-    r"(?:hooks/pretool\.py|\.claude/settings(?:\.local)?\.json|\.gemini/config/hooks\.json"
-    r"|\.gemini/antigravity-cli/settings\.json|plugins/agentic-context/hooks\.json)\b",
-    re.I,
-)
+SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ash", "ksh", "python", "python3", "py", "perl", "ruby", "node"}
+FETCH_CMDS = {"curl", "wget", "fetch"}
+MUTATORS = {"tee", "cp", "mv", "rm", "ln", "chmod", "truncate", "install", "dd"}
+INTERPRETERS = {"python", "python3", "py", "node", "perl", "ruby", "php"}
 ROOTISH = re.compile(r"^(/|\\|~|\.|\.\.|\*|/\*|[a-z]:[/\\]?|/[a-z]/?|(/[a-z]|[a-z]:)[/\\]users([/\\][^/\\]*)?[/\\]?"
                      r"|/(?:users|home)(?:/[^/]+)?/?|~/?|\$\{?HOME\}?/?)\*?$", re.I)
 DANGER = [
@@ -92,19 +91,107 @@ def scan(text, where):
             deny(f"{name} pattern in {where}. Keep secrets in env vars or an ignored .env.")
 
 
+def expand_norm_base(p, cwd=None):
+    exp = os.path.expanduser(p.replace("\\", "/"))
+    if cwd and not os.path.isabs(exp):
+        exp = os.path.join(cwd, exp)
+    return exp
+
+
 def norm(p, cwd=None):
     if not p:
         return ""
-    exp = os.path.expanduser(p)
-    if cwd and not os.path.isabs(exp):
-        exp = os.path.join(cwd, exp)
-    return os.path.normcase(os.path.abspath(exp)).replace("\\", "/")
+    return os.path.normcase(os.path.abspath(expand_norm_base(p, cwd))).replace("\\", "/")
 
 
-def is_protected_path(p):
-    if os.environ.get("AGENTIC_ALLOW_SELF_EDIT") == "1" or not p:
+def real_norm(p, cwd=None):
+    if not p:
+        return ""
+    return os.path.normcase(os.path.realpath(os.path.abspath(expand_norm_base(p, cwd)))).replace("\\", "/")
+
+
+def is_protected_path(p, raw_p=None, cwd=None):
+    if os.environ.get("AGENTIC_ALLOW_SELF_EDIT") == "1":
         return False
-    return bool(PROTECTED_PATH.search(p))
+    for cand in (p, real_norm(raw_p if raw_p is not None else p, cwd)):
+        if cand and PROTECTED_PATH.search(cand):
+            return True
+    return False
+
+
+def strip_cmd_wrappers(words):
+    while words and (words[0] in ("sudo", "command", "nice", "env") or re.match(r"^[A-Za-z_]\w*=.*$", words[0])):
+        words = words[1:]
+    return words
+
+
+def stage_exec(stage):
+    try:
+        words = shlex.split(stage.replace("\\", "/"), posix=True)
+    except ValueError:
+        words = stage.replace("\\", "/").split()
+    words = strip_cmd_wrappers(words)
+    return os.path.basename(words[0]).strip("\"'").lower() if words else ""
+
+
+def has_pipe_to_shell(cmd):
+    if re.search(r"(?i)\b(?:ba|z|da|a|k)?sh\b[^\n]*(?:<\(\s*(?:curl|wget|fetch)\b|-c\s+[\"']?\$\(\s*(?:curl|wget|fetch)\b)", cmd):
+        return True
+    for pipeline in re.split(r"(?:&&|\|\||[;\n])+", cmd):
+        if "|" not in pipeline:
+            continue
+        stages = [s.strip() for s in pipeline.split("|")]
+        saw_fetch = False
+        saw_ps_fetch = False
+        for st in stages:
+            ex = stage_exec(st)
+            if ex in FETCH_CMDS or (re.search(r"(?i)\b(?:curl|wget|fetch)\b", st) and re.search(r"^(?:powershell|pwsh|sh|bash|zsh)\b", st, re.I)):
+                saw_fetch = True
+                continue
+            if re.search(r"(?i)\b(?:irm|iwr|invoke-restmethod|invoke-webrequest)\b", st):
+                saw_ps_fetch = True
+                continue
+            if saw_fetch and ex in SHELL_RUNNERS:
+                return True
+            if saw_ps_fetch and (ex in ("iex", "invoke-expression") or re.match(r"^(?:iex|invoke-expression)\b", st.strip("\"'"), re.I)):
+                return True
+    return False
+
+
+def check_self_protect_shell(cmd, cwd):
+    if os.environ.get("AGENTIC_ALLOW_SELF_EDIT") == "1":
+        return
+    cur_cwd = cwd
+    for seg in re.split(r"(?:&&|\|\||[;|\n])+", cmd):
+        s = seg.strip()
+        if not s:
+            continue
+        try:
+            words = shlex.split(s.replace("\\", "/"), posix=True)
+        except ValueError:
+            words = s.replace("\\", "/").split()
+        clean_words = strip_cmd_wrappers(words)
+        if clean_words and clean_words[0] == "cd" and len(clean_words) > 1:
+            cur_cwd = norm(clean_words[1], cur_cwd)
+            continue
+
+        for m in re.finditer(r"(?:^|\s)\d?>>?\s*(\"([^\"]+)\"|'([^']+)'|([^\s;&|]+))", s):
+            target = (m.group(2) or m.group(3) or m.group(4) or "").replace("\\", "/")
+            if is_protected_path(norm(target, cur_cwd), target, cur_cwd):
+                deny("modifying the guard hook or live agent settings via shell redirect is blocked; set AGENTIC_ALLOW_SELF_EDIT=1 if intended.")
+
+        ex = os.path.basename(clean_words[0]).lower() if clean_words else ""
+        is_mut = ex in MUTATORS or (ex == "sed" and any(w == "-i" or w.startswith("-i") for w in clean_words[1:]))
+        if is_mut:
+            for arg in clean_words[1:]:
+                if arg.startswith("-"):
+                    continue
+                if is_protected_path(norm(arg, cur_cwd), arg, cur_cwd):
+                    deny("modifying or linking the guard hook or live agent settings via shell is blocked; set AGENTIC_ALLOW_SELF_EDIT=1 if intended.")
+
+        if ex in INTERPRETERS and any(w in ("-c", "-e") or w.startswith("-c") for w in clean_words[1:]):
+            if PROTECTED_INLINE.search(s) or re.search(r"\bpretool\.py\b", s):
+                deny("modifying the guard hook or live agent settings via inline interpreter is blocked; set AGENTIC_ALLOW_SELF_EDIT=1 if intended.")
 
 
 def rm_targets(cmd):
@@ -137,11 +224,9 @@ def check_bash(cmd, cwd):
         if ROOTISH.match(t) or re.match(r"^\$\{?\w+\}?/|^\$\(", t):
             deny(f"recursive delete of {t!r}. Ask the user to run it themselves if it is really needed.")
     parts = re.split(r"[;&|\n]+", cmd)
-    for pipeline in re.split(r"[;&\n]+", cmd):
-        if PIPE_SHELL.search(pipeline):
-            deny("piping remote content directly to a shell. Inspect the script first or ask the user.")
-        if os.environ.get("AGENTIC_ALLOW_SELF_EDIT") != "1" and SELF_PROTECT_SHELL.search(pipeline):
-            deny("modifying the guard hook or live agent settings via shell is blocked; set AGENTIC_ALLOW_SELF_EDIT=1 if intended.")
+    if has_pipe_to_shell(cmd):
+        deny("piping remote content directly to a shell or interpreter. Inspect the script first or ask the user.")
+    check_self_protect_shell(cmd, cwd)
     for part in parts:  # per simple command, so one command's flags never count for another
         for rx, name in DANGER:
             if re.search(rx, part):
@@ -238,7 +323,7 @@ def main():
         if SECRET_PATH.search(p):
             deny(f"{p} is a secret file. Ask the user if it is really needed.")
         if tool in WRITE_TOOLS:
-            if is_protected_path(p):
+            if is_protected_path(p, raw_p, cwd):
                 deny(f"{p} is guard/settings protected. Ask the user or set AGENTIC_ALLOW_SELF_EDIT=1.")
             if RESULTS.search(p) and os.path.exists(p):
                 deny(f"{p} exists; benchmark results are never overwritten")

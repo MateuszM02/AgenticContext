@@ -151,11 +151,16 @@ def check_memory_store(home: Path, custom_home: bool, memory_store_mod) -> dict:
 
 
 def check_chat_preferences(sync_mod) -> dict:
-    ok = sync_mod.is_in_sync()
+    try:
+        ok = sync_mod.is_in_sync()
+        detail = "chat/preferences.md matches global.md" if ok else "chat/preferences.md drifted (run scripts/sync_chat_prefs.py --write)"
+    except Exception as e:
+        ok = False
+        detail = f"chat_preferences error: {e}"
     return {
         "name": "chat_preferences",
         "status": "ok" if ok else "warn",
-        "detail": "chat/preferences.md matches global.md" if ok else "chat/preferences.md drifted (run scripts/sync_chat_prefs.py --write)",
+        "detail": detail,
     }
 
 

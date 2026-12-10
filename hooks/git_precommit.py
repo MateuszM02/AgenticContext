@@ -45,10 +45,11 @@ def main() -> int:
             print(f"git pre-commit blocked: staged secret file path {raw_path}", file=sys.stderr)
             return 1
 
-    diff = git_out("diff", "--cached")
+    diff = git_out("diff", "--cached", "--unified=0")
+    added = "\n".join(ln[1:] for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++ "))
     for rx, name in SECRETS:
-        if re.search(rx, diff):
-            print(f"git pre-commit blocked: {name} pattern found in staged diff", file=sys.stderr)
+        if re.search(rx, added):
+            print(f"git pre-commit blocked: {name} pattern found in added lines", file=sys.stderr)
             return 1
 
     return 0

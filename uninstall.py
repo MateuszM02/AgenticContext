@@ -81,7 +81,8 @@ def clean_claude_settings(home):
             data.pop("hooks", None)
 
     sl = data.get("statusLine")
-    if isinstance(sl, dict) and "statusline.py" in sl.get("command", ""):
+    sl_cmd = sl.get("command") if isinstance(sl, dict) else None
+    if isinstance(sl_cmd, str) and ("scripts/statusline.py" in sl_cmd or "scripts\\statusline.py" in sl_cmd):
         data.pop("statusLine", None)
 
     if not data or set(data.keys()) <= {"$schema"}:
