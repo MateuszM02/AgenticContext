@@ -6,30 +6,17 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-EMAIL = "96058912+MateuszM02@users.noreply.github.com"
-SECRETS = (
-    (r"sk-ant-(?:api03|admin01)-[\w-]{93}AA", "Anthropic key"),
-    (r"gh[pousr]_[0-9A-Za-z]{36}", "GitHub token"),
-    (r"github_pat_\w{82}", "GitHub fine-grained token"),
-    (r"\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}\b", "AWS access key"),
-    (r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----", "private key"),
-    (r"\bsk-(?:proj|svcacct|admin)-[\w-]{20,}", "OpenAI key"),
-    (r"\bAIza[\w-]{35}\b", "Google API key"),
-    (r"\bhf_[A-Za-z]{34}\b", "Hugging Face token"),
-    (r"xox[baprs]-[0-9A-Za-z-]{10,}", "Slack token"),
-    (r"\b(?:sk|rk)_live_[A-Za-z0-9]{10,99}\b", "Stripe live key"),
-)
-SECRET_NAME = (
-    r"\.env(?:\.(?:local|prod|production|dev|development|test|staging))?|github-recovery-codes\.txt"
-    r"|\.git-credentials|\.netrc|id_(?:rsa|ed25519|ecdsa)|\.ssh|\.aws/credentials"
-)
-SECRET_PATH = re.compile(rf"(^|/)({SECRET_NAME})($|/)", re.I)
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from agentic.security import EMAIL, SECRETS, SECRET_PATH  # noqa: E402
 
 
 def git_out(*args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace").stdout
+    return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
 
 
 def main() -> int:
