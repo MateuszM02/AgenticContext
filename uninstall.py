@@ -158,6 +158,15 @@ def clean_rules_and_skills(home):
             shutil.rmtree(root / name, ignore_errors=True)
         remove_if_empty(root)
 
+    agent_dir = REPO / ".rulesync" / "subagents"
+    agent_names = [p.name for p in agent_dir.glob("*.md")] if agent_dir.is_dir() else []
+    for root in (home / ".claude" / "agents", home / ".gemini" / "config" / "agents"):
+        for name in agent_names:
+            p = root / name
+            if p.is_file() or p.is_symlink():
+                p.unlink()
+        remove_if_empty(root)
+
 
 def strip_shell_block(profile):
     if not profile.is_file():
