@@ -15,8 +15,12 @@ FETCH_CMDS = {"curl", "wget", "fetch"}
 MUTATORS = {"tee", "cp", "mv", "rm", "ln", "chmod", "truncate", "install", "dd"}
 INTERPRETERS = {"python", "python3", "py", "node", "perl", "ruby", "php"}
 WRAPPER_VAL_FLAGS = {
-    "sudo": {"-u", "-g", "-h", "-p", "-r", "-t", "-U", "-C", "-D", "-R", "-T"},
-    "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
+    "sudo": {
+        "-u", "-g", "-h", "-p", "-r", "-t", "-U", "-C", "-D", "-R", "-T",
+        "--user", "--group", "--host", "--prompt", "--role", "--type",
+        "--other-user", "--close-from", "--chdir", "--chroot", "--command-timeout",
+    },
+    "env": {"-u", "-C", "--unset", "--chdir"},
     "nice": {"-n", "--adjustment"},
     "command": set(),
 }
@@ -43,27 +47,60 @@ def scan_text(text: str, where: str) -> None:
         raise GuardDeny(f"{name} pattern in {where}. Keep secrets in env vars or an ignored .env.")
 
 
+def _split_env_payload(payload: str) -> list[str]:
+    norm_p = re.sub(r"\\(?![\"'\\ ])", "/", payload)
+    try:
+        return shlex.split(norm_p, posix=True)
+    except ValueError:
+        return norm_p.split()
+
+
 def strip_cmd_wrappers(words: list[str]) -> list[str]:
-    """Strips env var assignments and command wrappers (sudo/env/nice/command + flags)."""
+    """Strips env var assignments and command wrappers (sudo/env/nice/command + short/long flags and env -S)."""
     out = list(words)
-    while out:
+    steps = 0
+    while out and steps < 32:
+        steps += 1
         head = out[0]
         if re.match(r"^[A-Za-z_]\w*=.*$", head):
             out = out[1:]
             continue
         base = os.path.basename(head).lower()
-        if base in WRAPPER_VAL_FLAGS:
-            val_flags = WRAPPER_VAL_FLAGS[base]
+        if base not in WRAPPER_VAL_FLAGS:
+            break
+        val_flags = WRAPPER_VAL_FLAGS[base]
+        out = out[1:]
+        while out and out[0].startswith("-") and out[0] != "-":
+            flag = out[0]
             out = out[1:]
-            while out and out[0].startswith("-") and out[0] != "-":
-                flag = out[0]
-                out = out[1:]
-                if flag == "--":
-                    break
-                if flag in val_flags and out:
+            if flag == "--":
+                break
+            if base == "env" and flag.startswith("--split-string="):
+                out = _split_env_payload(flag.split("=", 1)[1]) + out
+                continue
+            if base == "env" and flag == "--split-string":
+                if out:
+                    payload = out[0]
+                    out = _split_env_payload(payload) + out[1:]
+                continue
+            if flag.startswith("--"):
+                if "=" not in flag and flag in val_flags and out:
                     out = out[1:]
-            continue
-        break
+                continue
+            for idx, ch in enumerate(flag[1:]):
+                short = f"-{ch}"
+                rest = flag[2 + idx :]
+                if base == "env" and ch == "S":
+                    if rest:
+                        out = _split_env_payload(rest) + out
+                    elif out:
+                        payload = out[0]
+                        out = _split_env_payload(payload) + out[1:]
+                    break
+                if short in val_flags:
+                    if not rest and out:
+                        out = out[1:]
+                    break
     return out
 
 
@@ -145,10 +182,11 @@ def check_self_protect_shell(cmd: str, cwd: str) -> None:
 def rm_targets(cmd: str):
     """Yields targets of recursive rm in each simple command, including inside bash/sh/zsh -c '...'."""
     for part in re.split(r"[;&|\n]+", cmd):
+        norm_part = re.sub(r"\\(?![\"'\\ ])", "/", part)
         try:
-            words = shlex.split(part, posix=True)
+            words = shlex.split(norm_part, posix=True)
         except ValueError:
-            words = part.split()
+            words = norm_part.split()
         words = strip_cmd_wrappers(words)
         if len(words) > 2 and os.path.basename(words[0]) in ("bash", "sh", "zsh") and words[1].startswith("-") and "c" in words[1]:
             yield from rm_targets(words[2])

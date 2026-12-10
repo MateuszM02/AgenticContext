@@ -19,6 +19,7 @@ from agentic.common import (
     read_json,
     run_cmd,
     upsert_managed_block,
+    write_json,
     write_lf,
 )
 from agentic.installer.deps import bin_path
@@ -143,12 +144,12 @@ def rulesync_generate(home: Path) -> None:
                 cur_hooks[ev] = [*entries, *(cur_hooks.get(ev) or [])]
             cs["hooks"] = cur_hooks
         restore_user_permissions(cs, prev_claude_perms)
-        write_lf(claude_settings_file, json.dumps(cs, indent=2, ensure_ascii=False) + "\n")
+        write_json(claude_settings_file, cs)
 
     if prev_agy_perms and agy_cli_settings_file.exists():
         ag = read_json(agy_cli_settings_file)
         restore_user_permissions(ag, prev_agy_perms)
-        write_lf(agy_cli_settings_file, json.dumps(ag, indent=2, ensure_ascii=False) + "\n")
+        write_json(agy_cli_settings_file, ag)
 
     aiignore = REPO / ".rulesync" / ".aiignore"
     if aiignore.is_file():
@@ -158,7 +159,7 @@ def rulesync_generate(home: Path) -> None:
         if prev_servers and path.exists():
             data = read_json(path)
             data["mcpServers"] = {**prev_servers, **mcp_servers_of(data, path)}
-            write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            write_json(path, data)
 
     if agy_hooks_file.exists():
         hooks = read_json(agy_hooks_file)
@@ -178,7 +179,7 @@ def rulesync_generate(home: Path) -> None:
                 if isinstance(h, dict) and "session_end.py" in h.get("command", ""):
                     h["command"] = hook_command("session_end.py", "{}", extra_args=("--format", "agy"))
         merged_hooks = {**prev_agy_hooks, **hooks}
-        write_lf(agy_hooks_file, json.dumps(merged_hooks, indent=2, ensure_ascii=False) + "\n")
+        write_json(agy_hooks_file, merged_hooks)
 
     machine_md = render_machine_rules()
     for dest in (home / ".claude" / "rules" / "machine.md", home / ".gemini" / "config" / "rules" / "machine.md"):
@@ -215,7 +216,7 @@ def stage_antigravity_plugin(home: Path) -> Path:
         hdata = read_json(agy_hooks_file)
         hdata.pop("rulesync", None)
         if hdata:
-            write_lf(agy_hooks_file, json.dumps(hdata, indent=2, ensure_ascii=False) + "\n")
+            write_json(agy_hooks_file, hdata)
         else:
             agy_hooks_file.unlink()
 
@@ -229,11 +230,11 @@ def stage_antigravity_plugin(home: Path) -> Path:
             servers.pop(name, None)
         if servers:
             mdata["mcpServers"] = servers
-            write_lf(agy_mcp_file, json.dumps(mdata, indent=2, ensure_ascii=False) + "\n")
+            write_json(agy_mcp_file, mdata)
         else:
             mdata.pop("mcpServers", None)
             if mdata:
-                write_lf(agy_mcp_file, json.dumps(mdata, indent=2, ensure_ascii=False) + "\n")
+                write_json(agy_mcp_file, mdata)
             else:
                 agy_mcp_file.unlink()
 
@@ -280,7 +281,7 @@ def merge_claude_settings(home: Path, memory_dir: Path | None = None) -> list[st
         or any(m in cur_cmd for m in STATUSLINE_MARKERS)
     ):
         extra["statusLine"] = {"type": "command", "command": statusline_command()}
-    write_lf(path, json.dumps(deep_merge(current, extra), indent=2, ensure_ascii=False) + "\n")
+    write_json(path, deep_merge(current, extra))
     return [p for p, on in extra.get("enabledPlugins", {}).items() if on]
 
 

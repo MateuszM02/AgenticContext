@@ -20,7 +20,7 @@ from agentic.common import (
     read_json,
     remove_if_empty,
     strip_managed_block,
-    write_lf,
+    write_json,
 )
 from agentic.installer.config import managed_permission_denies
 
@@ -90,7 +90,7 @@ def clean_claude_settings(home: Path) -> None:
     if not data or set(data.keys()) <= {"$schema"}:
         path.unlink()
     else:
-        write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        write_json(path, data)
 
 
 def clean_mcp_file(path: Path, managed_servers: list[str] | tuple[str, ...]) -> None:
@@ -109,7 +109,7 @@ def clean_mcp_file(path: Path, managed_servers: list[str] | tuple[str, ...]) -> 
     if not data:
         path.unlink()
     else:
-        write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        write_json(path, data)
 
 
 def clean_agy_hooks(home: Path) -> None:
@@ -122,7 +122,7 @@ def clean_agy_hooks(home: Path) -> None:
     if not data:
         path.unlink()
     else:
-        write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        write_json(path, data)
 
 
 def clean_agy_cli_settings(home: Path) -> None:
@@ -142,7 +142,7 @@ def clean_agy_cli_settings(home: Path) -> None:
         path.unlink()
         remove_if_empty(path.parent)
     else:
-        write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        write_json(path, data)
 
 
 def clean_rules_and_skills(home: Path) -> None:

@@ -18,14 +18,14 @@ from agentic.common import BACKUP_REPO, out_cmd, run_cmd, sha256
 RULES = Path.home() / ".cache" / "agentic-context" / "opengrep-rules"
 
 
-def deps() -> dict:
+def load_deps() -> dict:
     """Loads pinned tool metadata and checksums from deps.json."""
     return json.loads((REPO / "deps.json").read_text(encoding="utf-8"))
 
 
 def fetch_backup(asset: str, digest: str, folder) -> Path:
     """Downloads and verifies a fallback release asset from the deps release."""
-    run_cmd("gh", "release", "download", deps()["release"], "-R", BACKUP_REPO, "-p", asset, "-D", str(folder), "--clobber")
+    run_cmd("gh", "release", "download", load_deps()["release"], "-R", BACKUP_REPO, "-p", asset, "-D", str(folder), "--clobber")
     path = Path(folder) / asset
     if sha256(path) != digest:
         sys.exit(f"checksum mismatch for the backup {asset}")
@@ -57,7 +57,7 @@ def ensure_node_modules() -> None:
     try:
         run_cmd("npm", "ci", "--no-audit", "--no-fund", cwd=REPO)
     except subprocess.CalledProcessError:
-        backup = deps()["node_modules"]
+        backup = load_deps()["node_modules"]
         if backup["lock_sha256"] != lock:
             sys.exit("npm ci failed, and the backup was built from a different package-lock.json")
         print("npm ci failed; using the backup copy from the deps release")
@@ -99,7 +99,7 @@ def extract_tar_binary(archive_path: Path, name: str, dest: Path) -> None:
 
 def ensure_tool(name: str, bin_dir: Path) -> str | None:
     """Installs a pinned tool binary from deps.json (Windows or macOS) from its GitHub release."""
-    tool = deps()["tools"][name]
+    tool = load_deps()["tools"][name]
     if shutil.which(name):
         try:
             if tool["tag"].lstrip("v") in out_cmd(name, "--version"):
@@ -174,7 +174,7 @@ def extract_rules(zip_path: Path, dest: Path, dirs: list[str] | tuple[str, ...])
 
 def ensure_rules(dest: Path = RULES) -> None:
     """Downloads or restores pinned opengrep rule YAML directories into dest."""
-    rules = deps()["opengrep_rules"]
+    rules = load_deps()["opengrep_rules"]
     if (dest / ".commit").is_file() and (dest / ".commit").read_text() == rules["commit"]:
         return
     with tempfile.TemporaryDirectory() as d:

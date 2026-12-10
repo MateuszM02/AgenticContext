@@ -15,13 +15,13 @@ from agentic.installer.config import (
 from agentic.installer.deps import (
     RULES,
     bin_path,
-    deps,
     ensure_node_modules,
     ensure_rules,
     ensure_tool,
     extract_rules,
     extract_tar_binary,
     fetch_backup,
+    load_deps,
     macos_asset,
 )
 from agentic.installer.env import launcher, link_commands, record_manifest, set_user_env, update_shell_profile, user_bin
@@ -50,7 +50,6 @@ __all__ = [
     "clean_git_hook",
     "clean_mcp_file",
     "clean_rules_and_skills",
-    "deps",
     "ensure_node_modules",
     "ensure_rules",
     "ensure_tool",
@@ -60,6 +59,7 @@ __all__ = [
     "install_git_precommit",
     "launcher",
     "link_commands",
+    "load_deps",
     "macos_asset",
     "managed_permission_denies",
     "merge_claude_settings",

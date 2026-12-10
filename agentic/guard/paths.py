@@ -5,12 +5,13 @@ import os
 import re
 
 PROTECTED_PATH = re.compile(
-    r"(?:/hooks/pretool\.py|/agentic/guard/[^/]+\.py|/agentic/security\.py|/\.claude/settings(?:\.local)?\.json"
+    r"(?:/hooks/pretool\.py|/hooks/?$|/agentic/__init__\.py|/agentic/?$|/agentic/guard/[^/]+\.py|/agentic/guard/?$"
+    r"|/agentic/security\.py|/\.claude/settings(?:\.local)?\.json"
     r"|/\.gemini/config/hooks\.json|/\.gemini/antigravity-cli/settings\.json|/\.gemini/config/plugins/agentic-context/hooks\.json)$",
     re.I,
 )
 PROTECTED_INLINE = re.compile(
-    r"(?:hooks[/\\]pretool\.py|agentic[/\\]guard[/\\][^/\\]+\.py|agentic[/\\]security\.py"
+    r"(?:hooks[/\\]pretool\.py|agentic[/\\]__init__\.py|agentic[/\\]guard(?:[/\\][^/\\]+\.py|\b)|agentic[/\\]security\.py"
     r"|\.claude[/\\]settings(?:\.local)?\.json|\.gemini[/\\]config[/\\]hooks\.json"
     r"|\.gemini[/\\]antigravity-cli[/\\]settings\.json|plugins[/\\]agentic-context[/\\]hooks\.json)",
     re.I,

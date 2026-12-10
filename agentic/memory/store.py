@@ -294,7 +294,7 @@ def update_entry(
     raw_body: str | None = None,
     tags_raw: str | None = None,
     kind: str | None = None,
-    pinned: str | None = None,
+    pinned: bool | str | None = None,
 ) -> str:
     """Updates an existing entry's title, body, tags, kind, or pinned status."""
     it = locate_id(store, entry_id)
@@ -308,7 +308,7 @@ def update_entry(
     extra = [t.strip().lower() for t in tags_raw.split(",") if t.strip()] if tags_raw is not None else it["tags"]
     meta["tags"] = list(dict.fromkeys([eff_kind, *extra]))
     if pinned is not None:
-        meta["pinned"] = pinned == "true"
+        meta["pinned"] = pinned if isinstance(pinned, bool) else str(pinned).strip().lower() == "true"
     write_lf(Path(it["path"]), dump_memory_md(meta, title, body))
     invalidate_db(Path(it["root"]))
     write_index(store)

@@ -1,13 +1,12 @@
 """Packages AgenticContext customizations into an Antigravity plugin bundle."""
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import mcp_servers_of, read_json, write_lf
+from agentic.common import mcp_servers_of, read_json, write_json, write_lf
 from agentic.rules_gen import hook_command, render_machine_rules
 from agentic.yaml_frontmatter import fmt_yaml_val, split_frontmatter, strip_frontmatter
 
@@ -52,7 +51,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
             "Audit recent changes with the adversarial-verifier subagent",
         ],
     }
-    write_lf(out_dir / "plugin.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+    write_json(out_dir / "plugin.json", manifest)
     write_lf(
         out_dir / "README.md",
         "# AgenticContext Plugin\n\nBundled Antigravity plugin generated from `.rulesync/` by `scripts/build_plugin.py`.\n",
@@ -123,7 +122,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
         ],
     }
     plugin_hooks = {k: v for k, v in plugin_hooks.items() if v}
-    write_lf(out_dir / "hooks.json", json.dumps({"agentic-context": plugin_hooks}, indent=2, ensure_ascii=False) + "\n")
+    write_json(out_dir / "hooks.json", {"agentic-context": plugin_hooks})
 
     if include_mcp:
         mcp_file = REPO / ".rulesync" / "mcp.jsonc"
@@ -137,6 +136,6 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
                 servers_out[sname] = entry
             else:
                 servers_out[sname] = spec
-        write_lf(out_dir / "mcp_config.json", json.dumps({"mcpServers": servers_out}, indent=2, ensure_ascii=False) + "\n")
+        write_json(out_dir / "mcp_config.json", {"mcpServers": servers_out})
 
     return out_dir

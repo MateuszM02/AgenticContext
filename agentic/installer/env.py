@@ -1,14 +1,13 @@
 """Shell profile, environment variables, install manifest, and ~/.local/bin launcher helpers."""
 from __future__ import annotations
 
-import json
 import os
 import shlex
 import sys
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import MANIFEST_REL, SERVERS, read_json, run_cmd, upsert_managed_block, write_lf
+from agentic.common import MANIFEST_REL, SERVERS, read_json, run_cmd, upsert_managed_block, write_json, write_lf
 from agentic.installer.deps import bin_path
 
 
@@ -61,7 +60,7 @@ def record_manifest(home: Path, updates: dict) -> Path:
             data[k] = {**data[k], **v}
         else:
             data[k] = v
-    write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    write_json(path, data)
     return path
 
 
