@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Read-only diagnostic check for AgenticContext rules, JSON/plugin configs, hooks, memory store, and deps."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def check_rule_budgets(build_plugin_mod) -> dict:
+    errors: list[str] = []
+    g_path = REPO / ".rulesync" / "rules" / "global.md"
+    if not g_path.is_file():
+        errors.append("missing global.md")
+    else:
+        g_len = len(g_path.read_text(encoding="utf-8"))
+        if g_len >= 6000:
+            errors.append(f"global.md too long ({g_len} >= 6000 chars)")
+
+    m_path = REPO / ".rulesync" / "rules" / "machine.md"
+    if not m_path.is_file():
+        errors.append("missing machine.md")
+    else:
+        m_lines = len(m_path.read_text(encoding="utf-8").splitlines())
+        if m_lines > 15:
+            errors.append(f"machine.md has {m_lines} lines (>15)")
+
+    skills_dir = REPO / ".rulesync" / "skills"
+    if skills_dir.is_dir():
+        for sd in sorted(skills_dir.iterdir()):
+            sm = sd / "SKILL.md"
+            if sd.is_dir() and sm.is_file():
+                fm, _ = build_plugin_mod.split_frontmatter(sm.read_text(encoding="utf-8"))
+                desc = str(fm.get("description") or "")
+                if not desc:
+                    errors.append(f"{sd.name}: missing description")
+                elif len(desc) > 300:
+                    errors.append(f"{sd.name}: description {len(desc)} > 300 chars")
+
+    return {
+        "name": "rule_budgets",
+        "status": "fail" if errors else "ok",
+        "detail": "; ".join(errors) if errors else "global.md < 6000 chars, machine.md <= 15 lines, skills <= 300 chars",
+    }
+
+
+def check_json_configs(home: Path, install_mod, build_plugin_mod) -> dict:
+    errors: list[str] = []
+    checked = 0
+    for rel in (
+        Path(".claude") / "settings.json",
+        Path(".claude.json"),
+        Path(".gemini") / "config" / "mcp_config.json",
+        Path(".gemini") / "config" / "hooks.json",
+        Path(".gemini") / "antigravity-cli" / "settings.json",
+    ):
+        p = home / rel
+        if not p.is_file():
+            continue
+        checked += 1
+        try:
+            data = json.loads(install_mod.strip_jsonc(p.read_text(encoding="utf-8")))
+            if not isinstance(data, dict):
+                errors.append(f"{rel}: top-level must be JSON object")
+        except ValueError as e:
+            errors.append(f"{rel}: {e}")
+
+    plug_dir = home / ".gemini" / "config" / "plugins" / "agentic-context"
+    if plug_dir.is_dir():
+        checked += 1
+        errors.extend(f"plugin: {e}" for e in build_plugin_mod.validate_plugin(plug_dir, run_agy_cli=False))
+
+    if checked == 0:
+        return {"name": "json_configs", "status": "warn", "detail": f"no config files found under {home}"}
+    return {
+        "name": "json_configs",
+        "status": "fail" if errors else "ok",
+        "detail": "; ".join(errors) if errors else f"{checked} JSON/plugin configs valid under {home}",
+    }
+
+
+def check_hooks_live() -> dict:
+    errors: list[str] = []
+    pretool = REPO / "hooks" / "pretool.py"
+    session_start = REPO / "hooks" / "session_start.py"
+    try:
+        r_cl = subprocess.run(
+            [sys.executable, "-I", str(pretool)],
+            input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}, "cwd": str(REPO)}),
+            capture_output=True, text=True, timeout=5,
+        )
+        if r_cl.returncode != 0 or json.loads(r_cl.stdout or "{}").get("hookSpecificOutput", {}).get("permissionDecision") != "deny":
+            errors.append("Claude PreToolUse deny smoke failed")
+    except Exception as e:
+        errors.append(f"Claude PreToolUse error: {e}")
+
+    try:
+        r_ag = subprocess.run(
+            [sys.executable, "-I", str(pretool)],
+            input=json.dumps({"hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf ~"}}, "cwd": str(REPO)}),
+            capture_output=True, text=True, timeout=5,
+        )
+        if r_ag.returncode != 0 or json.loads(r_ag.stdout or "{}").get("decision") != "deny":
+            errors.append("Antigravity PreToolUse deny smoke failed")
+    except Exception as e:
+        errors.append(f"Antigravity PreToolUse error: {e}")
+
+    try:
+        r_ss = subprocess.run(
+            [sys.executable, "-I", str(session_start), "--format", "agy"],
+            input=json.dumps({"workspacePath": str(REPO)}),
+            capture_output=True, text=True, timeout=5,
+        )
+        if r_ss.returncode != 0 or not isinstance(json.loads(r_ss.stdout or "{}"), dict):
+            errors.append("SessionStart hook failed")
+    except Exception as e:
+        errors.append(f"SessionStart error: {e}")
+
+    return {
+        "name": "hooks_live",
+        "status": "fail" if errors else "ok",
+        "detail": "; ".join(errors) if errors else "Claude & Antigravity PreToolUse + SessionStart hooks OK",
+    }
+
+
+def check_memory_store(home: Path, custom_home: bool, memory_store_mod) -> dict:
+    env = ({k: v for k, v in os.environ.items() if k not in ("APPFORGE_MEMORY_DIR", "BACKUP321_COMMON_DIR")}
+           if custom_home else None)
+    store = memory_store_mod.resolve_default_memory_dir(home=home, env=env)
+    if not store.is_dir():
+        return {"name": "memory_store", "status": "ok", "detail": f"store not yet created ({store})"}
+    items = memory_store_mod.load_entries(store)
+    quarantine = (store / "archive" / "unparsed-conflicts").resolve()
+    conflicts = [
+        p for p in store.rglob("*.conflict*")
+        if p.is_file() and quarantine not in p.resolve().parents
+    ]
+    if conflicts:
+        return {
+            "name": "memory_store",
+            "status": "warn",
+            "detail": f"{len(items)} active entries in {store}; {len(conflicts)} pending conflict files (run agent-memory sync)",
+        }
+    return {"name": "memory_store", "status": "ok", "detail": f"{len(items)} active entries in {store}"}
+
+
+def check_chat_preferences(sync_mod) -> dict:
+    ok = sync_mod.is_in_sync()
+    return {
+        "name": "chat_preferences",
+        "status": "ok" if ok else "warn",
+        "detail": "chat/preferences.md matches global.md" if ok else "chat/preferences.md drifted (run scripts/sync_chat_prefs.py --write)",
+    }
+
+
+def check_deps_lockfile() -> dict:
+    lock_file = REPO / "package-lock.json"
+    if not lock_file.is_file():
+        return {"name": "deps_lockfile", "status": "fail", "detail": "missing package-lock.json"}
+    try:
+        lock = json.loads(lock_file.read_text(encoding="utf-8"))
+    except ValueError as e:
+        return {"name": "deps_lockfile", "status": "fail", "detail": f"invalid package-lock.json: {e}"}
+    deprecated = [k or "<root>" for k, v in lock.get("packages", {}).items() if isinstance(v, dict) and v.get("deprecated")]
+    if deprecated:
+        return {"name": "deps_lockfile", "status": "fail", "detail": f"deprecated packages: {', '.join(deprecated[:5])}"}
+    return {"name": "deps_lockfile", "status": "ok", "detail": "0 deprecated packages in package-lock.json"}
+
+
+def check_env_and_tools() -> dict:
+    core_missing = []
+    if not shutil.which("git"):
+        core_missing.append("git")
+    if not shutil.which("node"):
+        core_missing.append("node")
+    if not (shutil.which("python3") or shutil.which("python")):
+        core_missing.append("python")
+    opt = ("gh", "rtk", "trivy", "opengrep", "claude", "agy")
+    present = [t for t in opt if shutil.which(t)]
+    if core_missing:
+        return {"name": "env_and_tools", "status": "warn", "detail": f"missing core tools: {', '.join(core_missing)}"}
+    return {
+        "name": "env_and_tools",
+        "status": "ok",
+        "detail": f"core ok (git, node, python); optional present: {', '.join(present) or 'none'}",
+    }
+
+
+def run_checks(home: Path, custom_home: bool) -> dict:
+    for p in (str(REPO), str(REPO / "scripts")):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import build_plugin  # type: ignore
+    import install  # type: ignore
+    import memory_store  # type: ignore
+    import sync_chat_prefs  # type: ignore
+
+    checks = [
+        check_rule_budgets(build_plugin),
+        check_json_configs(home, install, build_plugin),
+        check_hooks_live(),
+        check_memory_store(home, custom_home, memory_store),
+        check_chat_preferences(sync_chat_prefs),
+        check_deps_lockfile(),
+        check_env_and_tools(),
+    ]
+    if any(c["status"] == "fail" for c in checks):
+        overall = "fail"
+    elif any(c["status"] == "warn" for c in checks):
+        overall = "warn"
+    else:
+        overall = "ok"
+    return {"status": overall, "home": str(home), "checks": checks}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--home", type=Path, help="check configs under this folder instead of real HOME")
+    ap.add_argument("--json", action="store_true", help="emit JSON report")
+    args = ap.parse_args()
+
+    home = (args.home or Path.home()).resolve()
+    report = run_checks(home, bool(args.home))
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for c in report["checks"]:
+            print(f"[{c['status'].upper()}] {c['name']}: {c['detail']}")
+        print(f"overall: {report['status']}")
+    return 1 if report["status"] == "fail" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

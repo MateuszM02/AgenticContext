@@ -20,7 +20,7 @@ import install  # noqa: E402
 ENV_KEYS = ("AGENTIC_CONTEXT_DIR", "CLAUDE_GLOBAL_DIR", "APPFORGE_MEMORY_DIR")
 MANAGED_HOOK_MARKERS = ("pretool.py", "memory_commit.py", "precompact.py", "session_start.py", "session_end.py", "rtk hook claude")
 TOOL_NAMES = ("rtk", "trivy", "opengrep")
-LAUNCHER_NAMES = (*install.SERVERS.keys(), "security-scan", "agent-memory")
+LAUNCHER_NAMES = (*install.SERVERS.keys(), "security-scan", "agent-memory", "agentic-doctor")
 
 
 def remove_if_empty(path):

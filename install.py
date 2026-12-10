@@ -183,6 +183,7 @@ def link_commands(bin_dir):
         launcher(bin_dir, command, "node", bin_path(package, command))
     launcher(bin_dir, "security-scan", sys.executable, REPO / "scripts" / "scan.py", flags=("-I",))
     launcher(bin_dir, "agent-memory", sys.executable, REPO / "scripts" / "memory_store.py", flags=("-I",))
+    launcher(bin_dir, "agentic-doctor", sys.executable, REPO / "scripts" / "doctor.py", flags=("-I",))
 
 
 def macos_asset(name, tag):
@@ -737,7 +738,7 @@ def main():
         ensure_rules()
         link_commands(bin_dir)
         ext = ".cmd" if os.name == "nt" else ""
-        installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "security-scan", "agent-memory")])
+        installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "security-scan", "agent-memory", "agentic-doctor")])
     rulesync_generate(home)
     if args.antigravity_plugin:
         agy_plugin_dir = stage_antigravity_plugin(home)
