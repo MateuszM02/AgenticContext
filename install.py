@@ -31,6 +31,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent
 BACKUP_REPO = "MateuszM02/AgenticContext"
 RULES = Path.home() / ".cache" / "agentic-context" / "opengrep-rules"
+MANIFEST_REL = Path(".local") / "state" / "agentic-context" / "install-manifest.json"
 SERVERS = {"typescript-language-server": "typescript-language-server", "pyright-langserver": "pyright"}  # command: package
 
 if sys.platform == "darwin":
@@ -72,7 +73,14 @@ def bin_path(package, command):
 
 
 def ensure_node_modules():
-    marker, lock = REPO / "node_modules" / ".lock-sha256", sha256(REPO / "package-lock.json", text=True)
+    lock_file = REPO / "package-lock.json"
+    lock_data = json.loads(lock_file.read_text(encoding="utf-8"))
+    deprecated = [(k or "<root>", v.get("version"), v["deprecated"])
+                  for k, v in lock_data.get("packages", {}).items() if isinstance(v, dict) and v.get("deprecated")]
+    if deprecated:
+        details = "; ".join(f"{k}@{ver}: {msg}" for k, ver, msg in deprecated[:5])
+        sys.exit(f"refusing deprecated npm dependencies in package-lock.json: {details}")
+    marker, lock = REPO / "node_modules" / ".lock-sha256", sha256(lock_file, text=True)
     if marker.exists() and marker.read_text(encoding="utf-8").strip() == lock:
         return
     try:
@@ -131,6 +139,24 @@ def user_bin():
 def write_lf(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def record_manifest(home, updates):
+    path = home / MANIFEST_REL
+    data = read_json(path)
+    for k, v in updates.items():
+        if isinstance(v, list):
+            cur = list(data.get(k, []))
+            for item in v:
+                if item not in cur:
+                    cur.append(item)
+            data[k] = cur
+        elif isinstance(v, dict) and isinstance(data.get(k), dict):
+            data[k] = {**data[k], **v}
+        else:
+            data[k] = v
+    write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return path
 
 
 def launcher(bin_dir, command, program, script, flags=()):
@@ -203,18 +229,20 @@ def ensure_tool(name, bin_dir):
             else:
                 shutil.copyfile(path, bin_dir / f"{name}.exe")
         print(f"installed {name} {tool['tag']} to {bin_dir}")
-        return
+        return f"{name}.exe"
 
     asset = macos_asset(name, tool["tag"]) if sys.platform == "darwin" else None
     if not asset or not shutil.which("gh"):
-        return print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+        print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+        return None
     with tempfile.TemporaryDirectory() as d:
         try:
             digest = out("gh", "api", f"repos/{tool['repo']}/releases/tags/{tool['tag']}",
                          "--jq", f'.assets[] | select(.name=="{asset}") | .digest')
             run("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", asset, "-D", d, "--clobber")
         except subprocess.CalledProcessError:
-            return print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+            print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+            return None
         path = Path(d) / asset
         if digest.startswith("sha256:") and sha256(path) != digest.split(":", 1)[1]:
             sys.exit(f"{name}: checksum mismatch for {path.name}")
@@ -225,6 +253,7 @@ def ensure_tool(name, bin_dir):
             shutil.copyfile(path, target)
         target.chmod(0o755)
     print(f"installed {name} {tool['tag']} to {bin_dir}")
+    return target.name
 
 
 def extract_rules(zip_path, dest, dirs):
@@ -354,15 +383,38 @@ def hook_command(script_name, fallback_json):
 
 def rulesync_generate(home):
     claude_mcp_file = home / ".claude.json"
+    claude_settings_file = home / ".claude" / "settings.json"
     agy_mcp_file = home / ".gemini" / "config" / "mcp_config.json"
     agy_hooks_file = home / ".gemini" / "config" / "hooks.json"
 
     prev_claude_mcp = mcp_servers_of(read_json(claude_mcp_file), claude_mcp_file)
     prev_agy_mcp = mcp_servers_of(read_json(agy_mcp_file), agy_mcp_file)
     prev_agy_hooks = {k: v for k, v in read_json(agy_hooks_file).items() if k != "rulesync"}
+    managed_markers = ("pretool.py", "memory_commit.py", "rtk hook claude")
+    prev_claude_hooks = {}
+    raw_claude_hooks = read_json(claude_settings_file).get("hooks")
+    if isinstance(raw_claude_hooks, dict):
+        for ev, entries in raw_claude_hooks.items():
+            if isinstance(entries, list):
+                kept = [e for e in entries if not (
+                    isinstance(e, dict) and any(
+                        any(m in h.get("command", "") for m in managed_markers)
+                        for h in (e.get("hooks") or []) if isinstance(h, dict)
+                    )
+                )]
+                if kept:
+                    prev_claude_hooks[ev] = kept
 
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
     run("node", str(bin_path("rulesync", "rulesync")), "generate", cwd=REPO, env=env)
+
+    if prev_claude_hooks and claude_settings_file.exists():
+        cs = read_json(claude_settings_file)
+        cur_hooks = cs.get("hooks") if isinstance(cs.get("hooks"), dict) else {}
+        for ev, entries in prev_claude_hooks.items():
+            cur_hooks[ev] = [*entries, *(cur_hooks.get(ev) or [])]
+        cs["hooks"] = cur_hooks
+        write_lf(claude_settings_file, json.dumps(cs, indent=2, ensure_ascii=False) + "\n")
 
     for path, prev_servers in ((claude_mcp_file, prev_claude_mcp), (agy_mcp_file, prev_agy_mcp)):
         if prev_servers and path.exists():
@@ -420,6 +472,7 @@ def main():
         import build_archive
         build_archive.main()
     ensure_node_modules()
+    installed_bins, installed_plugins, prof = [], [], None
     if not args.home:
         env_vars = {
             "AGENTIC_CONTEXT_DIR": str(REPO),
@@ -436,9 +489,13 @@ def main():
             print(f"updated shell profile: {prof}")
         bin_dir = user_bin()
         for tool in deps()["tools"]:
-            ensure_tool(tool, bin_dir)
+            got = ensure_tool(tool, bin_dir)
+            if got:
+                installed_bins.append(got)
         ensure_rules()
         link_commands(bin_dir)
+        ext = ".cmd" if os.name == "nt" else ""
+        installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "security-scan", "agent-memory")])
     rulesync_generate(home)
     plugins = merge_claude_settings(home)
     if not args.home and shutil.which("claude"):
@@ -446,6 +503,16 @@ def main():
         for p in plugins:
             if p not in installed:
                 run("claude", "plugin", "install", p)
+                installed_plugins.append(p)
+    if not args.home:
+        record_manifest(home, {
+            "repo_dir": str(REPO),
+            "env_vars": env_vars,
+            "bin_files": installed_bins,
+            "cache_dirs": [str(RULES)],
+            "shell_profile": str(prof) if prof else None,
+            "claude_plugins": installed_plugins,
+        })
     print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
     print("First time on this machine: sign in to agensi via /mcp in Claude Code or MCP settings in Antigravity.")
 

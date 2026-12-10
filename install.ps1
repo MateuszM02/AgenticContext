@@ -12,6 +12,19 @@ function Test-Tool([string]$Cmd, [scriptblock]$Ok) {
     try { return [bool](& $Ok) } catch { return $false }
 }
 
+$ManifestPath = Join-Path $HOME '.local\state\agentic-context\install-manifest.json'
+
+function Record-SystemPkg([string]$Id) {
+    $dir = Split-Path -Parent $ManifestPath
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $data = if (Test-Path $ManifestPath) { Get-Content $ManifestPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+    $pkgs = @()
+    if ($data.PSObject.Properties['system_packages'] -and $data.system_packages) { $pkgs = @($data.system_packages) }
+    if ($pkgs -notcontains $Id) { $pkgs += $Id }
+    $data | Add-Member -NotePropertyName 'system_packages' -NotePropertyValue $pkgs -Force
+    $data | ConvertTo-Json -Depth 5 | Set-Content -Path $ManifestPath -Encoding UTF8
+}
+
 function Install-Tool([string]$Cmd, [string]$Id, [scriptblock]$Ok = { $true }) {
     if (Test-Tool $Cmd $Ok) { return }
     Write-Host "Installing $Id"
@@ -21,11 +34,16 @@ function Install-Tool([string]$Cmd, [string]$Id, [scriptblock]$Ok = { $true }) {
         $found = (Get-Command $Cmd -ErrorAction SilentlyContinue).Source
         throw "$Cmd is still missing or too old after installing $Id (found: $found). Remove the old one and rerun."
     }
+    Record-SystemPkg $Id
 }
 
 Install-Tool git Git.Git
 Install-Tool gh GitHub.cli
-Install-Tool python Python.Python.3.13 { (python --version 2>&1) -match 'Python 3\.(1[0-9]|[2-9]\d)' }
+if (-not (Test-Tool python { (python --version 2>&1) -match 'Python 3\.(1[0-9]|[2-9]\d)' })) {
+    winget show -e --id Python.Python.3.14 *> $null
+    $pyId = if ($LASTEXITCODE -eq 0) { 'Python.Python.3.14' } else { 'Python.Python.3.13' }
+    Install-Tool python $pyId { (python --version 2>&1) -match 'Python 3\.(1[0-9]|[2-9]\d)' }
+}
 Install-Tool node OpenJS.NodeJS.LTS { [version](node --version).TrimStart('v') -ge [version]'22.22.0' }
 Install-Tool claude Anthropic.ClaudeCode
 

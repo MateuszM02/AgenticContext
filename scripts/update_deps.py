@@ -41,6 +41,13 @@ def newest_npm():
             print(f"{name}: not reachable, keeping {pins[name]}")
             continue
         v = v[-1] if isinstance(v, list) else v
+        try:
+            dep = out("npm", "view", f"{name}@{v}", "deprecated")
+        except subprocess.CalledProcessError:
+            dep = ""
+        if dep:
+            print(f"{name}@{v}: deprecated ({dep}), skipping")
+            continue
         if v != pins[name]:
             wanted[name] = v
     if not wanted:

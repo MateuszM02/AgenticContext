@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# macOS / Linux setup for AgenticContext: installs missing tools (Homebrew on macOS), clones or updates the repo, runs install.py.
+# macOS / Linux setup for AgenticContext: installs missing non-deprecated tools, clones or updates the repo, runs install.py.
 # Rerun any time; it pulls the repo and reapplies everything.
 set -euo pipefail
 
@@ -18,12 +18,70 @@ else
   DIR="$HOME/AgenticContext"
 fi
 
+MANIFEST_FILE="$HOME/.local/state/agentic-context/install-manifest.json"
+BREW_PY="$(command -v python3 || true)"
+
+git_ok() { command -v git >/dev/null 2>&1; }
+gh_ok() { command -v gh >/dev/null 2>&1; }
 py_ok() {
   command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null
 }
-
 node_ok() {
   command -v node >/dev/null 2>&1 && node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=22)?0:1)' 2>/dev/null
+}
+
+brew_pick_supported() {
+  [ -n "$BREW_PY" ] || { echo "$1"; return 0; }
+  HOMEBREW_NO_ENV_HINTS=1 "$BREW_PY" - "$@" <<'PY'
+import json, subprocess, sys
+for cand in sys.argv[1:]:
+    try:
+        deps = subprocess.check_output(["brew", "deps", "--union", cand], text=True, stderr=subprocess.DEVNULL).split()
+        names = sorted(set([cand, *deps]))
+        data = json.loads(subprocess.check_output(["brew", "info", "--json=v2", *names], text=True, stderr=subprocess.DEVNULL))["formulae"]
+        if any(f.get("deprecated") or f.get("disabled") for f in data):
+            continue
+        print(cand)
+        sys.exit(0)
+    except Exception:
+        continue
+sys.exit(1)
+PY
+}
+
+record_system_pkg() {
+  local pkg="$1"
+  local py_bin="${BREW_PY:-$(command -v python3)}"
+  mkdir -p "$(dirname "$MANIFEST_FILE")"
+  "$py_bin" - "$MANIFEST_FILE" "$pkg" <<'PY'
+import json, sys
+from pathlib import Path
+p, pkg = Path(sys.argv[1]), sys.argv[2]
+data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+pkgs = data.get("system_packages", [])
+if pkg not in pkgs:
+    pkgs.append(pkg)
+data["system_packages"] = pkgs
+p.write_bytes((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+PY
+}
+
+brew_ensure_pkg() {
+  local check_fn="$1"; shift
+  if "$check_fn"; then
+    return 0
+  fi
+  local pkg
+  pkg="$(brew_pick_supported "$@")" || { echo "No non-deprecated Homebrew formula found among: $*" >&2; exit 1; }
+  brew install "$pkg"
+  record_system_pkg "$pkg"
+  if [[ "$pkg" == *@* ]]; then
+    local prefix
+    prefix="$(brew --prefix "$pkg" 2>/dev/null || true)"
+    for sub in bin libexec/bin; do
+      [ -d "$prefix/$sub" ] && case ":$PATH:" in *":$prefix/$sub:"*) ;; *) export PATH="$prefix/$sub:$PATH" ;; esac
+    done
+  fi
 }
 
 if [ "$(uname -s)" = "Darwin" ]; then
@@ -31,13 +89,10 @@ if [ "$(uname -s)" = "Darwin" ]; then
     echo "Homebrew is required on macOS: https://brew.sh" >&2
     exit 1
   fi
-  command -v git >/dev/null 2>&1 || brew install git
-  command -v gh >/dev/null 2>&1 || brew install gh
-  py_ok || brew install python@3.13
-  node_ok || brew install node@22
-  for keg_bin in "$(brew --prefix python@3.13 2>/dev/null)/libexec/bin" "$(brew --prefix node@22 2>/dev/null)/bin"; do
-    [ -d "$keg_bin" ] && case ":$PATH:" in *":$keg_bin:"*) ;; *) export PATH="$keg_bin:$PATH" ;; esac
-  done
+  brew_ensure_pkg git_ok git
+  brew_ensure_pkg gh_ok gh
+  brew_ensure_pkg py_ok python python@3.14
+  brew_ensure_pkg node_ok node node@24
 else
   for cmd in git gh python3 node; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
