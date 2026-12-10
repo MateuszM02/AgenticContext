@@ -1,38 +1,46 @@
-"""Installs claude-global for the current user. Safe to rerun after `git pull`.
+"""Installs AgenticContext for the current user. Safe to rerun after `git pull`.
 
 1. Regenerates the memory-archive skill from memory-engine/store.
 2. Installs the pinned npm tools (package-lock.json) into node_modules/.
-3. Sets CLAUDE_GLOBAL_DIR and APPFORGE_MEMORY_DIR (user environment and Claude Code settings); installs RTK, Trivy
-   and Opengrep into ~/.local/bin, Opengrep's rules into ~/.cache/claude-global, and launchers there for the two
-   language servers and `security-scan` (scripts/scan.py).
+3. Sets AGENTIC_CONTEXT_DIR, CLAUDE_GLOBAL_DIR (compat alias), and APPFORGE_MEMORY_DIR (user env / shell profile
+   and Claude Code settings); installs RTK, Trivy and Opengrep into ~/.local/bin, Opengrep's rules into
+   ~/.cache/agentic-context, and launchers in ~/.local/bin for the language servers, `security-scan`, and `agent-memory`.
 4. Runs rulesync, which writes rules, skills, MCP servers and hooks for every target in rulesync.jsonc.
 5. Merges claude/settings.json into ~/.claude/settings.json and installs the Claude Code plugins it enables.
 
 If npm, a tool release or the rules can't be fetched, the copies on this repo's `deps` release are used instead (deps.json holds
 their names and checksums; scripts/update_deps.py refreshes them).
 `--home DIR` writes the config into DIR instead of the real home and skips step 3 and plugin installs (for tests).
-Needs Node 22.22+, Python 3.10+, git and a signed-in GitHub CLI; install.ps1 sets these up on Windows.
+Needs Node 22.22+, Python 3.10+, git and a signed-in GitHub CLI; install.ps1 (Windows) or install.sh (macOS) sets these up.
 """
 import argparse
 import hashlib
 import json
 import os
+import platform
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
-BACKUP_REPO = "MateuszM02/claude-global"
-RULES = Path.home() / ".cache" / "claude-global" / "opengrep-rules"
+BACKUP_REPO = "MateuszM02/AgenticContext"
+RULES = Path.home() / ".cache" / "agentic-context" / "opengrep-rules"
 SERVERS = {"typescript-language-server": "typescript-language-server", "pyright-langserver": "pyright"}  # command: package
+
+if sys.platform == "darwin":
+    for _p in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if os.path.isdir(_p) and _p not in os.environ.get("PATH", "").split(os.pathsep):
+            os.environ["PATH"] = f"{_p}{os.pathsep}{os.environ.get('PATH', '')}"
 
 
 def run(*cmd, **kw):
-    exe = shutil.which(cmd[0]) or sys.exit(f"{cmd[0]} not found on PATH; run install.ps1 first")
+    exe = shutil.which(cmd[0]) or sys.exit(f"{cmd[0]} not found on PATH; run install.ps1 (Windows) or install.sh (macOS) first")
     return subprocess.run([exe, *cmd[1:]], check=True, **kw)
 
 
@@ -82,12 +90,30 @@ def ensure_node_modules():
     marker.write_text(lock, encoding="utf-8")
 
 
+def update_shell_profile(home, env_vars):
+    """Writes or updates a managed AgenticContext env + PATH block in ~/.zshrc or ~/.bashrc."""
+    profile = home / (".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc")
+    start, end = "# >>> AgenticContext >>>", "# <<< AgenticContext <<<"
+    lines = [start, *(f'export {k}="{v}"' for k, v in env_vars.items()),
+             'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac', end]
+    block = "\n".join(lines)
+    existing = profile.read_text(encoding="utf-8").replace("\r\n", "\n") if profile.exists() else ""
+    pattern = re.compile(rf"{re.escape(start)}\n.*?\n{re.escape(end)}", re.S)
+    if pattern.search(existing):
+        updated = pattern.sub(lambda _: block, existing, count=1)
+    else:
+        sep = "" if not existing or existing.endswith("\n") else "\n"
+        updated = f"{existing}{sep}{block}\n"
+    if not updated.endswith("\n"):
+        updated += "\n"
+    write_lf(profile, updated)
+    return profile
+
+
 def set_user_env(name, value):
     os.environ[name] = value
     if os.name == "nt":
         run("powershell", "-NoProfile", "-Command", f"[Environment]::SetEnvironmentVariable('{name}', '{value}', 'User')")
-    else:
-        print(f"note: add `export {name}=\"{value}\"` to your shell profile")
 
 
 def user_bin():
@@ -126,8 +152,34 @@ def link_commands(bin_dir):
     launcher(bin_dir, "agent-memory", sys.executable, REPO / "scripts" / "memory_store.py", flags=("-I",))
 
 
+def macos_asset(name, tag):
+    v = tag.lstrip("v")
+    arm = platform.machine().lower() in ("arm64", "aarch64")
+    return {
+        "rtk": "rtk-oss-aarch64-apple-darwin.tar.gz" if arm else "rtk-oss-x86_64-apple-darwin.tar.gz",
+        "trivy": f"trivy_{v}_macOS-ARM64.tar.gz" if arm else f"trivy_{v}_macOS-64bit.tar.gz",
+        "opengrep": "opengrep_osx_arm64" if arm else "opengrep_osx_x86",
+    }.get(name)
+
+
+def extract_tar_binary(archive_path, name, dest):
+    with tarfile.open(archive_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            parts = Path(member.name).parts
+            if ".." in parts or Path(member.name).is_absolute():
+                continue
+            if Path(member.name).name == name:
+                src = tf.extractfile(member)
+                if src:
+                    dest.write_bytes(src.read())
+                    return
+    sys.exit(f"{name}: binary not found in {archive_path.name}")
+
+
 def ensure_tool(name, bin_dir):
-    """Installs a pinned Windows binary from deps.json: from its GitHub release, else from the deps release backup."""
+    """Installs a pinned tool binary from deps.json (Windows or macOS) from its GitHub release."""
     tool = deps()["tools"][name]
     if shutil.which(name):
         try:
@@ -135,22 +187,43 @@ def ensure_tool(name, bin_dir):
                 return
         except subprocess.CalledProcessError:
             pass
-    if os.name != "nt":
+    if os.name == "nt":
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                run("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", tool["asset"], "-D", d)
+                path = Path(d) / tool["asset"]
+            except subprocess.CalledProcessError:
+                print(f"{name} release not reachable; using the backup copy from the deps release")
+                path = fetch_backup(tool["backup"], tool["sha256"], d)
+            if sha256(path) != tool["sha256"]:
+                sys.exit(f"{name}: checksum mismatch for {path.name}")
+            if path.suffix == ".zip":
+                with zipfile.ZipFile(path) as z:
+                    (bin_dir / f"{name}.exe").write_bytes(z.read(f"{name}.exe"))
+            else:
+                shutil.copyfile(path, bin_dir / f"{name}.exe")
+        print(f"installed {name} {tool['tag']} to {bin_dir}")
+        return
+
+    asset = macos_asset(name, tool["tag"]) if sys.platform == "darwin" else None
+    if not asset or not shutil.which("gh"):
         return print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
     with tempfile.TemporaryDirectory() as d:
         try:
-            run("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", tool["asset"], "-D", d)
-            path = Path(d) / tool["asset"]
+            digest = out("gh", "api", f"repos/{tool['repo']}/releases/tags/{tool['tag']}",
+                         "--jq", f'.assets[] | select(.name=="{asset}") | .digest')
+            run("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", asset, "-D", d, "--clobber")
         except subprocess.CalledProcessError:
-            print(f"{name} release not reachable; using the backup copy from the deps release")
-            path = fetch_backup(tool["backup"], tool["sha256"], d)
-        if sha256(path) != tool["sha256"]:
+            return print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+        path = Path(d) / asset
+        if digest.startswith("sha256:") and sha256(path) != digest.split(":", 1)[1]:
             sys.exit(f"{name}: checksum mismatch for {path.name}")
-        if path.suffix == ".zip":
-            with zipfile.ZipFile(path) as z:
-                (bin_dir / f"{name}.exe").write_bytes(z.read(f"{name}.exe"))
+        target = bin_dir / name
+        if asset.endswith(".tar.gz"):
+            extract_tar_binary(path, name, target)
         else:
-            shutil.copyfile(path, bin_dir / f"{name}.exe")
+            shutil.copyfile(path, target)
+        target.chmod(0o755)
     print(f"installed {name} {tool['tag']} to {bin_dir}")
 
 
@@ -275,8 +348,8 @@ def hook_command(script_name, fallback_json):
     if os.name == "nt":
         win_script = str(REPO / "hooks" / script_name)
         return f'if exist "{win_script}" ("{sys.executable}" -I "{win_script}") else (echo {fallback_json})'
-    return (f'f="${{CLAUDE_GLOBAL_DIR:-{REPO.as_posix()}}}/hooks/{script_name}"; '
-            f'if [ -f "$f" ]; then {shlex.quote(py)} -I "$f"; else echo \'{fallback_json}\'; fi')
+    return (f'd="${{AGENTIC_CONTEXT_DIR:-${{CLAUDE_GLOBAL_DIR:-{REPO.as_posix()}}}}}/hooks/{script_name}"; '
+            f'if [ -f "$d" ]; then {shlex.quote(py)} -I "$d"; else echo \'{fallback_json}\'; fi')
 
 
 def rulesync_generate(home):
@@ -328,6 +401,7 @@ def merge_claude_settings(home):
     current = read_json(path)
     extra = json.loads((REPO / "claude" / "settings.json").read_text(encoding="utf-8"))
     env = extra.setdefault("env", {})
+    env["AGENTIC_CONTEXT_DIR"] = REPO.as_posix()
     env["CLAUDE_GLOBAL_DIR"] = REPO.as_posix()
     env["APPFORGE_MEMORY_DIR"] = (REPO / "memory-engine" / "store").as_posix()
     write_lf(path, json.dumps(merge(current, extra), indent=2, ensure_ascii=False) + "\n")
@@ -347,8 +421,19 @@ def main():
         build_archive.main()
     ensure_node_modules()
     if not args.home:
-        set_user_env("CLAUDE_GLOBAL_DIR", str(REPO))
-        set_user_env("APPFORGE_MEMORY_DIR", str(REPO / "memory-engine" / "store"))
+        env_vars = {
+            "AGENTIC_CONTEXT_DIR": str(REPO),
+            "CLAUDE_GLOBAL_DIR": str(REPO),
+            "APPFORGE_MEMORY_DIR": str(REPO / "memory-engine" / "store"),
+        }
+        if os.name == "nt":
+            for k, v in env_vars.items():
+                set_user_env(k, v)
+        else:
+            for k, v in env_vars.items():
+                os.environ[k] = v
+            prof = update_shell_profile(home, env_vars)
+            print(f"updated shell profile: {prof}")
         bin_dir = user_bin()
         for tool in deps()["tools"]:
             ensure_tool(tool, bin_dir)
