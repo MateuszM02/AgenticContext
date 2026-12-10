@@ -22,6 +22,18 @@
           "timeout": 30,
           "async": true
         }
+      ],
+      "preCompact": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/precompact.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\"",
+          "timeout": 10
+        }
+      ],
+      "sessionStart": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --format claude",
+          "timeout": 10
+        }
       ]
     }
   },
@@ -40,6 +52,12 @@
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_commit.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{}'; fi",
           "timeout": 30
         }
+      ],
+      "sessionStart": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
+          "timeout": 10
+        }
       ]
     }
   },
@@ -57,6 +75,12 @@
           "matcher": ".*memory_(write|update|forget)",
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_commit.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{}'; fi",
           "timeout": 30
+        }
+      ],
+      "sessionStart": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
+          "timeout": 10
         }
       ]
     }

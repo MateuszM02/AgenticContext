@@ -372,13 +372,14 @@ def mcp_servers_of(data, path):
     return servers
 
 
-def hook_command(script_name, fallback_json):
+def hook_command(script_name, fallback_json, extra_args=()):
     py = sys.executable.replace("\\", "/")
+    extra = (" " + " ".join(extra_args)) if extra_args else ""
     if os.name == "nt":
         win_script = str(REPO / "hooks" / script_name)
-        return f'if exist "{win_script}" ("{sys.executable}" -I "{win_script}") else (echo {fallback_json})'
+        return f'if exist "{win_script}" ("{sys.executable}" -I "{win_script}"{extra}) else (echo {fallback_json})'
     return (f'd="${{AGENTIC_CONTEXT_DIR:-${{CLAUDE_GLOBAL_DIR:-{REPO.as_posix()}}}}}/hooks/{script_name}"; '
-            f'if [ -f "$d" ]; then {shlex.quote(py)} -I "$d"; else echo \'{fallback_json}\'; fi')
+            f'if [ -f "$d" ]; then {shlex.quote(py)} -I "$d"{extra}; else echo \'{fallback_json}\'; fi')
 
 
 def rulesync_generate(home):
@@ -390,7 +391,7 @@ def rulesync_generate(home):
     prev_claude_mcp = mcp_servers_of(read_json(claude_mcp_file), claude_mcp_file)
     prev_agy_mcp = mcp_servers_of(read_json(agy_mcp_file), agy_mcp_file)
     prev_agy_hooks = {k: v for k, v in read_json(agy_hooks_file).items() if k != "rulesync"}
-    managed_markers = ("pretool.py", "memory_commit.py", "rtk hook claude")
+    managed_markers = ("pretool.py", "memory_commit.py", "precompact.py", "session_start.py", "session_end.py", "rtk hook claude")
     prev_claude_hooks = {}
     raw_claude_hooks = read_json(claude_settings_file).get("hooks")
     if isinstance(raw_claude_hooks, dict):
@@ -433,6 +434,12 @@ def rulesync_generate(home):
                 for h in entry.get("hooks", []):
                     if "memory_commit.py" in h.get("command", ""):
                         h["command"] = hook_command("memory_commit.py", "{}")
+            for h in hooks["rulesync"].get("SessionStart", []):
+                if isinstance(h, dict) and "session_start.py" in h.get("command", ""):
+                    h["command"] = hook_command("session_start.py", "{}", extra_args=("--format", "agy"))
+            for h in hooks["rulesync"].get("Stop", []):
+                if isinstance(h, dict) and "session_end.py" in h.get("command", ""):
+                    h["command"] = hook_command("session_end.py", "{}", extra_args=("--format", "agy"))
         merged_hooks = {**prev_agy_hooks, **hooks}
         write_lf(agy_hooks_file, json.dumps(merged_hooks, indent=2, ensure_ascii=False) + "\n")
 
