@@ -54,8 +54,56 @@ def check_secrets(text: str) -> None:
             sys.exit(f"refused: {name} pattern in memory text; never store secrets in memory")
 
 
+def backup321_config_dir(home_path: Path, env: dict, plat: str) -> Path:
+    if env.get("BACKUP321_HOME"):
+        return Path(env["BACKUP321_HOME"]).expanduser()
+    if plat == "darwin":
+        return home_path / "Library" / "Application Support" / "backup321"
+    if plat.startswith("win"):
+        local_app = env.get("LOCALAPPDATA") or str(home_path / "AppData" / "Local")
+        return Path(local_app) / "backup321"
+    return home_path / ".config" / "backup321"
+
+
+def resolve_default_memory_dir(
+    home: Path | None = None,
+    env: dict | None = None,
+    platform_name: str | None = None,
+) -> Path:
+    """Resolves the shared memory folder: env override > backup321 common/agentic-memory > repo store."""
+    env = os.environ if env is None else env
+    home_path = (home or Path.home()).resolve()
+    plat = platform_name or sys.platform
+
+    if env.get("APPFORGE_MEMORY_DIR"):
+        return Path(env["APPFORGE_MEMORY_DIR"]).expanduser().resolve()
+    if env.get("BACKUP321_COMMON_DIR"):
+        return (Path(env["BACKUP321_COMMON_DIR"]).expanduser() / "agentic-memory").resolve()
+
+    cfg_file = backup321_config_dir(home_path, env, plat) / "config.json"
+    local_root = home_path / "backup321"
+    if cfg_file.is_file():
+        try:
+            raw_root = json.loads(cfg_file.read_text(encoding="utf-8")).get("localRoot")
+            if isinstance(raw_root, str) and raw_root.strip():
+                s = raw_root.strip()
+                if s == "~":
+                    local_root = home_path
+                elif s.startswith(("~/", "~\\")):
+                    local_root = home_path / s[2:]
+                else:
+                    local_root = Path(s)
+        except Exception:
+            pass
+
+    common_dir = local_root / "common"
+    if common_dir.is_dir():
+        return (common_dir / "agentic-memory").resolve()
+    return (REPO / "memory-engine" / "store").resolve()
+
+
 def resolve_store(arg: str | None) -> Path:
-    return Path(arg or os.environ.get("APPFORGE_MEMORY_DIR") or (REPO / "memory-engine" / "store")).resolve()
+    return Path(arg).expanduser().resolve() if arg else resolve_default_memory_dir()
 
 
 SCALAR_LOOKALIKE = re.compile(r"^(null|true|false|-?\d+(\.\d+)?)$")
@@ -612,6 +660,187 @@ def cmd_stats(store: Path, args) -> None:
     print(json.dumps(out, indent=2) if args.json else f"{out['entries']} entries ({out['textMB']} MB) in {store}")
 
 
+def merge_stats_file(base: Path, conflict: Path) -> None:
+    def load_json_dict(p: Path) -> dict:
+        if not p.is_file():
+            return {}
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except ValueError:
+            return {}
+
+    a, b = load_json_dict(base), load_json_dict(conflict)
+    merged = {**a}
+    for k, v in b.items():
+        if k not in merged or merged[k] is None:
+            merged[k] = v
+    for int_k in ("total_remembered", "total_recalled", "total_forgotten"):
+        merged[int_k] = max(int(a.get(int_k) or 0), int(b.get(int_k) or 0))
+    runs = list(dict.fromkeys([*(a.get("consolidation_runs") or []), *(b.get("consolidation_runs") or [])]))
+    if "consolidation_runs" in a or "consolidation_runs" in b:
+        merged["consolidation_runs"] = runs
+    write_lf(base, json.dumps(merged, indent=2) + "\n")
+    conflict.unlink(missing_ok=True)
+
+
+def merge_conflict_memory(store: Path, base: Path, conflict: Path) -> str:
+    try:
+        meta_c, text_c = parse_md(conflict)
+    except ValueError:
+        dest = store / "archive" / "unparsed-conflicts" / conflict.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        conflict.replace(dest)
+        return "unparsed"
+
+    lines_c = text_c.splitlines()
+    title_c = lines_c[0].strip() if lines_c else base.stem
+    body_c = "\n".join(lines_c[1:]).strip()
+    root = conflict.parent.parent
+
+    if not base.exists():
+        write_lf(base, dump_md(meta_c, title_c, body_c))
+        conflict.unlink(missing_ok=True)
+        invalidate_db(root)
+        return "promoted"
+
+    try:
+        meta_b, text_b = parse_md(base)
+    except ValueError:
+        write_lf(base, dump_md(meta_c, title_c, body_c))
+        conflict.unlink(missing_ok=True)
+        invalidate_db(root)
+        return "promoted"
+
+    if text_overlap(text_b, text_c) >= 0.85:
+        lines_b = text_b.splitlines()
+        title_b = lines_b[0].strip() if lines_b else base.stem
+        body_b = "\n".join(lines_b[1:]).strip()
+        lr_b = str(meta_b.get("last_retrieved") or "")
+        lr_c = str(meta_c.get("last_retrieved") or "")
+        cr_b = str(meta_b.get("created") or "")
+        cr_c = str(meta_c.get("created") or "")
+        merged_meta = dict(meta_b)
+        merged_meta["pinned"] = bool(meta_b.get("pinned")) or bool(meta_c.get("pinned"))
+        merged_meta["retrieval_count"] = max(int(meta_b.get("retrieval_count") or 0), int(meta_c.get("retrieval_count") or 0))
+        merged_meta["outcome_positive"] = max(int(meta_b.get("outcome_positive") or 0), int(meta_c.get("outcome_positive") or 0))
+        merged_meta["outcome_negative"] = max(int(meta_b.get("outcome_negative") or 0), int(meta_c.get("outcome_negative") or 0))
+        merged_meta["tags"] = list(dict.fromkeys([*(meta_b.get("tags") or []), *(meta_c.get("tags") or [])]))
+        if lr_c > lr_b:
+            merged_meta["last_retrieved"] = lr_c
+        if cr_c and (not cr_b or cr_c < cr_b):
+            merged_meta["created"] = cr_c
+        merged_meta["strength"] = round(calculate_strength(merged_meta), 2)
+        keep_c = len(text_c) > len(text_b) or (len(text_c) == len(text_b) and lr_c > lr_b)
+        write_lf(base, dump_md(merged_meta, title_c if keep_c else title_b, body_c if keep_c else body_b))
+        conflict.unlink(missing_ok=True)
+        invalidate_db(root)
+        return "merged"
+
+    new_id = f"mem_{uuid.uuid4().hex[:12]}"
+    meta_c = dict(meta_c)
+    meta_c["id"] = new_id
+    write_lf(conflict.parent / f"{new_id}.md", dump_md(meta_c, title_c, body_c))
+    conflict.unlink(missing_ok=True)
+    invalidate_db(root)
+    return "distinct"
+
+
+def sync_store(store: Path) -> dict:
+    """Reconciles backup321 *.conflict* files without losing distinct edits, invalidates stale DBs, refreshes INDEX.md."""
+    counts = {"reconciled": 0, "merged": 0, "distinct": 0, "promoted": 0, "dropped": 0, "invalidated_dbs": 0, "reindexed": False}
+    if not store.is_dir():
+        return counts
+
+    conflicts = sorted(p for p in store.rglob("*.conflict*") if p.is_file())
+    for cpath in conflicts:
+        m = re.match(r"^(.+)\.conflict[^/]*$", cpath.name)
+        if not m:
+            continue
+        base = cpath.with_name(m.group(1))
+        bname = base.name
+        if bname == "INDEX.md":
+            cpath.unlink(missing_ok=True)
+            counts["reindexed"] = True
+        elif bname.startswith("hippo.db"):
+            cpath.unlink(missing_ok=True)
+            invalidate_db(cpath.parent)
+            counts["invalidated_dbs"] += 1
+        elif bname == "stats.json":
+            merge_stats_file(base, cpath)
+        elif bname == "PROJECT.json":
+            if not base.is_file():
+                cpath.replace(base)
+                counts["promoted"] += 1
+            else:
+                try:
+                    a = json.loads(base.read_text(encoding="utf-8"))
+                    b = json.loads(cpath.read_text(encoding="utf-8"))
+                    for k, v in b.items():
+                        if not a.get(k) and v:
+                            a[k] = v
+                    write_lf(base, json.dumps(a, indent=2) + "\n")
+                except Exception:
+                    pass
+                cpath.unlink(missing_ok=True)
+        elif re.fullmatch(r"mem_.+\.md", bname):
+            res = merge_conflict_memory(store, base, cpath)
+            if res in counts:
+                counts[res] += 1
+        elif cpath.parent.name == "archive" and bname.endswith(".md"):
+            if not base.is_file():
+                cpath.replace(base)
+                counts["promoted"] += 1
+            else:
+                base_txt = base.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                conf_txt = cpath.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                secs = re.split(r"(?=^## )", conf_txt, flags=re.M)
+                new_secs = [s for s in secs if s.startswith("## ") and s.splitlines()[0].strip() not in base_txt]
+                if new_secs:
+                    sep = "" if base_txt.endswith("\n\n") else ("\n" if base_txt.endswith("\n") else "\n\n")
+                    write_lf(base, base_txt + sep + "\n".join(s.strip() for s in new_secs) + "\n")
+                cpath.unlink(missing_ok=True)
+                counts["merged"] += 1
+        else:
+            if not base.exists():
+                cpath.replace(base)
+                counts["promoted"] += 1
+            else:
+                dest = store / "archive" / "unparsed-conflicts" / cpath.name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                cpath.replace(dest)
+        counts["reconciled"] += 1
+
+    newest_md = 0.0
+    for _, _, root in iter_roots(store):
+        root_md = 0.0
+        for layer in ("buffer", "episodic", "semantic"):
+            ldir = root / layer
+            if ldir.is_dir():
+                for mf in ldir.glob("mem_*.md"):
+                    mt = mf.stat().st_mtime
+                    root_md = max(root_md, mt)
+                    newest_md = max(newest_md, mt)
+        for db in root.glob("hippo.db*"):
+            if db.is_file() and root_md > db.stat().st_mtime:
+                db.unlink(missing_ok=True)
+                counts["invalidated_dbs"] += 1
+
+    idx = store / "INDEX.md"
+    if counts["reconciled"] or not idx.is_file() or (newest_md and newest_md > idx.stat().st_mtime):
+        write_index(store)
+        counts["reindexed"] = True
+    return counts
+
+
+def cmd_sync(store: Path, args) -> None:
+    res = sync_store(store)
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"reconciled {res['reconciled']} conflicts; reindexed={res['reindexed']}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--store", help="override APPFORGE_MEMORY_DIR")
@@ -671,6 +900,9 @@ def main() -> None:
     p.add_argument("--max-mb", type=float, default=DEFAULT_MAX_MB)
     p.add_argument("--json", action="store_true")
 
+    p = sub.add_parser("sync", parents=[common])
+    p.add_argument("--json", action="store_true")
+
     sub.add_parser("reindex", parents=[common])
 
     args = ap.parse_args()
@@ -678,7 +910,7 @@ def main() -> None:
     handlers = {
         "list": cmd_list, "recall": cmd_recall, "read": cmd_read, "write": cmd_write,
         "update": cmd_update, "feedback": cmd_feedback, "forget": cmd_forget, "stats": cmd_stats,
-        "consolidate": cmd_consolidate,
+        "consolidate": cmd_consolidate, "sync": cmd_sync,
         "reindex": lambda s, _: write_index(s),
     }
     handlers[args.cmd](store, args)

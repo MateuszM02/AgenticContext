@@ -493,14 +493,24 @@ def merge(base, extra):
     return base
 
 
-def merge_claude_settings(home):
+def resolve_install_memory_dir(home, is_temp_home=False):
+    scripts_dir = str(REPO / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import memory_store  # type: ignore
+
+    env = ({k: v for k, v in os.environ.items() if k != "APPFORGE_MEMORY_DIR"} if is_temp_home else None)
+    return memory_store.resolve_default_memory_dir(home=home, env=env)
+
+
+def merge_claude_settings(home, memory_dir=None):
     path = home / ".claude" / "settings.json"
     current = read_json(path)
     extra = json.loads((REPO / "claude" / "settings.json").read_text(encoding="utf-8"))
     env = extra.setdefault("env", {})
     env["AGENTIC_CONTEXT_DIR"] = REPO.as_posix()
     env["CLAUDE_GLOBAL_DIR"] = REPO.as_posix()
-    env["APPFORGE_MEMORY_DIR"] = (REPO / "memory-engine" / "store").as_posix()
+    env["APPFORGE_MEMORY_DIR"] = (memory_dir or (REPO / "memory-engine" / "store")).as_posix()
     write_lf(path, json.dumps(merge(current, extra), indent=2, ensure_ascii=False) + "\n")
     return [p for p, on in extra.get("enabledPlugins", {}).items() if on]
 
@@ -510,6 +520,7 @@ def main():
     ap.add_argument("--home", type=Path, help="write config into this folder instead of the real home (tests)")
     args = ap.parse_args()
     home = (args.home or Path.home()).resolve()
+    memory_dir = resolve_install_memory_dir(home, bool(args.home))
 
     archive_index = REPO / ".rulesync" / "skills" / "memory-archive" / "references" / "INDEX.md"
     if not args.home or not archive_index.is_file():
@@ -519,10 +530,14 @@ def main():
     ensure_node_modules()
     installed_bins, installed_plugins, prof = [], [], None
     if not args.home:
+        seed_store = REPO / "memory-engine" / "store"
+        if memory_dir != seed_store and not memory_dir.exists() and seed_store.is_dir():
+            shutil.copytree(seed_store, memory_dir)
+            print(f"seeded synced memory store: {memory_dir}")
         env_vars = {
             "AGENTIC_CONTEXT_DIR": str(REPO),
             "CLAUDE_GLOBAL_DIR": str(REPO),
-            "APPFORGE_MEMORY_DIR": str(REPO / "memory-engine" / "store"),
+            "APPFORGE_MEMORY_DIR": str(memory_dir),
         }
         if os.name == "nt":
             for k, v in env_vars.items():
@@ -542,7 +557,7 @@ def main():
         ext = ".cmd" if os.name == "nt" else ""
         installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "security-scan", "agent-memory")])
     rulesync_generate(home)
-    plugins = merge_claude_settings(home)
+    plugins = merge_claude_settings(home, memory_dir)
     if not args.home and shutil.which("claude"):
         installed = out("claude", "plugin", "list")
         for p in plugins:

@@ -4,7 +4,7 @@ Personal cross-agent setup for **Claude Code**, **Google Antigravity (IDE & CLI)
 
 ## Install on macOS
 
-With [Homebrew](https://brew.sh) installed (`install.sh` installs missing `git`, `gh`, `python@3.13`, and `node@22`, signs you in to GitHub, clones this private repo, and runs `install.py`):
+With [Homebrew](https://brew.sh) installed (`install.sh` installs missing `git`, `gh`, `python`, and `node`, signs you in to GitHub, clones this repo, and runs `install.py`):
 
 ```bash
 gh repo clone MateuszM02/AgenticContext "$HOME/AgenticContext" && bash "$HOME/AgenticContext/install.sh"
@@ -48,15 +48,15 @@ To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `py
 | `install.sh`, `install.ps1`, `install.py` | Per-OS bootstrappers and cross-platform installer (writes install manifest) | `~/.local/state/agentic-context/install-manifest.json` |
 | `uninstall.sh`, `uninstall.ps1`, `uninstall.py` | Uninstallers reverting env vars, configs, launchers, caches, `node_modules/`, and tracked system deps | |
 | `.rulesync/rules/global.md` | Always-on rules, written as facts ("The user prefers…"), under 6,000 characters | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` |
-| `.rulesync/rules/machine.md` | Shell and PATH facts, 15 lines at most | `~/.claude/rules/machine.md`, `~/.gemini/config/rules/machine.md` |
+| `.rulesync/rules/machine.md` | OS-specific shell and PATH facts generated during `install.py` (15 lines at most) | `~/.claude/rules/machine.md`, `~/.gemini/config/rules/machine.md` |
 | `.rulesync/skills/` | Agent Skills (`SKILL.md` folders); descriptions under 300 characters | `~/.claude/skills/`, `~/.gemini/config/skills/`, `~/.gemini/antigravity-cli/skills/` |
 | `.rulesync/mcp.jsonc` | MCP servers for every agent (agensi) | `mcpServers` in `~/.claude.json` and `~/.gemini/config/mcp_config.json` |
 | `.rulesync/hooks.jsonc` | Hook registrations for `claudecode`, `antigravity-ide`, and `antigravity-cli` | `hooks` in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
-| `hooks/` | Hook scripts (`pretool.py`, `memory_commit.py`, `quiet.py`), found via `AGENTIC_CONTEXT_DIR` / `CLAUDE_GLOBAL_DIR` | |
+| `hooks/` | Hook scripts (`pretool.py`, `precompact.py`, `session_start.py`, `session_end.py`, `memory_commit.py`, `quiet.py`) | |
 | `claude/settings.json` | Claude-only settings rulesync doesn't manage (skill visibility, env, LSP plugins) | merged into `~/.claude/settings.json` |
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
-| `memory-engine/` | The live AppForge memory store and a copy of its engine; see its README | |
-| `scripts/memory_store.py` | Shared `agent-memory` CLI for reading/writing `memory-engine/store` across Claude, Antigravity, and Gemini | `~/.local/bin/agent-memory` |
+| `memory-engine/` | Default fallback memory store + engine copy; synced machines auto-use `~/backup321/common/agentic-memory` when present | |
+| `scripts/memory_store.py` | Shared `agent-memory` CLI (`recall`, `read`, `write`, `update`, `feedback`, `forget`, `consolidate`, `sync`, `stats`) with BM25, decay, dedupe, and `backup321` conflict merge | `~/.local/bin/agent-memory` |
 | `package.json`, `package-lock.json`, `deps.json` | Exact versions of the outside tools, and the names and checksums of their backup copies | |
 | `scripts/scan.py` | The `security-scan` command (see Security scan) | |
 | `scripts/update_deps.py` | Moves the pins to newer versions, tests them and publishes the backups (see Dependencies) | |
@@ -73,11 +73,14 @@ Rules, skills and MCP use open formats: rulesync turns them into each agent's ow
 
 ## Hooks
 
-Test after any change: `python -I hooks/test_hooks.py` (and `python -I scripts/verify_parity.py` for full parity checks).
+Test after any change: `python -I hooks/test_hooks.py`, `python -I scripts/verify_parity.py`, and `python -I scripts/verify_improvements.py`.
 
-- `pretool.py` (PreToolUse, Claude Code & Antigravity): denies secrets in writes, commands, MCP writes and pending commits or pushes; reads of secret files; recursive deletes of roots, home or variable paths; force push, `reset --hard`, `clean -f`, discarding all changes; commits with `--no-verify`, `--author` or another email; overwriting benchmark `results/*.json`. It fails closed: an error in the script exits 2 and blocks every matched tool call until fixed. If the script file is missing, the hook is skipped instead. It also reroutes the noisy commands RTK leaves alone (`npm test`/`ci`/`install`, `node --test`, the AppForge smoke script, `py -m pytest`) through `quiet.py`, which prints a summary and keeps the full log in `%TEMP%/claude-logs` (or `/tmp/claude-logs`); `# raw` in a command skips that. The tests fail if RTK and `quiet.py` would both rewrite a command.
+- `pretool.py` (PreToolUse, Claude Code & Antigravity): denies secrets in writes, commands, MCP writes and pending commits or pushes; reads of secret files; recursive deletes of roots, home or variable paths; force push, `reset --hard`, `clean -f`, discarding all changes; commits with `--no-verify`, `--author` or another email; overwriting benchmark `results/*.json`. It fails closed: an error in the script exits 2 and blocks every matched tool call until fixed. If the script file is missing, the hook is skipped instead. It reroutes known noisy commands (`npm test`/`ci`/`install`, `node --test`, `py -m pytest`) through `quiet.py`, and on POSIX Antigravity bridges remaining shell commands through `rtk rewrite` (`# raw` skips rewriting).
 - `rtk hook claude` (PreToolUse, Claude Code): [RTK](https://github.com/rtk-ai/rtk) compresses git, grep, cat, ls, `npm run`, tsc, pytest and gh output. `rtk gain` shows the savings. Telemetry stays off unless `rtk telemetry enable` is run.
-- `memory_commit.py` (PostToolUse, Claude Code & Antigravity): commits the memory store after each `memory_write`, `memory_update` or `memory_forget`. It never pushes.
+- `precompact.py` (PreCompact, Claude Code): reminds compaction summaries to keep active plan/state paths, verification commands, decisions, and dirty git files.
+- `session_start.py` (SessionStart, Claude Code & Antigravity): injects secret-scanned workspace handoff files (`.agentic-handoff.md` / `HANDOFF.md`) and a compact memory-index pointer for `agent-memory` without needing an MCP server.
+- `memory_commit.py` (PostToolUse, Claude Code & Antigravity): commits a git-tracked memory store after MCP memory writes or `agent-memory` CLI mutations (`write`, `update`, `forget`, `feedback`, `consolidate`, `sync`).
+- `session_end.py` (SessionEnd on Claude Code, Stop on Antigravity): reconciles `backup321` `*.conflict*` files, invalidates stale `hippo.db*`, rebuilds `INDEX.md`, and commits non-index store changes if git-backed.
 
 ## Code navigation
 
