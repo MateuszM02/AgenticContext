@@ -33,12 +33,20 @@ winget install -e --id Git.Git; winget install -e --id GitHub.cli; $env:Path = [
 
 Afterwards: restart Claude Code and Antigravity (IDE/CLI) — or `source ~/.zshrc` in open macOS terminals — sign in to `agensi` via `/mcp` in Claude Code or MCP settings in Antigravity, and paste `chat/preferences.md` into claude.ai profile preferences.
 
-To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `python3 install.py` after `git pull`. It only rewrites what changed.
+To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `python3 install.py` after `git pull`. It only rewrites what changed. Installers only pick non-deprecated dependency versions (`node`/`python` on Homebrew, `Python.Python.3.14` / `OpenJS.NodeJS.LTS` on winget) and refuse deprecated npm packages in `package-lock.json`.
+
+## Uninstall
+
+- **macOS / Linux**: `bash uninstall.sh` (reverts managed configs, shell profile block, `~/.local/bin` tools/launchers, caches, `node_modules/`, and any Homebrew formulae recorded as newly installed in `~/.local/state/agentic-context/install-manifest.json`). Pass `--keep-system-deps` to keep Homebrew packages.
+- **Windows**: `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` (reverts configs, User env vars/`Path`, tools/launchers, caches, `node_modules/`, and winget packages recorded in the install manifest; pass `-KeepSystemDeps` to keep winget packages).
+- **Python only**: `python3 uninstall.py` (`--keep-tools`, `--keep-node-modules`, `--home DIR`). User-owned MCP servers, unrelated hooks, skills, settings keys, and shell profile lines are preserved.
 
 ## Layout
 
 | Path | Holds | Becomes (Claude Code / Antigravity) |
 |---|---|---|
+| `install.sh`, `install.ps1`, `install.py` | Per-OS bootstrappers and cross-platform installer (writes install manifest) | `~/.local/state/agentic-context/install-manifest.json` |
+| `uninstall.sh`, `uninstall.ps1`, `uninstall.py` | Uninstallers reverting env vars, configs, launchers, caches, `node_modules/`, and tracked system deps | |
 | `.rulesync/rules/global.md` | Always-on rules, written as facts ("The user prefers…"), under 6,000 characters | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` |
 | `.rulesync/rules/machine.md` | Shell and PATH facts, 15 lines at most | `~/.claude/rules/machine.md`, `~/.gemini/config/rules/machine.md` |
 | `.rulesync/skills/` | Agent Skills (`SKILL.md` folders); descriptions under 300 characters | `~/.claude/skills/`, `~/.gemini/config/skills/`, `~/.gemini/antigravity-cli/skills/` |

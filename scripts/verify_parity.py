@@ -486,6 +486,102 @@ def check_macos_install_sh_and_profile():
         assert 'export AGENTIC_CONTEXT_DIR="' in txt and 'export APPFORGE_MEMORY_DIR="' in txt
 
 
+def check_uninstall_roundtrip():
+    inst = load_mod("inst_mod4", REPO / "install.py")
+    with tempfile.TemporaryDirectory() as d:
+        home = Path(d)
+        # Pre-populate user-owned state that uninstall MUST preserve
+        (home / ".zshrc").write_text("# my zshrc\nexport USER_VAR=keep\n", encoding="utf-8")
+        (home / ".bashrc").write_text("# my bashrc\n", encoding="utf-8")
+        (home / ".claude.json").write_text(json.dumps({"mcpServers": {"user-mcp": {"command": "echo"}}, "userKey": 42}))
+        (home / ".claude" / "settings.json").parent.mkdir(parents=True, exist_ok=True)
+        (home / ".claude" / "settings.json").write_text(json.dumps({
+            "env": {"USER_ENV": "1"},
+            "permissions": {"deny": ["UserTool"]},
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo user"}]}]},
+            "userTheme": "dark",
+        }))
+        (home / ".claude" / "skills" / "user-skill").mkdir(parents=True)
+        (home / ".claude" / "skills" / "user-skill" / "SKILL.md").write_text("user skill\n")
+        (home / ".gemini" / "config" / "skills" / "user-skill").mkdir(parents=True)
+        (home / ".gemini" / "config" / "skills" / "user-skill" / "SKILL.md").write_text("user skill\n")
+        (home / ".gemini" / "config" / "mcp_config.json").write_text(json.dumps({"mcpServers": {"user-agy": {"command": "echo"}}, "extra": True}))
+        (home / ".gemini" / "config" / "hooks.json").write_text(json.dumps({"user-custom": {"Stop": [{"type": "command", "command": "echo bye"}]}}))
+
+        # Run install + simulated tools/cache/profile/launchers/manifest
+        r = subprocess.run([sys.executable, "-I", str(REPO / "install.py"), "--home", str(home)],
+                           cwd=REPO, capture_output=True, text=True)
+        assert r.returncode == 0, f"install --home failed: {r.stderr}"
+        env_vars = {"AGENTIC_CONTEXT_DIR": str(REPO), "CLAUDE_GLOBAL_DIR": str(REPO), "APPFORGE_MEMORY_DIR": str(REPO / "memory-engine" / "store")}
+        inst.update_shell_profile(home, env_vars)
+        bin_dir = home / ".local" / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        inst.link_commands(bin_dir)
+        (bin_dir / "my-tool").write_text("#!/bin/sh\necho keep\n")
+        for tool in ("rtk", "trivy", "opengrep"):
+            (bin_dir / tool).write_text("bin")
+        cache = home / ".cache" / "agentic-context" / "opengrep-rules"
+        cache.mkdir(parents=True)
+        (cache / "r.yaml").write_text("rules: []\n")
+        inst.record_manifest(home, {"bin_files": ["rtk", "trivy", "opengrep", "security-scan", "agent-memory"],
+                                    "cache_dirs": [str(cache)], "system_packages": ["gh"]})
+
+        # Uninstall via uninstall.py --home
+        u = subprocess.run([sys.executable, "-I", str(REPO / "uninstall.py"), "--home", str(home)],
+                           cwd=REPO, capture_output=True, text=True)
+        assert u.returncode == 0, f"uninstall.py failed: {u.stdout}\n{u.stderr}"
+
+        # Assert all managed files/entries are removed
+        for gone in (
+            home / ".claude" / "CLAUDE.md", home / ".claude" / "rules" / "machine.md",
+            home / ".gemini" / "GEMINI.md", home / ".gemini" / "config" / "rules" / "machine.md",
+            home / ".claude" / "skills" / "memory-archive", home / ".gemini" / "config" / "skills" / "memory-archive",
+            home / ".gemini" / "antigravity-cli" / "skills" / "memory-archive",
+            bin_dir / "security-scan", bin_dir / "agent-memory", bin_dir / "rtk", bin_dir / "trivy", bin_dir / "opengrep",
+            home / ".cache" / "agentic-context", home / inst.MANIFEST_REL,
+        ):
+            assert not gone.exists(), f"should be removed: {gone}"
+
+        # Assert all user-owned state is preserved
+        assert (bin_dir / "my-tool").is_file()
+        assert (home / ".claude" / "skills" / "user-skill" / "SKILL.md").is_file()
+        assert (home / ".gemini" / "config" / "skills" / "user-skill" / "SKILL.md").is_file()
+        ztxt = (home / ".zshrc").read_text()
+        assert "# my zshrc" in ztxt and "USER_VAR=keep" in ztxt and "AgenticContext" not in ztxt
+        cj = json.loads((home / ".claude.json").read_text())
+        assert "agensi" not in cj.get("mcpServers", {}) and "user-mcp" in cj["mcpServers"] and cj["userKey"] == 42
+        cs = json.loads((home / ".claude" / "settings.json").read_text())
+        assert cs["env"] == {"USER_ENV": "1"} and cs["permissions"] == {"deny": ["UserTool"]}
+        assert cs["userTheme"] == "dark" and len(cs["hooks"]["PreToolUse"]) == 1
+        gm = json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())
+        assert "agensi" not in gm.get("mcpServers", {}) and "user-agy" in gm["mcpServers"] and gm["extra"] is True
+        gh = json.loads((home / ".gemini" / "config" / "hooks.json").read_text())
+        assert "rulesync" not in gh and "user-custom" in gh
+
+        # Also verify uninstall.sh --home runs cleanly
+        inst.record_manifest(home, {"system_packages": ["gh"]})
+        ush = subprocess.run(["bash", str(REPO / "uninstall.sh"), "--home", str(home)], cwd=REPO, capture_output=True, text=True)
+        assert ush.returncode == 0, f"uninstall.sh failed: {ush.stdout}\n{ush.stderr}"
+        assert not (home / inst.MANIFEST_REL).exists()
+
+
+def check_installers_no_deprecated_deps():
+    for name in ("install.sh", "uninstall.sh"):
+        p = REPO / name
+        assert p.is_file() and os.access(p, os.X_OK), f"{name} missing or not executable"
+        r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
+        assert r.returncode == 0, f"bash -n {name} failed: {r.stderr}"
+    ups = (REPO / "uninstall.ps1").read_text(encoding="utf-8")
+    assert "uninstall.py" in ups
+    ish = (REPO / "install.sh").read_text(encoding="utf-8")
+    assert "node@22" not in ish and "python@3.13" not in ish and "brew_pick_supported" in ish
+    ipy = (REPO / "install.py").read_text(encoding="utf-8")
+    assert "record_manifest" in ipy and "deprecated" in ipy
+    lock = json.loads((REPO / "package-lock.json").read_text(encoding="utf-8"))
+    bad = [k for k, v in lock.get("packages", {}).items() if isinstance(v, dict) and v.get("deprecated")]
+    assert not bad, f"deprecated npm packages in lockfile: {bad}"
+
+
 TESTS = [
     ("A1 py_compile", check_py_compile),
     ("A2 rulesync_targets", check_rulesync_targets),
@@ -501,6 +597,8 @@ TESTS = [
     ("C12 scan_missing_tools", check_scan_missing_tools),
     ("C13 lsp_initialize", check_lsp_initialize),
     ("C14 macos_install_sh_and_profile", check_macos_install_sh_and_profile),
+    ("C15 uninstall_roundtrip", check_uninstall_roundtrip),
+    ("C16 installers_no_deprecated_deps", check_installers_no_deprecated_deps),
     ("D15 build_archive_edge_cases", check_build_archive_edge_cases),
     ("D16 memory_store_roundtrip", check_memory_store_roundtrip),
 ]
