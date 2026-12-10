@@ -50,8 +50,11 @@ To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `py
 | `.rulesync/rules/global.md` | Always-on rules, written as facts ("The user prefers…"), under 6,000 characters | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` |
 | `.rulesync/rules/machine.md` | OS-specific shell and PATH facts generated during `install.py` (15 lines at most) | `~/.claude/rules/machine.md`, `~/.gemini/config/rules/machine.md` |
 | `.rulesync/skills/` | Agent Skills (`SKILL.md` folders); descriptions under 300 characters | `~/.claude/skills/`, `~/.gemini/config/skills/`, `~/.gemini/antigravity-cli/skills/` |
+| `.rulesync/subagents/` | Shared cross-agent subagents (`adversarial-verifier`, `security-auditor`, `fast-explorer`) | `~/.claude/agents/`, `~/.gemini/config/agents/` |
+| `.rulesync/permissions.jsonc`, `.aiignore` | Cross-agent secret read/destructive bash deny rules and ignore patterns | `permissions.deny` in Claude / Antigravity CLI, `~/.gemini/.geminiignore` |
 | `.rulesync/mcp.jsonc` | MCP servers for every agent (agensi) | `mcpServers` in `~/.claude.json` and `~/.gemini/config/mcp_config.json` |
 | `.rulesync/hooks.jsonc` | Hook registrations for `claudecode`, `antigravity-ide`, and `antigravity-cli` | `hooks` in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
+| `scripts/build_plugin.py` | Packages & validates Antigravity plugin bundle (`install.py --antigravity-plugin`) | `~/.gemini/config/plugins/agentic-context/` |
 | `hooks/` | Hook scripts (`pretool.py`, `precompact.py`, `session_start.py`, `session_end.py`, `memory_commit.py`, `quiet.py`) | |
 | `claude/settings.json` | Claude-only settings rulesync doesn't manage (skill visibility, env, LSP plugins) | merged into `~/.claude/settings.json` |
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
@@ -73,7 +76,7 @@ Rules, skills and MCP use open formats: rulesync turns them into each agent's ow
 
 ## Hooks
 
-Test after any change: `python -I hooks/test_hooks.py`, `python -I scripts/verify_parity.py`, and `python -I scripts/verify_improvements.py`.
+Test after any change: `python -I hooks/test_hooks.py`, `python -I scripts/verify_parity.py`, `python -I scripts/verify_improvements.py`, and `python -I scripts/verify_7_9.py`.
 
 - `pretool.py` (PreToolUse, Claude Code & Antigravity): denies secrets in writes, commands, MCP writes and pending commits or pushes; reads of secret files; recursive deletes of roots, home or variable paths; force push, `reset --hard`, `clean -f`, discarding all changes; commits with `--no-verify`, `--author` or another email; overwriting benchmark `results/*.json`. It fails closed: an error in the script exits 2 and blocks every matched tool call until fixed. If the script file is missing, the hook is skipped instead. It reroutes known noisy commands (`npm test`/`ci`/`install`, `node --test`, `py -m pytest`) through `quiet.py`, and on POSIX Antigravity bridges remaining shell commands through `rtk rewrite` (`# raw` skips rewriting).
 - `rtk hook claude` (PreToolUse, Claude Code): [RTK](https://github.com/rtk-ai/rtk) compresses git, grep, cat, ls, `npm run`, tsc, pytest and gh output. `rtk gain` shows the savings. Telemetry stays off unless `rtk telemetry enable` is run.

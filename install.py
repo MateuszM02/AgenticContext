@@ -553,6 +553,66 @@ def rulesync_generate(home):
         write_lf(dest, machine_md)
 
 
+def stage_antigravity_plugin(home, env):
+    """Installs AgenticContext as an Antigravity plugin and strips duplicate loose IDE configs."""
+    scripts_dir = str(REPO / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import build_plugin  # type: ignore
+
+    plugin_dir = home / ".gemini" / "config" / "plugins" / "agentic-context"
+    build_plugin.build_plugin(plugin_dir)
+    errs = build_plugin.validate_plugin(plugin_dir, run_agy_cli=False)
+    if errs:
+        sys.exit("invalid generated Antigravity plugin: " + "; ".join(errs))
+
+    for p in (home / ".gemini" / "GEMINI.md", home / ".gemini" / "config" / "rules" / "machine.md"):
+        if p.is_file() or p.is_symlink():
+            p.unlink()
+
+    skill_src = REPO / ".rulesync" / "skills"
+    if skill_src.is_dir():
+        for sd in skill_src.iterdir():
+            if sd.is_dir():
+                shutil.rmtree(home / ".gemini" / "config" / "skills" / sd.name, ignore_errors=True)
+
+    agent_src = REPO / ".rulesync" / "subagents"
+    if agent_src.is_dir():
+        for af in agent_src.glob("*.md"):
+            ap = home / ".gemini" / "config" / "agents" / af.name
+            if ap.is_file() or ap.is_symlink():
+                ap.unlink()
+
+    agy_hooks_file = home / ".gemini" / "config" / "hooks.json"
+    if agy_hooks_file.is_file():
+        hdata = read_json(agy_hooks_file)
+        hdata.pop("rulesync", None)
+        if hdata:
+            write_lf(agy_hooks_file, json.dumps(hdata, indent=2, ensure_ascii=False) + "\n")
+        else:
+            agy_hooks_file.unlink()
+
+    agy_mcp_file = home / ".gemini" / "config" / "mcp_config.json"
+    mcp_src = REPO / ".rulesync" / "mcp.jsonc"
+    if agy_mcp_file.is_file() and mcp_src.is_file():
+        managed = set(mcp_servers_of(read_json(mcp_src), mcp_src).keys())
+        mdata = read_json(agy_mcp_file)
+        servers = mcp_servers_of(mdata, agy_mcp_file)
+        for name in managed:
+            servers.pop(name, None)
+        if servers:
+            mdata["mcpServers"] = servers
+            write_lf(agy_mcp_file, json.dumps(mdata, indent=2, ensure_ascii=False) + "\n")
+        else:
+            mdata.pop("mcpServers", None)
+            if mdata:
+                write_lf(agy_mcp_file, json.dumps(mdata, indent=2, ensure_ascii=False) + "\n")
+            else:
+                agy_mcp_file.unlink()
+
+    return plugin_dir
+
+
 def merge(base, extra):
     for k, v in extra.items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):
@@ -590,6 +650,8 @@ def merge_claude_settings(home, memory_dir=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--home", type=Path, help="write config into this folder instead of the real home (tests)")
+    ap.add_argument("--antigravity-plugin", action="store_true",
+                    help="install Antigravity bundle as ~/.gemini/config/plugins/agentic-context/ without loose IDE duplicates")
     args = ap.parse_args()
     home = (args.home or Path.home()).resolve()
     memory_dir = resolve_install_memory_dir(home, bool(args.home))
@@ -629,6 +691,7 @@ def main():
         ext = ".cmd" if os.name == "nt" else ""
         installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "security-scan", "agent-memory")])
     rulesync_generate(home)
+    agy_plugin_dir = stage_antigravity_plugin(home, os.environ) if args.antigravity_plugin else None
     plugins = merge_claude_settings(home, memory_dir)
     if not args.home and shutil.which("claude"):
         installed = out("claude", "plugin", "list")
@@ -644,6 +707,7 @@ def main():
             "cache_dirs": [str(RULES)],
             "shell_profile": str(prof) if prof else None,
             "claude_plugins": installed_plugins,
+            "antigravity_plugin": str(agy_plugin_dir) if agy_plugin_dir else None,
         })
     print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
     print("First time on this machine: sign in to agensi via /mcp in Claude Code or MCP settings in Antigravity.")

@@ -167,6 +167,11 @@ def clean_rules_and_skills(home):
                 p.unlink()
         remove_if_empty(root)
 
+    plug_dir = home / ".gemini" / "config" / "plugins" / "agentic-context"
+    if plug_dir.exists():
+        shutil.rmtree(plug_dir, ignore_errors=True)
+        remove_if_empty(plug_dir.parent)
+
 
 def strip_shell_block(profile):
     if not profile.is_file():
