@@ -111,7 +111,7 @@ def launcher(bin_dir, command, program, script, flags=()):
     """Writes ~/.local/bin/<command> that runs `program [flags...] script args...`."""
     if os.name == "nt":
         args = " ".join([f'"{program}"', *flags, f'"{script}"'])
-        (bin_dir / f"{command}.cmd").write_bytes(f"@{args} %*\r\n".encode("ascii"))
+        (bin_dir / f"{command}.cmd").write_bytes(f"@{args} %*\r\n".encode("utf-8"))
     else:
         args = " ".join([shlex.quote(str(program)), *flags, shlex.quote(str(script))])
         target = bin_dir / command
@@ -187,11 +187,87 @@ def ensure_rules(dest=RULES):
     (dest / ".commit").write_text(rules["commit"])
 
 
+def strip_jsonc(text):
+    """Strips // line comments, /* */ block comments, and trailing commas outside JSON strings."""
+    no_comments, i, n, in_str, esc = [], 0, len(text), False, False
+    while i < n:
+        c = text[i]
+        if in_str:
+            no_comments.append(c)
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+        elif c == '"':
+            in_str = True
+            no_comments.append(c)
+            i += 1
+        elif text[i:i + 2] == "//":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif text[i:i + 2] == "/*":
+            i += 2
+            while i < n and text[i:i + 2] != "*/":
+                i += 1
+            i += 2
+        else:
+            no_comments.append(c)
+            i += 1
+    cleaned = "".join(no_comments)
+    out, i, n, in_str, esc = [], 0, len(cleaned), False, False
+    while i < n:
+        c = cleaned[i]
+        if in_str:
+            out.append(c)
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+        elif c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+        elif c == ",":
+            j = i + 1
+            while j < n and cleaned[j] in " \t\r\n":
+                j += 1
+            if j < n and cleaned[j] in "}]":
+                i += 1
+                continue
+            out.append(c)
+            i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def read_json(path):
-    try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except ValueError:
+    if not path.exists():
         return {}
+    try:
+        data = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+    except ValueError as e:
+        sys.exit(f"{path}: invalid JSON/JSONC ({e})")
+    if not isinstance(data, dict):
+        sys.exit(f"{path}: expected a top-level JSON object")
+    return data
+
+
+def mcp_servers_of(data, path):
+    servers = data.get("mcpServers")
+    if servers is None:
+        return {}
+    if not isinstance(servers, dict):
+        sys.exit(f"{path}: expected 'mcpServers' to be an object")
+    return servers
 
 
 def hook_command(script_name, fallback_json):
@@ -208,8 +284,8 @@ def rulesync_generate(home):
     agy_mcp_file = home / ".gemini" / "config" / "mcp_config.json"
     agy_hooks_file = home / ".gemini" / "config" / "hooks.json"
 
-    prev_claude_mcp = read_json(claude_mcp_file).get("mcpServers", {})
-    prev_agy_mcp = read_json(agy_mcp_file).get("mcpServers", {})
+    prev_claude_mcp = mcp_servers_of(read_json(claude_mcp_file), claude_mcp_file)
+    prev_agy_mcp = mcp_servers_of(read_json(agy_mcp_file), agy_mcp_file)
     prev_agy_hooks = {k: v for k, v in read_json(agy_hooks_file).items() if k != "rulesync"}
 
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
@@ -218,7 +294,7 @@ def rulesync_generate(home):
     for path, prev_servers in ((claude_mcp_file, prev_claude_mcp), (agy_mcp_file, prev_agy_mcp)):
         if prev_servers and path.exists():
             data = read_json(path)
-            data["mcpServers"] = {**prev_servers, **data.get("mcpServers", {})}
+            data["mcpServers"] = {**prev_servers, **mcp_servers_of(data, path)}
             write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
     if agy_hooks_file.exists():
@@ -264,9 +340,11 @@ def main():
     args = ap.parse_args()
     home = (args.home or Path.home()).resolve()
 
-    sys.path.insert(0, str(REPO / "scripts"))
-    import build_archive
-    build_archive.main()
+    archive_index = REPO / ".rulesync" / "skills" / "memory-archive" / "references" / "INDEX.md"
+    if not args.home or not archive_index.is_file():
+        sys.path.insert(0, str(REPO / "scripts"))
+        import build_archive
+        build_archive.main()
     ensure_node_modules()
     if not args.home:
         set_user_env("CLAUDE_GLOBAL_DIR", str(REPO))

@@ -82,6 +82,10 @@ def run_agy(tool, args, cwd=tmp):
 
 AGY_CASES = [
     (("run_command", {"CommandLine": "rm -rf ~"}, tmp), "deny"),
+    (("run_command", {"CommandLine": 'env FOO=1 bash -c "rm -rf /"'}, tmp), "deny"),
+    (("run_command", {"CommandLine": 'sudo bash -c "rm -rf /"'}, tmp), "deny"),
+    (("run_command", {"CommandLine": 'zsh -c "rm -rf ~"'}, tmp), "deny"),
+    (("run_command", {"CommandLine": f"git -C {bad_email} commit -m x"}, tmp), "deny"),
     (("run_command", {"CommandLine": "npm test"}, tmp), "rewrite"),
     (("run_command", {"CommandLine": "git status"}, tmp), "allow"),
     (("read_file", {"Path": "/p/.env.local"}, tmp), "deny"),

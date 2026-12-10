@@ -80,16 +80,16 @@ def norm(p):
 
 
 def rm_targets(cmd):
-    """Targets of recursive rm in each simple command, including inside bash -c '...'."""
+    """Targets of recursive rm in each simple command, including inside bash/sh/zsh -c '...'."""
     for part in re.split(r"[;&|\n]+", cmd):
         try:
             words = shlex.split(part, posix=True)
         except ValueError:
             words = part.split()
-        if len(words) > 2 and words[0] in ("bash", "sh") and words[1].startswith("-") and "c" in words[1]:
-            yield from rm_targets(words[2])
         while words and (words[0] in ("sudo", "command", "nice", "env") or re.match(r"^[A-Za-z_]\w*=.*$", words[0])):
             words = words[1:]
+        if len(words) > 2 and os.path.basename(words[0]) in ("bash", "sh", "zsh") and words[1].startswith("-") and "c" in words[1]:
+            yield from rm_targets(words[2])
         if words and os.path.basename(words[0]) == "rm":
             flags = [w for w in words[1:] if w.startswith("-")]
             if any(re.match(r"^-[a-zA-Z]*[rR]|^--recursive$", f) for f in flags):
@@ -100,7 +100,7 @@ def git_cwd(part, default_cwd):
     m = re.search(r"\bgit\b\s+-C\s+(\"([^\"]+)\"|'([^']+)'|(\S+))", part)
     if not m:
         return default_cwd
-    target = m.group(2) or m.group(3) or m.group(4)
+    target = os.path.expanduser(m.group(2) or m.group(3) or m.group(4))
     return os.path.join(default_cwd, target)
 
 
@@ -145,6 +145,8 @@ def check_bash(cmd, cwd):
 
 def quiet_rewrite(ti, key="command"):
     """Wraps a known noisy command (optionally after `cd <dir> &&`) so only a summary reaches the context."""
+    if IS_AGY and os.name == "nt":
+        return False
     cmd = ti.get(key, "")
     m = re.match(r"^(cd\s+\S+\s*&&\s*)?(.+)$", cmd.strip(), re.S)
     if not m:
