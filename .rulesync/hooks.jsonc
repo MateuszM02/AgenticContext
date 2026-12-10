@@ -1,6 +1,6 @@
-// Hooks are Claude Code only: their scripts read Claude's tool names and payloads, and hook formats have no standard.
-// install.py sets $CLAUDE_GLOBAL_DIR (user variable and Claude settings env). A missing script is
-// skipped rather than blocking every tool call; any other guard error blocks (failClosed).
+// Hooks for Claude Code and Google Antigravity (IDE + CLI).
+// install.py sets $CLAUDE_GLOBAL_DIR and rewrites Antigravity hook commands for the current OS.
+// A missing script is skipped rather than blocking tool calls; any other guard error fails closed.
 {
   "version": 1,
   "hooks": {},
@@ -9,7 +9,7 @@
       "preToolUse": [
         {
           "matcher": "Bash|PowerShell|Monitor|Read|Edit|Write|MultiEdit|NotebookEdit|mcp__.*(write|edit|create|push|update|send|post).*",
-          "command": "f=\"$CLAUDE_GLOBAL_DIR/hooks/pretool.py\"; [ ! -f \"$f\" ] || python -I \"$f\"",
+          "command": "py=$(command -v python || command -v python3); f=\"$CLAUDE_GLOBAL_DIR/hooks/pretool.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\"",
           "timeout": 15,
           "failClosed": true
         },
@@ -18,9 +18,45 @@
       "postToolUse": [
         {
           "matcher": "mcp__.*appforge.*__memory_(write|update|forget)",
-          "command": "f=\"$CLAUDE_GLOBAL_DIR/hooks/memory_commit.py\"; [ ! -f \"$f\" ] || python -I \"$f\"",
+          "command": "py=$(command -v python || command -v python3); f=\"$CLAUDE_GLOBAL_DIR/hooks/memory_commit.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\"",
           "timeout": 30,
           "async": true
+        }
+      ]
+    }
+  },
+  "antigravity-ide": {
+    "hooks": {
+      "preToolUse": [
+        {
+          "matcher": "run_command|read_file|view_file|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|.*(write|edit|create|push|update|send|post).*",
+          "command": "py=$(command -v python || command -v python3); f=\"$CLAUDE_GLOBAL_DIR/hooks/pretool.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{\"decision\":\"allow\"}'; fi",
+          "timeout": 15
+        }
+      ],
+      "postToolUse": [
+        {
+          "matcher": ".*memory_(write|update|forget)",
+          "command": "py=$(command -v python || command -v python3); f=\"$CLAUDE_GLOBAL_DIR/hooks/memory_commit.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{}'; fi",
+          "timeout": 30
+        }
+      ]
+    }
+  },
+  "antigravity-cli": {
+    "hooks": {
+      "preToolUse": [
+        {
+          "matcher": "run_command|read_file|view_file|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|.*(write|edit|create|push|update|send|post).*",
+          "command": "py=$(command -v python || command -v python3); f=\"$CLAUDE_GLOBAL_DIR/hooks/pretool.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{\"decision\":\"allow\"}'; fi",
+          "timeout": 15
+        }
+      ],
+      "postToolUse": [
+        {
+          "matcher": ".*memory_(write|update|forget)",
+          "command": "py=$(command -v python || command -v python3); f=\"$CLAUDE_GLOBAL_DIR/hooks/memory_commit.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{}'; fi",
+          "timeout": 30
         }
       ]
     }

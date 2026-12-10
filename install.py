@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -64,7 +65,7 @@ def bin_path(package, command):
 
 def ensure_node_modules():
     marker, lock = REPO / "node_modules" / ".lock-sha256", sha256(REPO / "package-lock.json", text=True)
-    if marker.exists() and marker.read_text() == lock:
+    if marker.exists() and marker.read_text(encoding="utf-8").strip() == lock:
         return
     try:
         run("npm", "ci", "--no-audit", "--no-fund", cwd=REPO)
@@ -77,7 +78,8 @@ def ensure_node_modules():
         with tempfile.TemporaryDirectory() as d:
             with zipfile.ZipFile(fetch_backup(backup["asset"], backup["sha256"], d)) as z:
                 z.extractall(REPO)
-    marker.write_text(lock)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(lock, encoding="utf-8")
 
 
 def set_user_env(name, value):
@@ -100,26 +102,39 @@ def user_bin():
     return bin_dir
 
 
-def launcher(bin_dir, command, program, script):
-    """Writes ~/.local/bin/<command> that runs `program script args...`."""
+def write_lf(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def launcher(bin_dir, command, program, script, flags=()):
+    """Writes ~/.local/bin/<command> that runs `program [flags...] script args...`."""
     if os.name == "nt":
-        (bin_dir / f"{command}.cmd").write_text(f'@{program} "{script}" %*\r\n', encoding="ascii", newline="")
+        args = " ".join([f'"{program}"', *flags, f'"{script}"'])
+        (bin_dir / f"{command}.cmd").write_bytes(f"@{args} %*\r\n".encode("ascii"))
     else:
-        (bin_dir / command).write_text(f'#!/bin/sh\nexec {program} "{script}" "$@"\n')
-        (bin_dir / command).chmod(0o755)
+        args = " ".join([shlex.quote(str(program)), *flags, shlex.quote(str(script))])
+        target = bin_dir / command
+        write_lf(target, f"#!/bin/sh\nexec {args} \"$@\"\n")
+        target.chmod(0o755)
 
 
 def link_commands(bin_dir):
     for command, package in SERVERS.items():
         launcher(bin_dir, command, "node", bin_path(package, command))
-    launcher(bin_dir, "security-scan", "python -I", REPO / "scripts" / "scan.py")
+    launcher(bin_dir, "security-scan", sys.executable, REPO / "scripts" / "scan.py", flags=("-I",))
+    launcher(bin_dir, "agent-memory", sys.executable, REPO / "scripts" / "memory_store.py", flags=("-I",))
 
 
 def ensure_tool(name, bin_dir):
     """Installs a pinned Windows binary from deps.json: from its GitHub release, else from the deps release backup."""
     tool = deps()["tools"][name]
-    if shutil.which(name) and tool["tag"].lstrip("v") in out(name, "--version"):
-        return
+    if shutil.which(name):
+        try:
+            if tool["tag"].lstrip("v") in out(name, "--version"):
+                return
+        except subprocess.CalledProcessError:
+            pass
     if os.name != "nt":
         return print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
     with tempfile.TemporaryDirectory() as d:
@@ -142,13 +157,19 @@ def ensure_tool(name, bin_dir):
 def extract_rules(zip_path, dest, dirs):
     """Copies the rule YAML files of `dirs` from an opengrep-rules zip (with or without GitHub's top folder) to dest."""
     shutil.rmtree(dest, ignore_errors=True)
+    dest_root = dest.resolve()
     with zipfile.ZipFile(zip_path) as z:
         for name in z.namelist():
-            parts = name.split("/")
-            parts = parts[1:] if parts[0] not in dirs else parts
+            parts = [p for p in name.split("/") if p and p != "."]
+            if not parts or name.startswith("/") or ".." in parts:
+                continue
+            parts = parts[1:] if len(parts) > 1 and parts[0] not in dirs else parts
             if parts[0] in dirs and name.endswith((".yaml", ".yml")) and ".test." not in name:
-                (dest / "/".join(parts)).parent.mkdir(parents=True, exist_ok=True)
-                (dest / "/".join(parts)).write_bytes(z.read(name))
+                target = (dest_root / Path(*parts)).resolve()
+                if dest_root not in target.parents:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(z.read(name))
 
 
 def ensure_rules(dest=RULES):
@@ -166,9 +187,53 @@ def ensure_rules(dest=RULES):
     (dest / ".commit").write_text(rules["commit"])
 
 
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except ValueError:
+        return {}
+
+
+def hook_command(script_name, fallback_json):
+    py = sys.executable.replace("\\", "/")
+    if os.name == "nt":
+        win_script = str(REPO / "hooks" / script_name)
+        return f'if exist "{win_script}" ("{sys.executable}" -I "{win_script}") else (echo {fallback_json})'
+    return (f'f="${{CLAUDE_GLOBAL_DIR:-{REPO.as_posix()}}}/hooks/{script_name}"; '
+            f'if [ -f "$f" ]; then {shlex.quote(py)} -I "$f"; else echo \'{fallback_json}\'; fi')
+
+
 def rulesync_generate(home):
+    claude_mcp_file = home / ".claude.json"
+    agy_mcp_file = home / ".gemini" / "config" / "mcp_config.json"
+    agy_hooks_file = home / ".gemini" / "config" / "hooks.json"
+
+    prev_claude_mcp = read_json(claude_mcp_file).get("mcpServers", {})
+    prev_agy_mcp = read_json(agy_mcp_file).get("mcpServers", {})
+    prev_agy_hooks = {k: v for k, v in read_json(agy_hooks_file).items() if k != "rulesync"}
+
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
     run("node", str(bin_path("rulesync", "rulesync")), "generate", cwd=REPO, env=env)
+
+    for path, prev_servers in ((claude_mcp_file, prev_claude_mcp), (agy_mcp_file, prev_agy_mcp)):
+        if prev_servers and path.exists():
+            data = read_json(path)
+            data["mcpServers"] = {**prev_servers, **data.get("mcpServers", {})}
+            write_lf(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+    if agy_hooks_file.exists():
+        hooks = read_json(agy_hooks_file)
+        if isinstance(hooks.get("rulesync"), dict):
+            for entry in hooks["rulesync"].get("PreToolUse", []):
+                for h in entry.get("hooks", []):
+                    if "pretool.py" in h.get("command", ""):
+                        h["command"] = hook_command("pretool.py", '{"decision":"allow"}')
+            for entry in hooks["rulesync"].get("PostToolUse", []):
+                for h in entry.get("hooks", []):
+                    if "memory_commit.py" in h.get("command", ""):
+                        h["command"] = hook_command("memory_commit.py", "{}")
+        merged_hooks = {**prev_agy_hooks, **hooks}
+        write_lf(agy_hooks_file, json.dumps(merged_hooks, indent=2, ensure_ascii=False) + "\n")
 
 
 def merge(base, extra):
@@ -184,11 +249,12 @@ def merge(base, extra):
 
 def merge_claude_settings(home):
     path = home / ".claude" / "settings.json"
-    current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    current = read_json(path)
     extra = json.loads((REPO / "claude" / "settings.json").read_text(encoding="utf-8"))
-    extra.setdefault("env", {})["CLAUDE_GLOBAL_DIR"] = REPO.as_posix()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(merge(current, extra), indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    env = extra.setdefault("env", {})
+    env["CLAUDE_GLOBAL_DIR"] = REPO.as_posix()
+    env["APPFORGE_MEMORY_DIR"] = (REPO / "memory-engine" / "store").as_posix()
+    write_lf(path, json.dumps(merge(current, extra), indent=2, ensure_ascii=False) + "\n")
     return [p for p, on in extra.get("enabledPlugins", {}).items() if on]
 
 
@@ -217,8 +283,8 @@ def main():
         for p in plugins:
             if p not in installed:
                 run("claude", "plugin", "install", p)
-    print("\nDone. Restart Claude Code and other agents so they pick up the changes.")
-    print("First time on this machine: run /mcp in Claude Code and sign in to agensi.")
+    print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
+    print("First time on this machine: sign in to agensi via /mcp in Claude Code or MCP settings in Antigravity.")
 
 
 if __name__ == "__main__":
