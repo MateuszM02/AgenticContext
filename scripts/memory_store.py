@@ -15,6 +15,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 KINDS = ("preference", "lesson", "decision", "fact", "pattern", "pitfall")
 DEFAULT_GLOBAL_KINDS = {"preference", "lesson", "pattern", "pitfall"}
+DECAY_BASE = 0.5
+REWARD_SLOPE = 0.5
+RETRIEVAL_BOOST_SLOPE = 0.1
+MAX_WRONG_HALVINGS = 3
+EMOTIONAL_MULTIPLIERS = {"neutral": 1.0, "positive": 1.15, "negative": 1.3, "critical": 1.5}
+BM25_K1 = 1.5
+BM25_B = 0.75
+DEFAULT_MAX_ENTRIES = int(os.environ.get("APPFORGE_MEMORY_MAX_ENTRIES") or 500)
+DEFAULT_MAX_MB = float(os.environ.get("APPFORGE_MEMORY_MAX_MB") or 5.0)
 SECRETS = (
     (r"sk-ant-(?:api03|admin01)-[\w-]{93}AA", "Anthropic key"),
     (r"gh[pousr]_[0-9A-Za-z]{36}", "GitHub token"),
@@ -194,6 +203,61 @@ def iter_roots(store: Path):
                 yield "project", p.name, p
 
 
+def parse_iso(ts: str | None) -> datetime.datetime | None:
+    if not ts or not isinstance(ts, str):
+        return None
+    try:
+        s = ts.strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.datetime.fromisoformat(s)
+        return dt.replace(tzinfo=datetime.timezone.utc) if dt.tzinfo is None else dt
+    except ValueError:
+        return None
+
+
+def tokenize(text: str) -> list[str]:
+    cleaned = re.sub(r"[^\w\s]", " ", (text or "").lower())
+    return [t for t in cleaned.split() if len(t) > 1]
+
+
+def text_overlap(a: str, b: str) -> float:
+    sa, sb = set(tokenize(a)), set(tokenize(b))
+    if not sa and not sb:
+        return 1.0
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+
+def calculate_strength(meta: dict, now: datetime.datetime | None = None) -> float:
+    """Matches hippo-memory calculateStrength: exponential decay * retrieval boost * emotional multiplier * wrongPenalty."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    pos = int(meta.get("outcome_positive") or 0)
+    neg = int(meta.get("outcome_negative") or 0)
+    net_wrong = max(0, neg - pos)
+    wrong_penalty = DECAY_BASE ** min(net_wrong, MAX_WRONG_HALVINGS)
+    if meta.get("pinned"):
+        return wrong_penalty
+
+    last_dt = parse_iso(meta.get("last_retrieved")) or parse_iso(meta.get("created"))
+    if last_dt is None:
+        raw = meta.get("strength", 1.0)
+        return float(raw) if isinstance(raw, (int, float)) else 1.0
+
+    days_since = max(0.0, (now - last_dt).total_seconds() / 86400.0)
+    reward_factor = 1.0 if (pos == 0 and neg == 0) else 1.0 + REWARD_SLOPE * ((pos - neg) / (pos + neg + 1))
+    eff_hl = float(meta.get("half_life_days") or 365) * reward_factor
+    if eff_hl <= 0:
+        return 0.0
+    decay = DECAY_BASE ** (days_since / eff_hl)
+    uses = int(meta.get("retrieval_count") or 0)
+    retrieval_boost = 1.0 if net_wrong > 0 else (1.0 + RETRIEVAL_BOOST_SLOPE * math.log2(uses + 1))
+    emo = EMOTIONAL_MULTIPLIERS.get(str(meta.get("emotional_valence") or "neutral"), 1.0)
+    clamped = min(1.0, max(0.0, decay * retrieval_boost * emo))
+    return clamped * wrong_penalty
+
+
 def load_entries(store: Path, scope: str = "all", project_key: str | None = None) -> list[dict]:
     items = []
     for sc, pk, root in iter_roots(store):
@@ -216,13 +280,13 @@ def load_entries(store: Path, scope: str = "all", project_key: str | None = None
                 kind = next((t for t in tags if t in KINDS), "note")
                 hippo_id = str(meta.get("id") or f.stem)
                 full_id = f"global:{hippo_id}" if sc == "global" else f"project:{pk}:{hippo_id}"
-                strength = meta.get("strength", 1)
+                strength = calculate_strength(meta)
                 items.append({
                     "id": full_id, "hippo_id": hippo_id, "scope": sc, "project_key": pk,
                     "project": project_name(store, pk) if pk else None,
                     "kind": kind, "title": title, "body": body,
                     "tags": [t for t in tags if t != kind], "all_tags": tags,
-                    "strength": round(float(strength), 2) if isinstance(strength, (int, float)) else 1.0,
+                    "strength": round(float(strength), 2),
                     "pinned": bool(meta.get("pinned")), "created": meta.get("created"),
                     "lastUsed": meta.get("last_retrieved"), "uses": int(meta.get("retrieval_count") or 0),
                     "file": f.relative_to(store).as_posix(), "path": str(f), "root": str(root), "meta": meta,
@@ -290,17 +354,43 @@ def cmd_list(store: Path, args) -> None:
 
 
 def cmd_recall(store: Path, args) -> None:
-    q_tokens = re.findall(r"[a-z0-9_]+", args.query.lower())
+    query_terms = tokenize(args.query)
     items = load_entries(store, args.scope, args.project)
-    scored = []
-    for it in items:
-        hay = " ".join([it["title"], it["body"], *it["all_tags"]]).lower()
-        h_tokens = set(re.findall(r"[a-z0-9_]+", hay))
-        hits = sum(1 for t in q_tokens if t in h_tokens or t in hay)
-        if hits:
-            score = (hits / max(1, len(q_tokens))) * (1 + math.log1p(it["strength"]))
-            scored.append((score, it))
-    scored.sort(key=lambda x: -x[0])
+    scored: list[tuple[float, dict]] = []
+    if query_terms:
+        docs = [tokenize(" ".join([it["title"], it["body"], *it["all_tags"]])) for it in items]
+        n_docs = len(docs)
+        avg_len = (sum(len(d) for d in docs) / n_docs) if n_docs else 1.0
+        if avg_len <= 0:
+            avg_len = 1.0
+        df: dict[str, int] = {}
+        for doc in docs:
+            for term in set(doc):
+                df[term] = df.get(term, 0) + 1
+        for it, doc in zip(items, docs):
+            doc_len = len(doc)
+            tf: dict[str, int] = {}
+            for t in doc:
+                tf[t] = tf.get(t, 0) + 1
+            bm25 = 0.0
+            for term in query_terms:
+                f = tf.get(term, 0)
+                if f == 0:
+                    continue
+                df_t = df.get(term, 0)
+                idf = math.log((n_docs - df_t + 0.5) / (df_t + 0.5) + 1)
+                denom = f + BM25_K1 * (1 - BM25_B + BM25_B * (doc_len / avg_len))
+                bm25 += idf * ((f * (BM25_K1 + 1)) / denom)
+            if bm25 > 0:
+                score = bm25 * (0.5 + 0.5 * it["strength"])
+                scored.append((score, it))
+    else:
+        q = args.query.strip().lower()
+        for it in items:
+            hay = " ".join([it["title"], it["body"], *it["all_tags"]]).lower()
+            if q and q in hay:
+                scored.append((1.0 * (0.5 + 0.5 * it["strength"]), it))
+    scored.sort(key=lambda x: (-x[0], -x[1]["strength"], x[1]["title"]))
     top = [it for _, it in scored[: args.limit]]
     if args.json:
         print(json.dumps([public_item(i) for i in top], indent=2))
@@ -324,24 +414,111 @@ def clean_title(raw: str) -> str:
     return lines[0].strip()[:200]
 
 
+def archive_entry(store: Path, it: dict) -> Path:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    arch_file = store / "archive" / f"{now.strftime('%Y-%m')}.md"
+    where = "global" if it["scope"] == "global" else f"project {it['project']}"
+    block = "\n".join([
+        f"## {it['title']}",
+        "",
+        f"- id: {it['id']} ({where}), kind: {it['kind']}, tags: {', '.join(it['tags']) or '-'}",
+        f"- created {it['created']}, last used {it['lastUsed']}, uses {it['uses']}, strength {it['strength']}",
+        f"- archived {now_iso()} because the memory limit was reached",
+        "",
+        it["body"],
+        "",
+    ])
+    if not arch_file.is_file():
+        header = "# Archived AppForge memories\n\nEvicted by the size limit; not searched. Restore one by writing it again with agent-memory write.\n\n"
+        write_lf(arch_file, header + block + "\n")
+    else:
+        existing = arch_file.read_text(encoding="utf-8").replace("\r\n", "\n")
+        write_lf(arch_file, existing + block + "\n")
+    return arch_file
+
+
+def enforce_limits(store: Path, protect_ids: set[str] | None = None,
+                   max_entries: int = DEFAULT_MAX_ENTRIES, max_mb: float = DEFAULT_MAX_MB,
+                   keep_archive: bool = True) -> list[dict]:
+    protect = set(protect_ids or ())
+    max_bytes = max_mb * 1_048_576
+    pool = []
+    for it in load_entries(store):
+        val = it["strength"] * (1 + math.log1p(it["uses"]))
+        if "starter" in it["all_tags"]:
+            val *= 0.5
+        meta = it["meta"]
+        if int(meta.get("outcome_negative") or 0) > int(meta.get("outcome_positive") or 0):
+            val *= 0.5
+        content = f"{it['title']}\n\n{it['body']}".strip() if it["body"] else it["title"]
+        pool.append({"item": it, "value": val, "bytes": len(content.encode("utf-8"))})
+    count = len(pool)
+    total_bytes = sum(p["bytes"] for p in pool)
+    if count <= max_entries and total_bytes <= max_bytes:
+        return []
+    victims = sorted(
+        [p for p in pool if not p["item"]["pinned"] and p["item"]["id"] not in protect],
+        key=lambda p: (p["value"], p["item"]["title"]),
+    )
+    evicted: list[dict] = []
+    for v in victims:
+        if count <= max_entries and total_bytes <= max_bytes:
+            break
+        it = v["item"]
+        if keep_archive:
+            archive_entry(store, it)
+        Path(it["path"]).unlink(missing_ok=True)
+        invalidate_db(Path(it["root"]))
+        evicted.append({"id": it["id"], "title": it["title"]})
+        count -= 1
+        total_bytes -= v["bytes"]
+    return evicted
+
+
+def strengthen_entry(it: dict, positive: bool = True) -> dict:
+    meta = dict(it["meta"])
+    key = "outcome_positive" if positive else "outcome_negative"
+    meta[key] = int(meta.get(key) or 0) + 1
+    meta["last_retrieved"] = now_iso()
+    meta["retrieval_count"] = int(meta.get("retrieval_count") or 0) + 1
+    meta["strength"] = round(calculate_strength(meta), 2)
+    write_lf(Path(it["path"]), dump_md(meta, it["title"], it["body"]))
+    invalidate_db(Path(it["root"]))
+    return meta
+
+
 def cmd_write(store: Path, args) -> None:
     title = clean_title(args.title)
-    check_secrets(f"{title}\n{args.body}")
+    body = args.body.strip()
+    check_secrets(f"{title}\n{body}")
     scope = args.scope or ("global" if args.kind in DEFAULT_GLOBAL_KINDS else "project")
     if scope == "project" and not args.project:
         sys.exit("--project is required when scope is project")
     root = store / "global" if scope == "global" else validate_project_key(store, args.project)
     if scope == "project":
         ensure_project(store, args.project)
+
+    new_content = f"{title}\n\n{body}".strip() if body else title
+    if not getattr(args, "force", False) and root.is_dir():
+        for twin in load_entries(store, scope=scope, project_key=args.project if scope == "project" else None):
+            twin_content = f"{twin['title']}\n\n{twin['body']}".strip() if twin["body"] else twin["title"]
+            if text_overlap(twin_content, new_content) >= 0.85:
+                strengthen_entry(twin, positive=True)
+                write_index(store)
+                print(twin["id"])
+                print(f"merged with duplicate memory {twin['id']}", file=sys.stderr)
+                return
+
     hippo_id = f"mem_{uuid.uuid4().hex[:12]}"
     extra = [t.strip().lower() for t in (args.tags or "").split(",") if t.strip()]
     tags = list(dict.fromkeys([args.kind, *extra]))
     meta = default_meta(hippo_id, tags, bool(args.pinned), now_iso())
     path = root / "episodic" / f"{hippo_id}.md"
-    write_lf(path, dump_md(meta, title, args.body.strip()))
+    write_lf(path, dump_md(meta, title, body))
     invalidate_db(root)
-    write_index(store)
     full_id = f"global:{hippo_id}" if scope == "global" else f"project:{args.project}:{hippo_id}"
+    enforce_limits(store, protect_ids={full_id})
+    write_index(store)
     print(full_id)
 
 
@@ -369,18 +546,45 @@ def cmd_update(store: Path, args) -> None:
 
 def cmd_feedback(store: Path, args) -> None:
     it = locate_id(store, args.id)
-    meta = dict(it["meta"])
-    key = "outcome_positive" if args.helpful else "outcome_negative"
-    meta[key] = int(meta.get(key) or 0) + 1
-    cur = float(meta.get("strength") or 1.0)
-    delta = 0.05 if args.helpful else -0.15
-    meta["strength"] = round(max(0.05, min(1.0, cur + delta)), 2)
-    meta["last_retrieved"] = now_iso()
-    meta["retrieval_count"] = int(meta.get("retrieval_count") or 0) + 1
-    write_lf(Path(it["path"]), dump_md(meta, it["title"], it["body"]))
-    invalidate_db(Path(it["root"]))
+    strengthen_entry(it, positive=bool(args.helpful))
     write_index(store)
     print(it["id"])
+
+
+def cmd_consolidate(store: Path, args) -> None:
+    items = load_entries(store)
+    groups: dict[tuple[str, str | None], list[dict]] = {}
+    for it in items:
+        groups.setdefault((it["scope"], it["project_key"]), []).append(it)
+
+    merged: list[dict] = []
+    for _, lst in groups.items():
+        gone: set[str] = set()
+        for i in range(len(lst)):
+            for j in range(i + 1, len(lst)):
+                a, b = lst[i], lst[j]
+                if a["id"] in gone or b["id"] in gone:
+                    continue
+                ca = f"{a['title']}\n\n{a['body']}".strip() if a["body"] else a["title"]
+                cb = f"{b['title']}\n\n{b['body']}".strip() if b["body"] else b["title"]
+                if text_overlap(ca, cb) < 0.85:
+                    continue
+                keep, drop = (a, b) if (a["pinned"] or a["strength"] >= b["strength"]) else (b, a)
+                if drop["pinned"]:
+                    continue
+                Path(drop["path"]).unlink(missing_ok=True)
+                invalidate_db(Path(drop["root"]))
+                strengthen_entry(keep, positive=True)
+                gone.add(drop["id"])
+                merged.append({"removed": drop["id"], "kept": keep["id"]})
+
+    evicted = enforce_limits(store, max_entries=args.max_entries, max_mb=args.max_mb)
+    write_index(store)
+    out = {"merged": merged, "evicted": evicted}
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"merged {len(merged)}, evicted {len(evicted)}")
 
 
 def cmd_forget(store: Path, args) -> None:
@@ -440,6 +644,7 @@ def main() -> None:
     p.add_argument("--scope", choices=("global", "project"))
     p.add_argument("--project")
     p.add_argument("--pinned", action="store_true")
+    p.add_argument("--force", action="store_true")
 
     p = sub.add_parser("update", parents=[common])
     p.add_argument("id")
@@ -461,6 +666,11 @@ def main() -> None:
     p = sub.add_parser("stats", parents=[common])
     p.add_argument("--json", action="store_true")
 
+    p = sub.add_parser("consolidate", parents=[common])
+    p.add_argument("--max-entries", type=int, default=DEFAULT_MAX_ENTRIES)
+    p.add_argument("--max-mb", type=float, default=DEFAULT_MAX_MB)
+    p.add_argument("--json", action="store_true")
+
     sub.add_parser("reindex", parents=[common])
 
     args = ap.parse_args()
@@ -468,6 +678,7 @@ def main() -> None:
     handlers = {
         "list": cmd_list, "recall": cmd_recall, "read": cmd_read, "write": cmd_write,
         "update": cmd_update, "feedback": cmd_feedback, "forget": cmd_forget, "stats": cmd_stats,
+        "consolidate": cmd_consolidate,
         "reindex": lambda s, _: write_index(s),
     }
     handlers[args.cmd](store, args)
