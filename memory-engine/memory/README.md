@@ -53,7 +53,9 @@ they count half when the limit picks what to archive.
 
 See [src/format.ts](src/format.ts), which is written to the memory folder as `FORMAT.md`. In short: `INDEX.md`
 lists every memory; each memory is a Markdown file with YAML front matter in `global/` or `projects/<key>/`
-(subfolders `buffer`, `episodic`, `semantic`); the first line of the text is the title.
+(subfolders `buffer`, `episodic`, `semantic`); the first line of the text is the title. In AgenticContext,
+`scripts/memory_store.py` (`agent-memory`) reads and writes this exact Markdown + YAML schema so Claude, Antigravity,
+and Gemini share the same memory store when AppForge MCP is not active.
 
 ## Code
 

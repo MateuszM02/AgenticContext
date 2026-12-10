@@ -12,7 +12,7 @@ Each line: [kind] title, id, strength (0-1), file. The format of the files is de
 - [pitfall] deniedMcpServers is a hard block, not "off by default" | global:mem_b1ef0427b52b | 1 | global/episodic/mem_b1ef0427b52b.md
 - [pitfall] Moving a plugin from user to local scope can remove its install record | global:mem_038a151e4985 | 1 | global/episodic/mem_038a151e4985.md
 - [fact] Where MCP servers go, by reach | global:mem_2ff03559c604 | 1 | global/episodic/mem_2ff03559c604.md
-- [fact] The user's global Claude layer lives in MateuszM02/claude-global | global:mem_a1184430631e | 1 | global/episodic/mem_a1184430631e.md
+- [fact] The user's global agent layer lives in MateuszM02/AgenticContext | global:mem_a1184430631e | 1 | global/episodic/mem_a1184430631e.md
 - [preference] Ask before heavy LLM tests; report token usage only, never cost estimates | global:mem_3bd2962451e5 | 0.99 | global/episodic/mem_3bd2962451e5.md
 - [pattern] End-to-end skill test on Haiku: claude -p in an empty folder with only .claude/skills | global:mem_d8e3edc845dc | 0.99 | global/episodic/mem_d8e3edc845dc.md
 - [lesson] Shopping research with AppForge browser: compact sources that work | global:mem_997f2fabbe10 | 0.98 | global/episodic/mem_997f2fabbe10.md

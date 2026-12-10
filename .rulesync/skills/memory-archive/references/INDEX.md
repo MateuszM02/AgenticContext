@@ -9,7 +9,7 @@ Generated from memory-engine/store by scripts/build_archive.py.
 - [pitfall] deniedMcpServers is a hard block, not "off by default" | global/mem_b1ef0427b52b.md
 - [pitfall] Moving a plugin from user to local scope can remove its install record | global/mem_038a151e4985.md
 - [fact] Where MCP servers go, by reach | global/mem_2ff03559c604.md
-- [fact] The user's global Claude layer lives in MateuszM02/claude-global | global/mem_a1184430631e.md
+- [fact] The user's global agent layer lives in MateuszM02/AgenticContext | global/mem_a1184430631e.md
 - [pattern] End-to-end skill test on Haiku: claude -p in an empty folder with only .claude/skills | global/mem_d8e3edc845dc.md
 - [lesson] Shopping research with AppForge browser: compact sources that work | global/mem_997f2fabbe10.md
 - [lesson] search.py (Agensi repo finder) 50-prompt check: 81% must in pool, 76% in 300 lines | appforge/mem_afc7e9afb75e.md

@@ -1,5 +1,5 @@
 {
-  "name": "claude-global",
+  "name": "agentic-context",
   "private": true,
   "description": "Pinned tools for install.py. Change versions with scripts/update_deps.py, not by hand.",
   "dependencies": {

@@ -1,4 +1,4 @@
-"""Frozen mechanical verification suite for claude-global Claude + Antigravity/Gemini parity.
+"""Frozen mechanical verification suite for AgenticContext Claude + Antigravity/Gemini parity.
 
 Run: PATH="/Users/mateusz/.gemini/antigravity/scratch/tools/node/bin:$PATH" python3 -I scripts/verify_parity.py
 """
@@ -281,7 +281,7 @@ def check_clean_install_parity():
         assert (home / ".gemini" / "config" / "rules" / "machine.md").is_file()
 
         cs = json.loads((home / ".claude" / "settings.json").read_text())
-        assert "CLAUDE_GLOBAL_DIR" in cs.get("env", {}) and "APPFORGE_MEMORY_DIR" in cs.get("env", {})
+        assert "AGENTIC_CONTEXT_DIR" in cs.get("env", {}) and "CLAUDE_GLOBAL_DIR" in cs.get("env", {}) and "APPFORGE_MEMORY_DIR" in cs.get("env", {})
         assert cs.get("hooks", {}).get("PreToolUse") and cs.get("hooks", {}).get("PostToolUse")
 
         cj = json.loads((home / ".claude.json").read_text())
@@ -418,7 +418,7 @@ def check_memory_store_roundtrip():
         rec = run_cli("recall", "startup context").stdout
         assert "mem_5ba64072488d" in rec, f"recall missed expected id: {rec}"
         rd = json.loads(run_cli("read", "global:mem_a1184430631e", "--json").stdout)
-        assert "claude-global" in rd["title"] and rd["body"]
+        assert "AgenticContext" in rd["title"] and rd["body"]
 
         # Plant stale hippo.db and test write
         db_file = t_store / "global" / "hippo.db"
@@ -466,6 +466,26 @@ def check_memory_store_roundtrip():
         assert new_id not in (t_store / "INDEX.md").read_text(encoding="utf-8")
 
 
+def check_macos_install_sh_and_profile():
+    sh = REPO / "install.sh"
+    assert sh.is_file() and os.access(sh, os.X_OK), "install.sh missing or not executable"
+    r = subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True)
+    assert r.returncode == 0, f"bash -n install.sh failed: {r.stderr}"
+    inst = load_mod("inst_mod3", REPO / "install.py")
+    with tempfile.TemporaryDirectory() as d:
+        home = Path(d)
+        prof_name = ".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc"
+        prof = home / prof_name
+        prof.write_text("# user line\nexport FOO=1\n", encoding="utf-8")
+        env_vars = {"AGENTIC_CONTEXT_DIR": str(REPO), "CLAUDE_GLOBAL_DIR": str(REPO), "APPFORGE_MEMORY_DIR": str(REPO / "memory-engine" / "store")}
+        inst.update_shell_profile(home, env_vars)
+        inst.update_shell_profile(home, env_vars)  # idempotent rerun
+        txt = prof.read_text(encoding="utf-8")
+        assert "# user line" in txt and "export FOO=1" in txt
+        assert txt.count("# >>> AgenticContext >>>") == 1
+        assert 'export AGENTIC_CONTEXT_DIR="' in txt and 'export APPFORGE_MEMORY_DIR="' in txt
+
+
 TESTS = [
     ("A1 py_compile", check_py_compile),
     ("A2 rulesync_targets", check_rulesync_targets),
@@ -480,6 +500,7 @@ TESTS = [
     ("C11 link_commands", check_link_commands),
     ("C12 scan_missing_tools", check_scan_missing_tools),
     ("C13 lsp_initialize", check_lsp_initialize),
+    ("C14 macos_install_sh_and_profile", check_macos_install_sh_and_profile),
     ("D15 build_archive_edge_cases", check_build_archive_edge_cases),
     ("D16 memory_store_roundtrip", check_memory_store_roundtrip),
 ]

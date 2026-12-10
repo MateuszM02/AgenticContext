@@ -13,7 +13,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-RULES = Path(os.environ.get("OPENGREP_RULES_DIR") or Path.home() / ".cache" / "claude-global" / "opengrep-rules")
+NEW_RULES = Path.home() / ".cache" / "agentic-context" / "opengrep-rules"
+LEGACY_RULES = Path.home() / ".cache" / "claude-global" / "opengrep-rules"
+RULES = Path(os.environ["OPENGREP_RULES_DIR"]) if os.environ.get("OPENGREP_RULES_DIR") else (
+    NEW_RULES if NEW_RULES.is_dir() or not LEGACY_RULES.is_dir() else LEGACY_RULES
+)
 
 
 def main():

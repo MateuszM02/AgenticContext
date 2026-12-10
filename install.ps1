@@ -1,6 +1,6 @@
-# Windows setup for claude-global: installs missing tools with winget, clones or updates the repo, runs install.py.
+# Windows setup for AgenticContext: installs missing tools with winget, clones or updates the repo, runs install.py.
 # Rerun any time; it pulls the repo and reapplies everything. The one-line command for a new PC is in README.md.
-param([string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'Pulpit\MateuszM02\claude-global' }))
+param([string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'Pulpit\MateuszM02\AgenticContext' }))
 $ErrorActionPreference = 'Stop'
 
 function Update-Path {
@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) { gh auth login -w -p https }
 if (Test-Path (Join-Path $Dir '.git')) {
     git -C $Dir pull --ff-only
 } else {
-    gh repo clone MateuszM02/claude-global $Dir
+    gh repo clone MateuszM02/AgenticContext $Dir
 }
 python -I (Join-Path $Dir 'install.py')
 if ($LASTEXITCODE -ne 0) { throw "install.py failed with exit code $LASTEXITCODE" }

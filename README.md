@@ -1,26 +1,39 @@
-# claude-global
+# AgenticContext
 
-Personal coding-agent setup: rules, skills, MCP servers and hooks, kept in open formats and installed per user.
+Personal cross-agent setup for **Claude Code**, **Google Antigravity (IDE & CLI)**, and **Gemini** models: shared rules, skills, MCP servers, hooks, tools, and long-term memory kept in open formats and installed per user.
+
+## Install on macOS
+
+With [Homebrew](https://brew.sh) installed (`install.sh` installs missing `git`, `gh`, `python@3.13`, and `node@22`, signs you in to GitHub, clones this private repo, and runs `install.py`):
+
+```bash
+gh repo clone MateuszM02/AgenticContext "$HOME/AgenticContext" && bash "$HOME/AgenticContext/install.sh"
+```
+
+*(If `gh` is not installed yet: `brew install gh && gh auth login -w -p https` first, then run the command above.)*
 
 ## Install on a new Windows PC
 
 In PowerShell (installs Git and the GitHub CLI, signs you in, clones this private repo, runs `install.ps1`):
 
 ```powershell
-winget install -e --id Git.Git; winget install -e --id GitHub.cli; $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); gh auth login -w -p https; gh repo clone MateuszM02/claude-global "$HOME\Pulpit\MateuszM02\claude-global"; powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Pulpit\MateuszM02\claude-global\install.ps1"
+winget install -e --id Git.Git; winget install -e --id GitHub.cli; $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); gh auth login -w -p https; gh repo clone MateuszM02/AgenticContext "$HOME\Pulpit\MateuszM02\AgenticContext"; powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Pulpit\MateuszM02\AgenticContext\install.ps1"
 ```
 
-`install.ps1` installs what is missing with winget (Git, GitHub CLI, Python 3.13, Node LTS, Claude Code; some may ask for admin rights), pulls the repo and runs `install.py`, which:
+## What `install.py` configures
 
-- regenerates the memory-archive skill from `memory-engine/store`;
-- sets the user variables `CLAUDE_GLOBAL_DIR` (this folder) and `APPFORGE_MEMORY_DIR` (the memory store);
-- installs the pinned npm tools (rulesync, the language servers) into `node_modules/`; RTK (Apache-2.0 edition), Trivy and Opengrep into `~/.local/bin`; Opengrep's rules into `~/.cache/claude-global/opengrep-rules`; and launchers in `~/.local/bin` for the two language servers, `security-scan` (`scripts/scan.py`), and `agent-memory` (`scripts/memory_store.py`);
-- runs [rulesync](https://github.com/dyoshikawa/rulesync) to write rules, skills, MCP servers and hooks for each agent in `rulesync.jsonc` (`claudecode`, `antigravity-ide`, `antigravity-cli`);
-- preserves existing user-configured MCP servers and non-rulesync Antigravity hooks, merges `claude/settings.json` into `~/.claude/settings.json`, and installs the Claude Code plugins it enables.
+`install.ps1` (Windows) and `install.sh` (macOS/Linux) ensure prerequisites (`Git`, `gh`, `Python 3.10+`, `Node 22.22+`), pull the repo, and run `install.py`, which:
 
-Afterwards: restart Claude Code and Antigravity (IDE/CLI), sign in to `agensi` via `/mcp` in Claude Code or MCP settings in Antigravity, and paste `chat/preferences.md` into claude.ai profile preferences.
+- regenerates the `memory-archive` skill from `memory-engine/store`;
+- installs the pinned npm tools (`rulesync`, language servers) into `node_modules/`;
+- sets `AGENTIC_CONTEXT_DIR` (this folder), `CLAUDE_GLOBAL_DIR` (backward-compatible alias), and `APPFORGE_MEMORY_DIR` (the memory store) — via Windows user environment variables on Windows or a managed block in `~/.zshrc` / `~/.bashrc` on macOS/Linux — and adds `~/.local/bin` to `PATH`;
+- installs pinned `RTK` (Apache-2.0 edition), `Trivy`, and `Opengrep` binaries into `~/.local/bin` (Windows & macOS arm64/x86_64, SHA-256 verified), Opengrep's rules into `~/.cache/agentic-context/opengrep-rules`, and launchers in `~/.local/bin` for the two language servers, `security-scan` (`scripts/scan.py`), and `agent-memory` (`scripts/memory_store.py`);
+- runs [rulesync](https://github.com/dyoshikawa/rulesync) to write rules, skills, MCP servers, and hooks for `claudecode`, `antigravity-ide`, and `antigravity-cli`;
+- preserves existing user-configured `mcpServers` (JSON/JSONC-safe) and non-`rulesync` Antigravity hooks, merges `claude/settings.json` into `~/.claude/settings.json`, and installs the Claude Code plugins it enables.
 
-To update a machine, rerun `install.ps1` (or `python install.py` after `git pull`). It only rewrites what changed.
+Afterwards: restart Claude Code and Antigravity (IDE/CLI) — or `source ~/.zshrc` in open macOS terminals — sign in to `agensi` via `/mcp` in Claude Code or MCP settings in Antigravity, and paste `chat/preferences.md` into claude.ai profile preferences.
+
+To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `python3 install.py` after `git pull`. It only rewrites what changed.
 
 ## Layout
 
@@ -31,7 +44,7 @@ To update a machine, rerun `install.ps1` (or `python install.py` after `git pull
 | `.rulesync/skills/` | Agent Skills (`SKILL.md` folders); descriptions under 300 characters | `~/.claude/skills/`, `~/.gemini/config/skills/`, `~/.gemini/antigravity-cli/skills/` |
 | `.rulesync/mcp.jsonc` | MCP servers for every agent (agensi) | `mcpServers` in `~/.claude.json` and `~/.gemini/config/mcp_config.json` |
 | `.rulesync/hooks.jsonc` | Hook registrations for `claudecode`, `antigravity-ide`, and `antigravity-cli` | `hooks` in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
-| `hooks/` | Hook scripts (`pretool.py`, `memory_commit.py`, `quiet.py`), supporting both Claude and Antigravity payloads | |
+| `hooks/` | Hook scripts (`pretool.py`, `memory_commit.py`, `quiet.py`), found via `AGENTIC_CONTEXT_DIR` / `CLAUDE_GLOBAL_DIR` | |
 | `claude/settings.json` | Claude-only settings rulesync doesn't manage (skill visibility, env, LSP plugins) | merged into `~/.claude/settings.json` |
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
 | `memory-engine/` | The live AppForge memory store and a copy of its engine; see its README | |
@@ -79,7 +92,7 @@ The `typescript-lsp` and `pyright-lsp` plugins from `claude-plugins-official` gi
 | typescript-lsp, pyright-lsp | anthropics/claude-plugins-official | Anthropic |
 | hippo-memory | copied into `memory-engine/memory/upstream` | MIT |
 
-Every pinned file also lives on this repo's private [`deps` release](https://github.com/MateuszM02/claude-global/releases/tag/deps): a zip of `node_modules/` named after the lockfile's hash, the three tool binaries and the rule YAML. Tool downloads are checked against the SHA-256 digest GitHub records for each release file. `install.py` uses the backups when npm, a release or the rules repo can't be reached, after checking them against `deps.json`, so a deleted or private upstream doesn't stop a new install.
+Every pinned file also lives on this repo's private [`deps` release](https://github.com/MateuszM02/AgenticContext/releases/tag/deps): a zip of `node_modules/` named after the lockfile's hash, the three tool binaries and the rule YAML. Tool downloads are checked against the SHA-256 digest GitHub records for each release file. `install.py` uses the backups when npm, a release or the rules repo can't be reached, after checking them against `deps.json`, so a deleted or private upstream doesn't stop a new install.
 
 To update: `python scripts/update_deps.py` takes the newest versions (TypeScript within major 5), keeps the current pin for anything it can't fetch, runs the hook tests, a sandbox install, a start-up check of both language servers and a `security-scan` of a planted AWS key and `shell=True` call with the new tools and rules, restores the old pins if any of that fails, and otherwise uploads the new backups and rewrites `deps.json`. Then commit `package.json`, `package-lock.json` and `deps.json`, and run `python install.py`. `--keep` only re-tests and re-publishes the current pins. Old backups stay on the release, so older commits still install.
 
@@ -88,4 +101,4 @@ To update: `python scripts/update_deps.py` takes the newest versions (TypeScript
 - `check-repo` and `find-repo` come from the repo-finder pack in MateuszM02/Agensi; when the build warns, copy `repo-finder/skills/<name>/` from there.
 - In the Agensi project its own local-scope `agensi` server takes precedence over the user-level one.
 - Cloud sessions and claude.ai chat get none of this; chat gets `chat/preferences.md`.
-- `install.ps1` is Windows-only. `install.py` also runs elsewhere, but prints the RTK and environment-variable steps instead of doing them.
+- Automated binary downloads for `rtk`, `trivy`, and `opengrep` support Windows and macOS (`arm64`/`x86_64`); Linux prints manual download links for those three binaries.

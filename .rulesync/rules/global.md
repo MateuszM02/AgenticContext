@@ -51,6 +51,6 @@ These apply to every session. A project's CLAUDE.md / AGENTS.md / GEMINI.md or a
 ## Memory
 
 - Project facts live in native auto memory.
-- General rules live in this file, kept in the private repo MateuszM02/claude-global at .rulesync/rules/global.md and installed by its install.py. A new general rule belongs there, not in auto memory.
+- General rules live in this file, kept in the private repo MateuszM02/AgenticContext at .rulesync/rules/global.md and installed by its install.py. A new general rule belongs there, not in auto memory.
 - Lessons from AppForge memory are readable in the memory-archive skill. It is worth opening for Claude Code/Antigravity setup work, repo_search, rerankers, the repo-finder skills, Agensi packaging, end-to-end skill tests on Haiku, or shopping research in Poland.
 - Both Claude Code and Antigravity/Gemini share the live `memory-engine/store` (`APPFORGE_MEMORY_DIR`) via AppForge's `memory_*` MCP tools or the `agent-memory` CLI (`scripts/memory_store.py`), and the `memory_commit.py` hook commits each write there.
