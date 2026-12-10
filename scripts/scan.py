@@ -8,6 +8,7 @@ is skipped. Exits 1 when anything is found and 2 when a scanner fails, so it als
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,14 +21,22 @@ def main():
     ap.add_argument("path", nargs="?", default=".")
     ap.add_argument("--all", action="store_true", help="also show Opengrep WARNING findings")
     args = ap.parse_args()
+    missing = [t for t in ("trivy", "opengrep") if not shutil.which(t)]
+    if missing:
+        print(f"missing scanner(s): {', '.join(missing)}; run install.py or install them", file=sys.stderr)
+        sys.exit(2)
     if not RULES.is_dir():
-        sys.exit(f"no Opengrep rules in {RULES}; run install.py")
+        print(f"no Opengrep rules in {RULES}; run install.py", file=sys.stderr)
+        sys.exit(2)
+    configs = [f"--config={d}" for d in sorted(RULES.iterdir()) if d.is_dir()]
+    if not configs:
+        print(f"no Opengrep rule directories in {RULES}; run install.py", file=sys.stderr)
+        sys.exit(2)
 
     print("== Trivy: dependencies, secrets, misconfigurations", flush=True)
     trivy = subprocess.run(["trivy", "fs", "--quiet", "--scanners", "vuln,secret,misconfig", "--skip-dirs", "node_modules",
                             "--exit-code", "1", args.path]).returncode
     print("\n== Opengrep: code patterns", flush=True)
-    configs = [f"--config={d}" for d in sorted(RULES.iterdir()) if d.is_dir()]
     severity = ["--severity=ERROR", "--severity=WARNING"] if args.all else ["--severity=ERROR"]
     opengrep = subprocess.run(["opengrep", "scan", "--quiet", "--text", "--error", "--exclude=node_modules", *severity,
                                *configs, args.path]).returncode

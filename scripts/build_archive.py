@@ -14,27 +14,40 @@ store = repo / "memory-engine" / "store"
 refs = skills / "memory-archive" / "references"
 
 
-def export_archive():
+def write_lf(path, text):
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def export_archive(store=store, refs=refs):
+    index_file = store / "INDEX.md"
+    if not index_file.is_file():
+        return 0
     names = {p.parent.name: json.loads(p.read_text(encoding="utf-8"))["name"]
              for p in store.glob("projects/*/PROJECT.json")}
     index = []
     shutil.rmtree(refs, ignore_errors=True)
-    for line in (store / "INDEX.md").read_text(encoding="utf-8").splitlines():
-        m = re.match(r"- \[(\w+)\] (.*) \| \S+ \| [\d.]+ \| (\S+)$", line)
+    for line in index_file.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"- \[(\w+)\] (.*) \| \S+ \| [\d.]+(?:\s*\|\s*pinned)? \| (\S+)$", line)
         if not m or m[1] == "preference":
             continue
         kind, title, rel = m.groups()
-        _, front, body = (store / rel).read_text(encoding="utf-8").split("---\n", 2)
+        raw = (store / rel).read_text(encoding="utf-8").replace("\r\n", "\n")
+        parts_md = raw.split("---\n", 2)
+        if len(parts_md) != 3:
+            continue
+        _, front, body = parts_md
         if re.search(r"^tags: \[.*\bstarter\b", front, re.M):
             continue
-        created = re.search(r'^created: "?(\d{4}-\d{2}-\d{2})', front, re.M)[1]
+        m_created = re.search(r'^created: "?(\d{4}-\d{2}-\d{2})', front, re.M)
+        created = m_created[1] if m_created else "unknown"
         parts = Path(rel).parts
-        dest = Path("global" if parts[0] == "global" else names[parts[1]], parts[-1])
+        dest = Path("global" if parts[0] == "global" else names.get(parts[1], parts[1]), parts[-1])
         (refs / dest).parent.mkdir(parents=True, exist_ok=True)
-        (refs / dest).write_text(f"{kind}, {created}\n{body}", encoding="utf-8", newline="\n")
+        write_lf(refs / dest, f"{kind}, {created}\n{body}")
         index.append(f"- [{kind}] {title} | {dest.as_posix()}")
-    head = "# Archive index\n\nGenerated from memory-engine/store by scripts/build-archive.py.\n\n"
-    (refs / "INDEX.md").write_text(head + "\n".join(index) + "\n", encoding="utf-8", newline="\n")
+    head = "# Archive index\n\nGenerated from memory-engine/store by scripts/build_archive.py.\n\n"
+    refs.mkdir(parents=True, exist_ok=True)
+    write_lf(refs / "INDEX.md", head + "\n".join(index) + "\n")
     return len(index)
 
 

@@ -116,12 +116,17 @@ def scan_finds_planted_problems(tool_files, rules_zip):
         bin_dir, rules, project = Path(d, "bin"), Path(d, "rules"), Path(d, "project")
         bin_dir.mkdir()
         project.mkdir()
+        ext = ".exe" if os.name == "nt" else ""
         for name, f in tool_files.items():
+            target = bin_dir / f"{name}{ext}"
             if f.suffix == ".zip":
                 with zipfile.ZipFile(f) as z:
-                    (bin_dir / f"{name}.exe").write_bytes(z.read(f"{name}.exe"))
+                    member = next((n for n in z.namelist() if Path(n).name in (name, f"{name}{ext}")), f"{name}{ext}")
+                    target.write_bytes(z.read(member))
             else:
-                (bin_dir / f"{name}.exe").write_bytes(f.read_bytes())
+                target.write_bytes(f.read_bytes())
+            if os.name != "nt":
+                target.chmod(0o755)
         env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
         if rules_zip:
             extract_rules(rules_zip, rules, RULE_DIRS)
@@ -138,8 +143,15 @@ def test(tool_files, rules_zip):
     run(sys.executable, "-I", str(REPO / "hooks" / "test_hooks.py"))
     with tempfile.TemporaryDirectory() as home:
         run(sys.executable, "-I", str(REPO / "install.py"), "--home", home)
-        if not (Path(home) / ".claude" / "CLAUDE.md").is_file():
-            sys.exit("the sandbox install wrote no CLAUDE.md")
+        for rel in (
+            Path(".claude") / "CLAUDE.md",
+            Path(".gemini") / "GEMINI.md",
+            Path(".gemini") / "config" / "mcp_config.json",
+            Path(".gemini") / "config" / "hooks.json",
+            Path(".gemini") / "config" / "skills" / "memory-archive" / "SKILL.md",
+        ):
+            if not (Path(home) / rel).is_file():
+                sys.exit(f"the sandbox install wrote no {rel}")
     for command, package in SERVERS.items():
         if not answers_initialize(command, package):
             sys.exit(f"{command} did not answer an LSP initialize request")
@@ -192,8 +204,8 @@ def main():
             ensure_node_modules()
             sys.exit(f"tests failed ({e}); the old pins are restored and nothing was published")
         node_modules = publish(d, [*files.values(), *([rules_zip] if rules_zip else [])])
-    deps_file.write_text(json.dumps({"release": RELEASE, "node_modules": node_modules, "tools": tools,
-                                     "opengrep_rules": rules}, indent=2) + "\n", encoding="utf-8", newline="\n")
+    deps_file.write_bytes((json.dumps({"release": RELEASE, "node_modules": node_modules, "tools": tools,
+                                       "opengrep_rules": rules}, indent=2) + "\n").encode("utf-8"))
     print("Tested and published. Commit package.json, package-lock.json and deps.json, then run install.py.")
 
 
