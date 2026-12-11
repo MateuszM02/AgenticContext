@@ -162,6 +162,11 @@ def test_common_utils() -> None:
     merged = common.deep_merge({"a": {"x": 1}, "b": [1, 2]}, {"a": {"y": 2}, "b": [2, 3], "c": 4})
     assert merged == {"a": {"x": 1, "y": 2}, "b": [1, 2, 3], "c": 4}
 
+    with tempfile.TemporaryDirectory() as d:
+        empty_json = Path(d) / "empty.json"
+        empty_json.write_text("", encoding="utf-8")
+        assert common.read_json(empty_json) == {}
+
 
 def test_yaml_frontmatter() -> None:
     doc = (

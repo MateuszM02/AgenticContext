@@ -115,11 +115,14 @@ def strip_jsonc(text: str) -> str:
 
 
 def read_json(path: Path) -> dict:
-    """Reads a JSON or JSONC file as a top-level dict, or returns {} if absent."""
+    """Reads a JSON or JSONC file as a top-level dict, or returns {} if absent or empty."""
     if not path.exists():
         return {}
+    stripped = strip_jsonc(path.read_text(encoding="utf-8"))
+    if not stripped.strip():
+        return {}
     try:
-        data = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+        data = json.loads(stripped)
     except ValueError as e:
         sys.exit(f"{path}: invalid JSON/JSONC ({e})")
     if not isinstance(data, dict):
