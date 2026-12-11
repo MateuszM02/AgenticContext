@@ -106,6 +106,10 @@ def rulesync_generate(home: Path) -> None:
     agy_hooks_file = home / ".gemini" / "config" / "hooks.json"
     agy_cli_settings_file = home / ".gemini" / "antigravity-cli" / "settings.json"
 
+    for cfg_path in (claude_mcp_file, claude_settings_file, agy_mcp_file, agy_hooks_file, agy_cli_settings_file):
+        if cfg_path.is_file() and not cfg_path.read_text(encoding="utf-8", errors="replace").strip():
+            write_json(cfg_path, {})
+
     prev_claude_mcp = mcp_servers_of(read_json(claude_mcp_file), claude_mcp_file)
     prev_agy_mcp = mcp_servers_of(read_json(agy_mcp_file), agy_mcp_file)
     prev_agy_hooks = {k: v for k, v in read_json(agy_hooks_file).items() if k != "rulesync"}
