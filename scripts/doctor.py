@@ -14,8 +14,9 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from agentic.common import strip_jsonc  # noqa: E402
-from agentic.memory import load_entries, resolve_default_memory_dir  # noqa: E402
+from agentic.common import strip_jsonc, write_lf  # noqa: E402
+from agentic.installer import rulesync_generate  # noqa: E402
+from agentic.memory import load_entries, resolve_default_memory_dir, sync_store  # noqa: E402
 from agentic.plugin import validate_plugin  # noqa: E402
 from agentic.yaml_frontmatter import split_frontmatter  # noqa: E402
 
@@ -231,17 +232,85 @@ def run_checks(home: Path, custom_home: bool) -> dict:
     return {"status": overall, "home": str(home), "checks": checks}
 
 
+def auto_fix(home: Path, custom_home: bool, checks: list[dict]) -> list[str]:
+    """Repairs safe local drift reported by doctor checks (chat prefs, pending memory conflicts, missing configs)."""
+    fixed: list[str] = []
+    by_name = {c["name"]: c for c in checks}
+
+    if by_name.get("chat_preferences", {}).get("status") != "ok":
+        expected = sync_chat_prefs.render_chat_preferences()
+        write_lf(sync_chat_prefs.DEFAULT_OUT, expected)
+        fixed.append("synced chat/preferences.md from .rulesync/rules/global.md")
+
+    mem_chk = by_name.get("memory_store", {})
+    if mem_chk.get("status") == "warn" and "pending conflict" in mem_chk.get("detail", ""):
+        env = (
+            {k: v for k, v in os.environ.items() if k not in ("APPFORGE_MEMORY_DIR", "BACKUP321_COMMON_DIR")}
+            if custom_home
+            else None
+        )
+        store = resolve_default_memory_dir(home=home, env=env)
+        res = sync_store(store)
+        fixed.append(f"reconciled {res['reconciled']} memory conflict(s) in {store}")
+
+    if by_name.get("json_configs", {}).get("status") != "ok":
+        try:
+            rulesync_generate(home)
+            fixed.append(f"regenerated Claude/Antigravity configs under {home}")
+        except SystemExit:
+            pass
+        except Exception:
+            pass
+    return fixed
+
+
+DOCTOR_HELP = """\
+Usage: agentic-doctor [options]
+Check AgenticContext rules, Claude/Antigravity JSON & plugin configs, hooks, memory store, and deps.
+
+  --home DIR    check configs under DIR instead of real HOME
+  --fix         auto-repair safe drift (chat preferences, memory conflicts, missing generated configs)
+  --json        emit JSON report
+  -h, --help    show this help message and exit
+
+Examples:
+  agentic-doctor
+  agentic-doctor --fix
+  agentic-doctor --json
+"""
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(DOCTOR_HELP, end="")
+        return 0
+    ap = argparse.ArgumentParser(
+        prog="agentic-doctor",
+        usage="agentic-doctor [--home DIR] [--fix] [--json]",
+        description="Read-only diagnostic check (with optional --fix auto-repair) for AgenticContext.",
+        epilog="Examples:\n  agentic-doctor\n  agentic-doctor --fix\n  agentic-doctor --json",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("--home", type=Path, help="check configs under this folder instead of real HOME")
+    ap.add_argument("--fix", action="store_true", help="auto-repair safe drift (chat prefs, conflicts, configs)")
     ap.add_argument("--json", action="store_true", help="emit JSON report")
     args = ap.parse_args()
 
     home = (args.home or Path.home()).resolve()
     report = run_checks(home, bool(args.home))
+    fixed: list[str] = []
+    if args.fix and report["status"] != "ok":
+        fixed = auto_fix(home, bool(args.home), report["checks"])
+        if fixed:
+            report = run_checks(home, bool(args.home))
+    if fixed:
+        report["fixed"] = fixed
+
     if args.json:
         print(json.dumps(report, indent=2))
     else:
+        for item in fixed:
+            print(f"[FIXED] {item}")
         for c in report["checks"]:
             print(f"[{c['status'].upper()}] {c['name']}: {c['detail']}")
         print(f"overall: {report['status']}")

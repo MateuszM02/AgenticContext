@@ -1,0 +1,162 @@
+#compdef agentic-context agent-memory agentic-doctor security-scan
+
+_agentic_context_comp() {
+  local -a commands mem_cmds shells scopes kinds
+  commands=(
+    'help:show all commands and usage'
+    'version:show version, git commit, and install manifest check'
+    'update:pull updates and re-run install.py'
+    'status:show memory store, configs, plugins, and hook status'
+    'doctor:run diagnostics (pass --fix to auto-repair safe drift)'
+    'memory:manage shared long-term memory (agent-memory)'
+    'scan:run offline Trivy + Opengrep security scan (security-scan)'
+    'sync-prefs:check or update chat/preferences.md from global.md'
+    'build-plugin:build and validate Antigravity plugin bundle'
+    'install:run install.py with optional flags'
+    'completion:print zsh, bash, or pwsh completion script'
+  )
+
+  mem_cmds=(
+    'list:list stored memories sorted by strength'
+    'recall:BM25 search across active memories'
+    'read:read one memory entry by id'
+    'write:create or merge a new memory entry'
+    'update:update title, body, tags, kind, or pinned'
+    'feedback:mark an entry --helpful or --wrong'
+    'forget:archive/soft-delete an entry by id'
+    'stats:show entry count and text size'
+    'consolidate:merge duplicates and evict weakest entries'
+    'sync:reconcile backup321 *.conflict* files and rebuild INDEX.md'
+    'reindex:rebuild INDEX.md from store files'
+  )
+
+  shells=('zsh:Zsh completion script' 'bash:Bash completion script' 'pwsh:PowerShell completion script')
+  scopes=('all:all memories' 'global:global memories' 'project:project memories')
+  kinds=('fact' 'decision' 'gotcha' 'preference' 'convention' 'architecture')
+
+  local cur="${words[CURRENT]}"
+  local prev="${words[CURRENT-1]}"
+
+  case "${service}" in
+    agent-memory)
+      _agentic_memory_complete 2
+      return
+      ;;
+    agentic-doctor)
+      if [[ "$cur" == -* ]]; then
+        local -a dflags
+        dflags=('--fix:auto-remediate safe config/memory/prefs drift' '--home:check configs under custom home' '--json:emit JSON report' '-h:show help' '--help:show help')
+        _describe -t flags 'doctor flag' dflags
+      fi
+      return
+      ;;
+    security-scan)
+      if [[ "$cur" == -* ]]; then
+        local -a sflags
+        sflags=('--all:include Opengrep WARNING findings' '-h:show help' '--help:show help')
+        _describe -t flags 'scan flag' sflags
+      else
+        _files -/
+      fi
+      return
+      ;;
+  esac
+
+  if (( CURRENT == 2 )); then
+    if [[ "$cur" == -* ]]; then
+      local -a gflags
+      gflags=('-h:show help' '--help:show help' '--version:show version')
+      _describe -t flags 'flag' gflags
+    else
+      _describe -t commands 'agentic-context command' commands
+    fi
+    return
+  fi
+
+  local cmd="${words[2]}"
+  case "$cmd" in
+    update)
+      _describe -t flags 'update flag' (
+        '--dry-run:check updates without pulling or installing'
+        '--force:discard local repo changes and force reinstall'
+        '--antigravity-plugin:install Antigravity bundle as plugin'
+        '--with-git-hook:install global git pre-commit hook'
+      )
+      ;;
+    version|status)
+      _describe -t flags 'flag' ('--json:emit JSON output')
+      ;;
+    doctor)
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      _describe -t flags 'doctor flag' ('--fix:auto-repair safe drift' '--home:custom home dir' '--json:emit JSON report')
+      ;;
+    memory)
+      _agentic_memory_complete 3
+      ;;
+    scan)
+      if [[ "$cur" == -* ]]; then
+        _describe -t flags 'scan flag' ('--all:include Opengrep WARNING findings')
+      else
+        _files -/
+      fi
+      ;;
+    sync-prefs)
+      _describe -t flags 'sync-prefs flag' ('--check:check for drift' '--write:sync chat/preferences.md')
+      ;;
+    build-plugin)
+      if [[ "$prev" == "--out" ]]; then
+        _files -/; return
+      fi
+      _describe -t flags 'build-plugin flag' ('--out:output plugin dir' '--no-mcp:omit mcp_config.json' '--validate:validate bundle')
+      ;;
+    install)
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      _describe -t flags 'install flag' ('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook')
+      ;;
+    completion)
+      if (( CURRENT == 3 )); then
+        _describe -t shells 'shell' shells
+      fi
+      ;;
+  esac
+}
+
+_agentic_memory_complete() {
+  local sub_pos="$1"
+  local cur="${words[CURRENT]}"
+  local prev="${words[CURRENT-1]}"
+
+  if (( CURRENT == sub_pos )); then
+    if [[ "$cur" == -* ]]; then
+      _describe -t flags 'memory option' ('--store:override memory store path' '-h:show help' '--help:show help')
+    else
+      _describe -t subcommands 'agent-memory command' mem_cmds
+    fi
+    return
+  fi
+
+  case "$prev" in
+    --store) _files -/; return ;;
+    --scope) _describe -t scopes 'scope' scopes; return ;;
+    --kind) _describe -t kinds 'kind' kinds; return ;;
+    --pinned) _describe -t bools 'pinned' ('true' 'false'); return ;;
+  esac
+
+  local sub="${words[$sub_pos]}"
+  case "$sub" in
+    list) _describe -t flags 'flag' ('--scope:filter scope' '--project:project name' '--limit:max entries' '--json:JSON output' '--store:override store') ;;
+    recall) _describe -t flags 'flag' ('--scope:filter scope' '--project:project name' '--limit:max results' '--json:JSON output' '--store:override store') ;;
+    read|stats|sync) _describe -t flags 'flag' ('--json:JSON output' '--store:override store') ;;
+    write) _describe -t flags 'flag' ('--kind:entry kind' '--title:short title' '--body:body text' '--tags:comma tags' '--scope:global or project' '--project:project name' '--pinned:pin entry' '--force:skip duplicate merge' '--store:override store') ;;
+    update) _describe -t flags 'flag' ('--title:new title' '--body:new body' '--tags:new tags' '--kind:new kind' '--pinned:true or false' '--store:override store') ;;
+    feedback) _describe -t flags 'flag' ('--helpful:boost strength' '--wrong:penalize strength' '--store:override store') ;;
+    consolidate) _describe -t flags 'flag' ('--max-entries:entry cap' '--max-mb:size cap in MB' '--json:JSON output' '--store:override store') ;;
+    forget|reindex) _describe -t flags 'flag' ('--store:override store') ;;
+  esac
+}
+
+_agentic_context_comp "$@"

@@ -130,8 +130,46 @@ def cmd_sync(store: Path, args) -> None:
         print(f"reconciled {res['reconciled']} conflicts; reindexed={res['reindexed']}")
 
 
+MEMORY_HELP = """\
+Usage: agent-memory [--store DIR] <command> [options]
+Shared BM25 + decay Markdown memory store for Claude Code, Antigravity, and Gemini.
+
+  list [--scope all|global|project] [--project NAME] [--limit N] [--json]
+                            list memories sorted by strength
+  recall <query> [--scope ...] [--project NAME] [--limit N] [--json]
+                            search active memories by BM25 relevance + strength
+  read <id> [--json]        show full body of one memory entry
+  write --kind KIND --title TITLE [--body TEXT] [--tags A,B] [--scope ...] [--project NAME] [--pinned] [--force]
+                            create a new memory (merges near-duplicates unless --force)
+  update <id> [--title ...] [--body ...] [--tags ...] [--kind KIND] [--pinned true|false]
+                            modify an existing memory entry
+  feedback <id> <--helpful|--wrong>
+                            adjust memory strength based on usefulness
+  forget <id>               move an entry to archive (soft delete)
+  stats [--json]            show active entry count and store size
+  consolidate [--max-entries N] [--max-mb N] [--json]
+                            merge near-duplicates and evict weakest entries above caps
+  sync [--json]             reconcile backup321 *.conflict* files and rebuild INDEX.md
+  reindex                   rebuild INDEX.md without modifying entries
+
+Examples:
+  agent-memory list --limit 10
+  agent-memory recall "rclone exFAT"
+  agent-memory write --kind gotcha --title "exFAT mtime" --body "Use --modify-window 2s"
+  agent-memory sync
+"""
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    if len(sys.argv) == 1 or (len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help", "help")):
+        print(MEMORY_HELP, end="")
+        return
+    ap = argparse.ArgumentParser(
+        prog="agent-memory",
+        description=__doc__.splitlines()[0],
+        epilog="Examples:\n  agent-memory list\n  agent-memory recall \"rclone exFAT\"\n  agent-memory sync",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("--store", help="override APPFORGE_MEMORY_DIR")
     sub = ap.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)

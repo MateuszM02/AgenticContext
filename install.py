@@ -44,6 +44,7 @@ from agentic.installer import (  # noqa: E402
     extract_rules,
     extract_tar_binary,
     fetch_backup,
+    install_completions,
     install_git_precommit,
     launcher,
     link_commands,
@@ -51,6 +52,9 @@ from agentic.installer import (  # noqa: E402
     macos_asset,
     managed_permission_denies,
     merge_claude_settings,
+    parse_release_notes,
+    read_git_head_info,
+    read_version,
     record_manifest,
     resolve_install_memory_dir,
     restore_user_permissions,
@@ -115,8 +119,9 @@ def main() -> None:
         ensure_rules()
         link_commands(bin_dir)
         ext = ".cmd" if os.name == "nt" else ""
-        installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "security-scan", "agent-memory", "agentic-doctor")])
+        installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "agentic-context", "security-scan", "agent-memory", "agentic-doctor")])
 
+    install_completions(home)
     rulesync_generate(home)
     if args.antigravity_plugin:
         agy_plugin_dir = stage_antigravity_plugin(home)
@@ -139,7 +144,15 @@ def main() -> None:
                 run("claude", "plugin", "install", p)
                 installed_plugins.append(p)
     if not args.home:
+        prev_manifest = read_json(home / MANIFEST_REL)
+        prev_ver = str(prev_manifest.get("version") or "")
+        prev_sha = str(prev_manifest.get("commit") or "")
+        cur_ver = read_version()
+        git_info = read_git_head_info()
         record_manifest(home, {
+            "version": cur_ver,
+            "commit": git_info["commit"],
+            "branch": git_info["branch"],
             "repo_dir": str(REPO),
             "env_vars": env_vars,
             "bin_files": installed_bins,
@@ -149,7 +162,16 @@ def main() -> None:
             "antigravity_plugin": str(agy_plugin_dir) if agy_plugin_dir else None,
             "git_hooks_dir": str(git_hooks_dir) if git_hooks_dir else None,
         })
+        notes = parse_release_notes(REPO / "CHANGELOG.md", prev_ver, cur_ver)
+        if not notes and prev_ver == cur_ver and prev_sha and git_info["commit"] and prev_sha != git_info["commit"]:
+            log_txt = out("git", "-C", str(REPO), "log", "--format=%s (%h)", f"{prev_sha}..HEAD")
+            notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
+        if notes:
+            print("\nWhat's new:")
+            for item in notes:
+                print(f"  - {item}")
     print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
+    print("Run `agentic-context help` or `agentic-doctor` any time to check health and commands.")
     print("First time on this machine: sign in to agensi via /mcp in Claude Code or MCP settings in Antigravity.")
 
 

@@ -20,8 +20,44 @@ RULES = Path(os.environ["OPENGREP_RULES_DIR"]) if os.environ.get("OPENGREP_RULES
 )
 
 
+SCAN_HELP = """\
+Usage: security-scan [PATH] [--all]
+Run offline Trivy (dependencies, secrets, misconfigurations) and Opengrep (code patterns) security scan.
+
+  PATH          folder or file to scan (default: current directory)
+  --all         include Opengrep WARNING-level rules (default: ERROR only)
+  -h, --help    show this help message and exit
+
+Exit codes:
+  0  clean (no findings)
+  1  findings reported
+  2  missing scanner or error
+
+Examples:
+  security-scan .
+  security-scan src/ --all
+"""
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(SCAN_HELP, end="")
+        sys.exit(0)
+    ap = argparse.ArgumentParser(
+        prog="security-scan",
+        usage="security-scan [PATH] [--all]",
+        description="Run offline Trivy (deps/secrets/misconfig) + Opengrep (code patterns) security scan.",
+        epilog=(
+            "Exit codes:\n"
+            "  0  clean (no findings)\n"
+            "  1  findings reported\n"
+            "  2  missing scanner or error\n\n"
+            "Examples:\n"
+            "  security-scan .\n"
+            "  security-scan src/ --all"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("path", nargs="?", default=".")
     ap.add_argument("--all", action="store_true", help="also show Opengrep WARNING findings")
     args = ap.parse_args()

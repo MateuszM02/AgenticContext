@@ -12,13 +12,28 @@ from agentic.installer.deps import bin_path
 
 
 def update_shell_profile(home: Path, env_vars: dict[str, str]) -> Path:
-    """Writes or updates a managed AgenticContext env + PATH block in ~/.zshrc or ~/.bashrc."""
+    """Writes or updates a managed AgenticContext env + PATH + completion block in ~/.zshrc or ~/.bashrc."""
     profile = home / (".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc")
-    body = "\n".join([
+    lines = [
         *(f'export {k}="{v}"' for k, v in env_vars.items()),
         'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac',
-    ])
-    return upsert_managed_block(profile, body)
+    ]
+    if profile.name == ".zshrc":
+        lines.extend([
+            'if [ -d "$HOME/.local/share/agentic-context/completions" ]; then',
+            '  fpath=("$HOME/.local/share/agentic-context/completions" $fpath)',
+            '  if (( $+functions[compdef] )); then',
+            '    autoload -Uz _agentic-context && compdef _agentic-context agentic-context agent-memory agentic-doctor security-scan',
+            '  else',
+            '    autoload -Uz compinit && compinit -i',
+            '  fi',
+            'fi',
+        ])
+    else:
+        lines.append(
+            '[ -f "$HOME/.local/share/agentic-context/completions/agentic-context.bash" ] && . "$HOME/.local/share/agentic-context/completions/agentic-context.bash"'
+        )
+    return upsert_managed_block(profile, "\n".join(lines))
 
 
 def set_user_env(name: str, value: str) -> None:
@@ -77,9 +92,10 @@ def launcher(bin_dir: Path, command: str, program, script, flags: tuple[str, ...
 
 
 def link_commands(bin_dir: Path) -> None:
-    """Writes launchers for language servers, security-scan, agent-memory, and agentic-doctor."""
+    """Writes launchers for language servers, agentic-context, security-scan, agent-memory, and agentic-doctor."""
     for command, package in SERVERS.items():
         launcher(bin_dir, command, "node", bin_path(package, command))
+    launcher(bin_dir, "agentic-context", sys.executable, REPO / "scripts" / "agentic_cli.py", flags=("-I",))
     launcher(bin_dir, "security-scan", sys.executable, REPO / "scripts" / "scan.py", flags=("-I",))
     launcher(bin_dir, "agent-memory", sys.executable, REPO / "scripts" / "memory_store.py", flags=("-I",))
     launcher(bin_dir, "agentic-doctor", sys.executable, REPO / "scripts" / "doctor.py", flags=("-I",))

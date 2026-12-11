@@ -22,6 +22,7 @@ from agentic.common import (
     strip_managed_block,
     write_json,
 )
+from agentic.installer.cli_meta import clean_completions
 from agentic.installer.config import managed_permission_denies
 
 
@@ -289,6 +290,7 @@ def run_uninstall(home: Path, custom_home: bool, keep_node_modules: bool, keep_t
     clean_git_hook(home)
     if os.name != "nt" or not custom_home:
         clean_env(home, manifest)
+    clean_completions(home)
     clean_bins_and_caches(home, manifest, keep_tools)
 
     if not custom_home and not keep_node_modules:

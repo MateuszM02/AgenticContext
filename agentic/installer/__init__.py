@@ -12,6 +12,16 @@ from agentic.installer.config import (
     stage_antigravity_plugin,
     statusline_command,
 )
+from agentic.installer.cli_meta import (
+    COMPLETION_COMMANDS,
+    COMPLETION_FILES,
+    check_install_mismatch,
+    clean_completions,
+    install_completions,
+    parse_release_notes,
+    read_git_head_info,
+    read_version,
+)
 from agentic.installer.deps import (
     RULES,
     bin_path,
@@ -39,13 +49,17 @@ from agentic.installer.uninstall import (
 )
 
 __all__ = [
+    "COMPLETION_COMMANDS",
+    "COMPLETION_FILES",
     "RULES",
     "bin_path",
+    "check_install_mismatch",
     "clean_agy_cli_settings",
     "clean_agy_hooks",
     "clean_bins_and_caches",
     "clean_claude_plugins",
     "clean_claude_settings",
+    "clean_completions",
     "clean_env",
     "clean_git_hook",
     "clean_mcp_file",
@@ -56,6 +70,7 @@ __all__ = [
     "extract_rules",
     "extract_tar_binary",
     "fetch_backup",
+    "install_completions",
     "install_git_precommit",
     "launcher",
     "link_commands",
@@ -63,6 +78,9 @@ __all__ = [
     "macos_asset",
     "managed_permission_denies",
     "merge_claude_settings",
+    "parse_release_notes",
+    "read_git_head_info",
+    "read_version",
     "record_manifest",
     "resolve_install_memory_dir",
     "restore_user_permissions",

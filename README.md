@@ -27,13 +27,13 @@ winget install -e --id Git.Git; winget install -e --id GitHub.cli; $env:Path = [
 - regenerates the `memory-archive` skill from `memory-engine/store`;
 - installs the pinned npm tools (`rulesync`, language servers) into `node_modules/`;
 - sets `AGENTIC_CONTEXT_DIR` (this folder), `CLAUDE_GLOBAL_DIR` (backward-compatible alias), and `APPFORGE_MEMORY_DIR` (the memory store) — via Windows user environment variables on Windows or a managed block in `~/.zshrc` / `~/.bashrc` on macOS/Linux — and adds `~/.local/bin` to `PATH`;
-- installs pinned `RTK` (Apache-2.0 edition), `Trivy`, and `Opengrep` binaries into `~/.local/bin` (Windows & macOS arm64/x86_64, SHA-256 verified), Opengrep's rules into `~/.cache/agentic-context/opengrep-rules`, and launchers in `~/.local/bin` for the two language servers, `security-scan` (`scripts/scan.py`), and `agent-memory` (`scripts/memory_store.py`);
+- installs pinned `RTK` (Apache-2.0 edition), `Trivy`, and `Opengrep` binaries into `~/.local/bin` (Windows & macOS arm64/x86_64, SHA-256 verified), Opengrep's rules into `~/.cache/agentic-context/opengrep-rules`, zsh/bash/PowerShell tab autocompletion scripts into `~/.local/share/agentic-context/completions/`, and launchers in `~/.local/bin` for the two language servers, `agentic-context` (`scripts/agentic_cli.py`), `security-scan` (`scripts/scan.py`), `agent-memory` (`scripts/memory_store.py`), and `agentic-doctor` (`scripts/doctor.py`);
 - runs [rulesync](https://github.com/dyoshikawa/rulesync) to write rules, skills, MCP servers, and hooks for `claudecode`, `antigravity-ide`, and `antigravity-cli`;
 - preserves existing user-configured `mcpServers` (JSON/JSONC-safe) and non-`rulesync` Antigravity hooks, merges `claude/settings.json` into `~/.claude/settings.json`, and installs the Claude Code plugins it enables.
 
 Afterwards: restart Claude Code and Antigravity (IDE/CLI) — or `source ~/.zshrc` in open macOS terminals — sign in to `agensi` via `/mcp` in Claude Code or MCP settings in Antigravity, and paste `chat/preferences.md` into claude.ai profile preferences.
 
-To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `python3 install.py` after `git pull`. It only rewrites what changed. Installers only pick non-deprecated dependency versions (`node`/`python` on Homebrew, `Python.Python.3.14` / `OpenJS.NodeJS.LTS` on winget) and refuse deprecated npm packages in `package-lock.json`.
+To update a machine, run `agentic-context update` (`--dry-run` previews, `--force` discards local edits) — or rerun `install.ps1` (Windows), `install.sh` (macOS), or `python3 install.py` after `git pull`. It only rewrites what changed and prints release notes from `CHANGELOG.md`. Installers only pick non-deprecated dependency versions (`node`/`python` on Homebrew, `Python.Python.3.14` / `OpenJS.NodeJS.LTS` on winget) and refuse deprecated npm packages in `package-lock.json`.
 
 ## Uninstall
 
@@ -56,7 +56,8 @@ To update a machine, rerun `install.ps1` (Windows), `install.sh` (macOS), or `py
 | `.rulesync/mcp.jsonc` | MCP servers for every agent (agensi) | `mcpServers` in `~/.claude.json` and `~/.gemini/config/mcp_config.json` |
 | `.rulesync/hooks.jsonc` | Hook registrations for `claudecode`, `antigravity-ide`, and `antigravity-cli` | `hooks` in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
 | `scripts/build_plugin.py` | Packages & validates Antigravity plugin bundle (`install.py --antigravity-plugin`) | `~/.gemini/config/plugins/agentic-context/` |
-| `scripts/statusline.py`, `scripts/doctor.py` | Zero-token Claude statusline (`free%`, `5h`/`7d` limits) and `agentic-doctor` health CLI | `statusLine` in Claude settings; `~/.local/bin/agentic-doctor` |
+| `scripts/statusline.py`, `scripts/doctor.py` | Zero-token Claude statusline (`free%`, `5h`/`7d` limits) and `agentic-doctor` (`--fix` auto-repair) | `statusLine` in Claude settings; `~/.local/bin/agentic-doctor` |
+| `scripts/agentic_cli.py`, `completions/` | Unified `agentic-context` CLI (`update`, `version`, `status`, `doctor`, `memory`, `scan`, `sync-prefs`, `build-plugin`, `install`) and zsh/bash/PowerShell tab completions | `~/.local/bin/agentic-context`, `~/.local/share/agentic-context/completions/` |
 | `scripts/sync_chat_prefs.py` | Checks/syncs `chat/preferences.md` against `.rulesync/rules/global.md` | |
 | `hooks/` | Hook scripts (`pretool.py`, `precompact.py`, `session_start.py`, `session_end.py`, `memory_commit.py`, `git_precommit.py`, `quiet.py`) | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
 | `claude/settings.json` | Claude-only settings rulesync doesn't manage (skill visibility, env, LSP plugins) | merged into `~/.claude/settings.json` |

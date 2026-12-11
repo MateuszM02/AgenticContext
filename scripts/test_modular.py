@@ -11,6 +11,7 @@ import io
 import json
 import os
 import pkgutil
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -508,6 +509,133 @@ def test_cli_regressions() -> None:
         assert r_missing.returncode == 1 and "Traceback" not in r_missing.stderr
 
 
+def test_agentic_cli_and_completions() -> None:
+    import types as _types
+    from agentic.installer import cli_meta, env as inst_env
+    from agentic.installer.uninstall import clean_env
+
+    cli_script = REPO / "scripts" / "agentic_cli.py"
+    sys.path.insert(0, str(REPO / "scripts"))
+    import agentic_cli  # type: ignore  # noqa: E402
+
+    # 1. Help & completion outputs for unified CLI + legacy CLIs
+    for script, expected_toks in (
+        (cli_script, ("Usage: agentic-context", "update", "version", "status", "doctor", "memory", "scan", "sync-prefs", "build-plugin", "completion")),
+        (REPO / "scripts" / "memory_store.py", ("Usage: agent-memory", "recall", "write", "sync")),
+        (REPO / "scripts" / "doctor.py", ("Usage: agentic-doctor", "--fix", "--json")),
+        (REPO / "scripts" / "scan.py", ("Usage: security-scan", "--all", "Exit codes:")),
+    ):
+        r_help = subprocess.run([sys.executable, "-I", str(script), "--help"], cwd=REPO, capture_output=True, text=True)
+        assert r_help.returncode == 0, (script, r_help.stderr)
+        for tok in expected_toks:
+            assert tok in r_help.stdout, (script, tok, r_help.stdout)
+
+    for sh in cli_meta.COMPLETION_FILES:
+        r_c = subprocess.run([sys.executable, "-I", str(cli_script), "completion", sh], cwd=REPO, capture_output=True, text=True)
+        assert r_c.returncode == 0 and "agentic-context" in r_c.stdout and "agent-memory" in r_c.stdout, (sh, r_c.stderr)
+
+    if shutil.which("bash"):
+        rb = subprocess.run(["bash", "-n", str(REPO / "completions" / "agentic-context.bash")], capture_output=True, text=True)
+        assert rb.returncode == 0, rb.stderr
+    if shutil.which("zsh"):
+        rz = subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")], capture_output=True, text=True)
+        assert rz.returncode == 0, rz.stderr
+    if shutil.which("pwsh"):
+        rp = subprocess.run(["pwsh", "-NoProfile", "-Command", f". '{REPO / 'completions' / 'agentic-context-completer.ps1'}'"], capture_output=True, text=True)
+        assert rp.returncode == 0, rp.stderr
+
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        home = tmp / "home"
+        home.mkdir()
+        (home / ".zshrc").write_text("# user line\n", encoding="utf-8")
+        (home / ".bashrc").write_text("# user line\n", encoding="utf-8")
+
+        # 2. Completions + profile roundtrip
+        comp_dir = cli_meta.install_completions(home, REPO)
+        assert (comp_dir / "_agentic-context").is_file()
+        assert (comp_dir / "agentic-context.bash").is_file()
+        inst_env.update_shell_profile(home, {"AGENTIC_CONTEXT_DIR": str(REPO), "CLAUDE_GLOBAL_DIR": str(REPO), "APPFORGE_MEMORY_DIR": str(tmp / "mem")})
+        prof = home / (".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc")
+        assert "agentic-context/completions" in prof.read_text(encoding="utf-8")
+
+        bin_dir = home / ".local" / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        inst_env.link_commands(bin_dir)
+        ext = ".cmd" if os.name == "nt" else ""
+        assert (bin_dir / f"agentic-context{ext}").is_file()
+
+        clean_env(home, {})
+        cli_meta.clean_completions(home)
+        assert not (home / ".local" / "share" / "agentic-context").exists()
+        assert (home / ".zshrc").read_text(encoding="utf-8").strip() == "# user line"
+
+        # 3. version, status, doctor --fix
+        doc_home = tmp / "fix_home"
+        subprocess.run([sys.executable, "-I", str(REPO / "install.py"), "--home", str(doc_home), "--antigravity-plugin"],
+                       cwd=REPO, check=True, capture_output=True, text=True)
+        assert (doc_home / ".local" / "share" / "agentic-context" / "completions" / "_agentic-context").is_file()
+        mem_dir = doc_home / "backup321" / "common" / "agentic-memory"
+        (mem_dir / "global" / "episodic").mkdir(parents=True)
+        (mem_dir / "INDEX.md.conflict1").write_text("stale conflict\n", encoding="utf-8")
+        clean_env_map = {k: v for k, v in os.environ.items() if k not in ("APPFORGE_MEMORY_DIR", "BACKUP321_COMMON_DIR")}
+        clean_env_map["BACKUP321_HOME"] = str(tmp / "no_bhome")
+        r_fix = subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "doctor.py"), "--home", str(doc_home), "--fix", "--json"],
+                               cwd=REPO, env=clean_env_map, capture_output=True, text=True)
+        assert r_fix.returncode == 0, r_fix.stderr
+        fixed_rep = json.loads(r_fix.stdout)
+        assert any("memory conflict" in f for f in fixed_rep.get("fixed", [])), fixed_rep
+        mem_chk = next(c for c in fixed_rep["checks"] if c["name"] == "memory_store")
+        assert mem_chk["status"] == "ok", mem_chk
+
+        buf = io.StringIO()
+        with unittest.mock.patch("sys.stdout", buf):
+            rc_st = agentic_cli.cmd_status(_types.SimpleNamespace(json=True), repo=REPO, home=doc_home)
+        assert rc_st == 0
+        st_data = json.loads(buf.getvalue())
+        assert st_data["version"] == cli_meta.read_version(REPO) and st_data["targets"]["antigravity_plugin"] is True
+
+        # 4. cmd_update git flow (dirty blocked, dry-run, pull + release notes)
+        origin = tmp / "origin.git"
+        subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+        mine, theirs = tmp / "mine", tmp / "theirs"
+        for target in (mine, theirs):
+            subprocess.run(["git", "clone", "-q", str(origin), str(target)], check=True)
+            subprocess.run(["git", "-C", str(target), "config", "user.email", EMAIL], check=True)
+            subprocess.run(["git", "-C", str(target), "config", "user.name", "t"], check=True)
+        (theirs / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+        (theirs / "CHANGELOG.md").write_text("## 1.0.0\n- Base\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(theirs), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(theirs), "commit", "-qm", "v1"], check=True)
+        subprocess.run(["git", "-C", str(theirs), "push", "-q", "origin", "HEAD:main"], check=True)
+        subprocess.run(["git", "-C", str(mine), "pull", "-q", "origin", "main"], check=True)
+        subprocess.run(["git", "-C", str(mine), "branch", "-q", "--set-upstream-to=origin/main"], check=True)
+
+        (theirs / "VERSION").write_text("9.9.0\n", encoding="utf-8")
+        (theirs / "CHANGELOG.md").write_text("## 9.9.0\n- Unified CLI shipped\n\n## 1.0.0\n- Base\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(theirs), "commit", "-qam", "bump 9.9.0"], check=True)
+        subprocess.run(["git", "-C", str(theirs), "push", "-q", "origin", "HEAD:main"], check=True)
+
+        (mine / "dirty.txt").write_text("dirty\n", encoding="utf-8")
+        msgs: list[str] = []
+        upd_args = _types.SimpleNamespace(dry_run=False, force=False, antigravity_plugin=False, with_git_hook=False)
+        assert agentic_cli.cmd_update(upd_args, repo=mine, home=home, emit=msgs.append) == 1
+        assert any("uncommitted changes" in m for m in msgs), msgs
+        (mine / "dirty.txt").unlink()
+
+        msgs.clear()
+        dry_args = _types.SimpleNamespace(dry_run=True, force=False, antigravity_plugin=False, with_git_hook=False)
+        assert agentic_cli.cmd_update(dry_args, repo=mine, home=home, emit=msgs.append) == 0
+        assert any("bump 9.9.0" in m for m in msgs) and (mine / "VERSION").read_text(encoding="utf-8").strip() == "1.0.0"
+
+        msgs.clear()
+        inst_calls: list[Path] = []
+        with unittest.mock.patch.object(agentic_cli, "_run_install_py", side_effect=lambda r, flags: inst_calls.append(r) or 0):
+            assert agentic_cli.cmd_update(upd_args, repo=mine, home=home, emit=msgs.append) == 0
+        assert inst_calls == [mine] and any("Unified CLI shipped" in m for m in msgs)
+        assert (mine / "VERSION").read_text(encoding="utf-8").strip() == "9.9.0"
+
+
 TESTS = [
     ("M1 architecture_and_frozen_tests", test_architecture_and_frozen_tests),
     ("M2 common_utils", test_common_utils),
@@ -518,6 +646,7 @@ TESTS = [
     ("M7 plugin_negative_validation_and_no_mcp", test_plugin_negative_validation_and_no_mcp),
     ("M8 installer_helpers_and_keep_tools", test_installer_helpers_and_keep_tools),
     ("M9 cli_regressions", test_cli_regressions),
+    ("M10 agentic_cli_and_completions", test_agentic_cli_and_completions),
 ]
 
 for name, fn in TESTS:
