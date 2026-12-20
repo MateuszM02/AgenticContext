@@ -181,7 +181,7 @@ def rulesync_generate(home: Path) -> None:
                     h["command"] = hook_command("session_start.py", "{}", extra_args=("--format", "agy"))
             for h in hooks["rulesync"].get("Stop", []):
                 if isinstance(h, dict) and "session_end.py" in h.get("command", ""):
-                    h["command"] = hook_command("session_end.py", "{}", extra_args=("--format", "agy"))
+                    h["command"] = hook_command("session_end.py", "{}", extra_args=("--format", "agy", "--event", "stop"))
         merged_hooks = {**prev_agy_hooks, **hooks}
         write_json(agy_hooks_file, merged_hooks)
 

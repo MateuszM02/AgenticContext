@@ -407,7 +407,7 @@ def check_i6_backup321_sync_and_session_end():
         assert cs["env"]["APPFORGE_MEMORY_DIR"] == expected_dir, f"expected {expected_dir}, got {cs['env']['APPFORGE_MEMORY_DIR']}"
 
         # Verify lifecycle hooks wired & cleanly uninstalled
-        for ev in ("PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "SessionEnd"):
+        for ev in ("PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "Stop", "SessionEnd"):
             assert cs.get("hooks", {}).get(ev), f"missing Claude hook {ev}: {cs.get('hooks')}"
         gh = json.loads((inst_home / ".gemini" / "config" / "hooks.json").read_text(encoding="utf-8"))
         for ev in ("SessionStart", "Stop"):
@@ -488,7 +488,11 @@ def check_i6_backup321_sync_and_session_end():
         # 4. hooks/session_end.py reconciles conflict non-blockingly for Claude & Antigravity
         (sync_store / "INDEX.md.conflict1").write_text("conflict\n", encoding="utf-8")
         (sync_store / "INDEX.md").unlink()
-        env_se = dict(os.environ, APPFORGE_MEMORY_DIR=str(sync_store))
+        env_se = dict(
+            os.environ,
+            APPFORGE_MEMORY_DIR=str(sync_store),
+            AGENTIC_STOP_WATERMARK_FILE=str(tmp / "stop-watermarks.json"),
+        )
         r_se_agy = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "agy"],
                                   input=json.dumps({"terminationReason": "done"}),
                                   env=env_se, capture_output=True, text=True)
@@ -496,9 +500,80 @@ def check_i6_backup321_sync_and_session_end():
         assert not (sync_store / "INDEX.md.conflict1").exists() and (sync_store / "INDEX.md").is_file()
 
         (sync_store / "INDEX.md.conflict2").write_text("conflict2\n", encoding="utf-8")
-        r_se_cl = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "claude"],
+        r_se_cl = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "claude", "--event", "session_end"],
                                  input="{}", env=env_se, capture_output=True, text=True)
         assert r_se_cl.returncode == 0 and not (sync_store / "INDEX.md.conflict2").exists()
+        assert not r_se_cl.stdout.strip()
+
+        # 5. End-of-turn memory reflection on Stop (guarded against loops, errors, headless tempdir, and already-saved turns)
+        agy_tx = tmp / "agy_transcript.jsonl"
+        agy_tx.write_text(
+            "\n".join([
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Fix the bug"}),
+                json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": "/repo/app.py"}}]}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        base_agy = {
+            "conversationId": "conv-stop-test-1",
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+            "lastUserInput": "Fix the bug",
+            "cwd": "/workspace/demo-repo",
+            "transcriptPath": str(agy_tx),
+        }
+        r1 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "agy", "--event", "stop"],
+                            input=json.dumps(base_agy), env=env_se, capture_output=True, text=True, check=True)
+        out1 = json.loads(r1.stdout)
+        assert out1.get("decision") == "continue" and "memory" in out1.get("reason", "").lower(), out1
+
+        # Second Stop on same turn (even without continuationActive) is blocked by per-turn watermark, and continuationActive=True skips too
+        for second_payload in (base_agy, {**base_agy, "continuationActive": True}):
+            r2 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "agy", "--event", "stop"],
+                                input=json.dumps(second_payload), env=env_se, capture_output=True, text=True, check=True)
+            assert json.loads(r2.stdout) == {}, r2.stdout
+
+        # Already wrote memory this turn -> skips prompt
+        agy_mem_tx = tmp / "agy_mem.jsonl"
+        agy_mem_tx.write_text(
+            "\n".join([
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Fix the bug"}),
+                json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "agent-memory write --kind lesson --title X --body Y"}}]}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        r3 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "agy", "--event", "stop"],
+                            input=json.dumps({**base_agy, "conversationId": "conv-stop-test-2", "transcriptPath": str(agy_mem_tx)}),
+                            env=env_se, capture_output=True, text=True, check=True)
+        assert json.loads(r3.stdout) == {}, r3.stdout
+
+        # Headless tempdir / SYSTEM INSTRUCTIONS / error termination -> skips prompt
+        for skip_ev in (
+            {**base_agy, "conversationId": "conv-stop-test-3", "cwd": str(tmp)},
+            {**base_agy, "conversationId": "conv-stop-test-4", "lastUserInput": "SYSTEM INSTRUCTIONS:\nExtract JSON"},
+            {**base_agy, "conversationId": "conv-stop-test-5", "terminationReason": "ERROR"},
+        ):
+            rx = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "agy", "--event", "stop"],
+                                input=json.dumps(skip_ev), env=env_se, capture_output=True, text=True, check=True)
+            assert json.loads(rx.stdout) == {}, f"expected skip for {skip_ev}: {rx.stdout}"
+
+        # Claude Stop uses {"decision": "block", "reason": ...} once and stops on stop_hook_active=True
+        cl_tx = tmp / "claude_transcript.jsonl"
+        cl_tx.write_text(
+            "\n".join([
+                json.dumps({"type": "user", "message": {"role": "user", "content": "Fix test"}}),
+                json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": "/repo/x.py"}}]}}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        cl_ev = {"session_id": "cl-stop-1", "cwd": "/workspace/demo-repo", "transcript_path": str(cl_tx), "stop_hook_active": False}
+        rc1 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "claude", "--event", "stop"],
+                             input=json.dumps(cl_ev), env=env_se, capture_output=True, text=True, check=True)
+        out_c1 = json.loads(rc1.stdout)
+        assert out_c1.get("decision") == "block" and "memory" in out_c1.get("reason", "").lower(), out_c1
+        rc2 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "claude", "--event", "stop"],
+                             input=json.dumps({**cl_ev, "stop_hook_active": True}), env=env_se, capture_output=True, text=True, check=True)
+        assert not rc2.stdout.strip(), rc2.stdout
 
 
 TESTS = [

@@ -115,7 +115,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
         "Stop": [
             {
                 "type": "command",
-                "command": hook_command("session_end.py", "{}", extra_args=("--format", "agy")),
+                "command": hook_command("session_end.py", "{}", extra_args=("--format", "agy", "--event", "stop")),
                 "timeout": e.get("timeout", 15),
             }
             for e in raw_hooks.get("stop", [])
