@@ -119,7 +119,7 @@ def main() -> None:
         ensure_rules()
         link_commands(bin_dir)
         ext = ".cmd" if os.name == "nt" else ""
-        installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "agentic-context", "security-scan", "agent-memory", "agentic-doctor")])
+        installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect")])
 
     install_completions(home)
     rulesync_generate(home)

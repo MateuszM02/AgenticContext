@@ -99,3 +99,4 @@ def link_commands(bin_dir: Path) -> None:
     launcher(bin_dir, "security-scan", sys.executable, REPO / "scripts" / "scan.py", flags=("-I",))
     launcher(bin_dir, "agent-memory", sys.executable, REPO / "scripts" / "memory_store.py", flags=("-I",))
     launcher(bin_dir, "agentic-doctor", sys.executable, REPO / "scripts" / "doctor.py", flags=("-I",))
+    launcher(bin_dir, "ai-text-detect", sys.executable, REPO / "scripts" / "ai_text_detect.py", flags=("-I",))

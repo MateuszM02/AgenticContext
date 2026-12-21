@@ -18,7 +18,7 @@ SERVERS = {
 }
 ENV_KEYS = ("AGENTIC_CONTEXT_DIR", "CLAUDE_GLOBAL_DIR", "APPFORGE_MEMORY_DIR")
 TOOL_NAMES = ("rtk", "trivy", "opengrep")
-LAUNCHER_NAMES = (*SERVERS.keys(), "agentic-context", "security-scan", "agent-memory", "agentic-doctor")
+LAUNCHER_NAMES = (*SERVERS.keys(), "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect")
 MANAGED_HOOK_MARKERS = (
     "pretool.py",
     "memory_commit.py",
