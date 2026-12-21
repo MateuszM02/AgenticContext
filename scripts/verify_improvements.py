@@ -203,6 +203,32 @@ def check_i2_precompact_and_session_start():
                               env=env_ag, capture_output=True, text=True)
         assert r_dc.returncode == 0 and "Claude detector" in r_dc.stdout, r_dc.stdout
 
+        # >8 agents truncation + multiline name collapse + combined memory+agents <= 15 lines
+        many_home = tmp / "many_home"
+        many_dir = many_home / ".gemini" / "config" / "agents"
+        many_dir.mkdir(parents=True)
+        for idx in range(10):
+            (many_dir / f"a{idx}.md").write_text(
+                f"---\nname: agent-{idx}\ndescription: Desc {idx}. Call when needed.\n---\nBody\n", encoding="utf-8"
+            )
+        (many_dir / "multi.md").write_text(
+            "---\nname: \"multi\\nline\"\ndescription: Multi desc. Call when needed.\n---\nBody\n", encoding="utf-8"
+        )
+        mem_store = tmp / "mem_store"
+        (mem_store / "global" / "episodic").mkdir(parents=True)
+        cli = str(REPO / "scripts" / "memory_store.py")
+        subprocess.run([sys.executable, "-I", cli, "--store", str(mem_store), "write",
+                        "--kind", "lesson", "--title", "Compact line budget", "--body", "Check <= 15"], check=True)
+        env_many = dict(os.environ, HOME=str(many_home), USERPROFILE=str(many_home), APPFORGE_MEMORY_DIR=str(mem_store))
+        r_many = subprocess.run([sys.executable, "-I", str(session_start), "--format", "agy"],
+                                input=json.dumps({"workspacePath": str(empty_ws)}),
+                                env=env_many, capture_output=True, text=True)
+        assert r_many.returncode == 0, r_many.stderr
+        many_msg = json.loads(r_many.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+        assert "more installed agents)" in many_msg, many_msg
+        assert "multi\nline" not in many_msg, many_msg
+        assert len(many_msg.splitlines()) <= 15, f"combined too long ({len(many_msg.splitlines())} lines):\n{many_msg}"
+
 
 # ---- I3: agent-memory BM25, decay, near-duplicate merge, consolidate/archive ----
 

@@ -123,7 +123,7 @@ def discover_agents(is_agy: bool) -> list[tuple[str, str]]:
                 fm, _ = split_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
             except OSError:
                 continue
-            name = str(fm.get("name") or "").strip()
+            name = " ".join(str(fm.get("name") or "").split())
             desc = " ".join(str(fm.get("description") or "").split())
             if not name or not desc or name in seen:
                 continue

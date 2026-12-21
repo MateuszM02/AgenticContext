@@ -282,6 +282,15 @@ def main() -> int:
     assert short_res["confidence"] == "low" and any("Short sample" in c for c in short_res["caveats"]), short_res
     code_only = analyze_text("```python\n# delve tapestry pivotal\nprint('x')\n```")
     assert code_only["word_count"] == 0 and code_only["score"] == 0, code_only
+    # Regressions from Maker-Checker audit
+    cert_res = analyze_text("Certainly! Here is a clean sentence about nothing.")
+    assert any(s["id"] == "lexical_ai_tells" and "chatbot wrapper" in s["matches"] for s in cert_res["signals"]), cert_res
+    rola_res = analyze_text("System odgrywa kluczową rolę w firmie.")
+    assert rola_res["metrics"]["lexical_tell_count"] == 1, rola_res
+    nie_tylko_res = analyze_text("Ten moduł nie tylko zapisuje logi do pliku, ale także wysyła metryki na serwer.")
+    assert [s["id"] for s in nie_tylko_res["signals"]] == ["not_x_but_y"], nie_tylko_res
+    cross_sent = analyze_text("Skrypt zapewnia kopię zapasową. Skutecznie działa co noc.")
+    assert cross_sent["metrics"]["lexical_tell_count"] == 0, cross_sent
     assert detect_language("Sprawdziłem wczoraj błąd w tabeli i działa.") == "pl"
     assert detect_language("I checked the table error yesterday and it works.") == "en"
 

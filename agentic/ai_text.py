@@ -65,7 +65,7 @@ EN_LEXICAL_TELLS: tuple[tuple[str, str, str], ...] = (
     (r"\bat its core\b", "at its core", "State the core point directly."),
     (r"\bwhen it comes to\b", "when it comes to", "Replace with a direct subject."),
     (r"\bstands as a\b", "stands as a", "Use 'is' or name what it does."),
-    (r"\b(?:certainly!|here(?:'s| is) (?:a |the )?(?:revised|updated|polished)|hope this helps)\b",
+    (r"\b(?:certainly!|(?:here(?:'s| is) (?:a |the )?(?:revised|updated|polished)|hope this helps)\b)",
      "chatbot wrapper", "Remove chatbot residue."),
     (r"\bunlock(?:s|ed|ing)?\b", "unlock", "Use 'enable', 'allow', or state the outcome."),
     (r"\belevat(?:e|es|ed|ing)\b", "elevate", "Replace with a concrete verb."),
@@ -84,8 +84,7 @@ EN_LEXICAL_TELLS: tuple[tuple[str, str, str], ...] = (
 PL_LEXICAL_TELLS: tuple[tuple[str, str, str], ...] = (
     (r"\bwarto zauważyć\b", "warto zauważyć", "Usuń zapowiedź i przejdź od razu do faktu."),
     (r"\bnależy podkreślić\b", "należy podkreślić", "Napisz wprost bez urzędowego wstępu."),
-    (r"\bodgrywa kluczową rolę\b", "odgrywa kluczową rolę", "Opisz konkretnie, co to zmienia."),
-    (r"\bkluczow[aąey]\s+rol[ęe]\b", "kluczową rolę", "Zastąp konkretnym opisem wpływu."),
+    (r"\b(?:odgrywa\s+)?kluczow[aąey]\s+rol[ęe]\b", "odgrywa kluczową rolę", "Opisz konkretnie, co to zmienia."),
     (r"\bw dzisiejszym dynamicznie zmieniającym się\b", "w dzisiejszym dynamicznie zmieniającym się",
      "Wytnij ogólny wstęp o zmieniającym się świecie."),
     (r"\bw dobie\b", "w dobie", "Zacznij od konkretnego tematu."),
@@ -109,13 +108,11 @@ PL_LEXICAL_TELLS: tuple[tuple[str, str, str], ...] = (
     (r"\bzoptymalizować\b", "zoptymalizować", "Napisz, co dokładnie przyspieszysz lub uprościsz."),
     (r"\bw rezultacie\b", "w rezultacie", "Użyj 'dlatego' lub 'w efekcie'."),
     (r"\bostatecznie\b", "ostatecznie", "Wytnij, jeśli to tylko zapychacz puenty."),
-    (r"\bz jednej strony\b.{5,120}\bz drugiej strony\b", "z jednej/drugiej strony",
+    (r"\bz jednej strony\b[^.!?\n]{5,120}\bz drugiej strony\b", "z jednej/drugiej strony",
      "Zamiast symetrycznej kliszy podaj obie myśli wprost."),
-    (r"\bnie tylko\b.{3,90}\b(?:ale|lecz)\s+(?:także|również|też)\b", "nie tylko ... ale także",
-     "Uprość konstrukcję i powiedz wprost o obu rzeczach."),
     (r"\bniezależnie od tego\b", "niezależnie od tego", "Skróć przejście."),
     (r"\bw kontekście\b", "w kontekście", "Zastąp krótszym 'w' lub 'przy'."),
-    (r"\bzapewni(?:a|ając|enie)\b.{1,30}\b(?:najwyższ|skuteczn|efektywn)\w*", "zapewnia najwyższą/skuteczną",
+    (r"\bzapewni(?:a|ając|enie)\b[^.!?\n]{1,30}\b(?:najwyższ|skuteczn|efektywn)\w*", "zapewnia najwyższą/skuteczną",
      "Zastąp konkretnym wynikiem lub liczbą."),
     (r"\bkluczow(?:y|a|e|ych|ymi)\b", "kluczowy", "Ogranicz nadużycie słowa 'kluczowy'."),
     (r"\bwarto również pamiętać\b", "warto również pamiętać", "Usuń wstęp i podaj samą informację."),
@@ -137,9 +134,17 @@ PL_CONTRAST_RE = re.compile(
     re.I,
 )
 
-EN_TRIAD_RE = re.compile(r"\b[a-z]+(?:\s+[a-z]+){0,2},\s+[a-z]+(?:\s+[a-z]+){0,2},?\s+and\s+[a-z]+", re.I)
+EN_TRIAD_RE = re.compile(
+    r"\b(?!(?:at|in|on|by|to|for|with|from|after|before|when|while|where|that|which|who)\b)"
+    r"[a-z]+(?:-[a-z]+)?,\s+"
+    r"(?!(?:mostly|usually|often|mainly|actually|especially|including|sometimes|really|simply)\b)"
+    r"[a-z]+(?:-[a-z]+)?,?\s+and\s+[a-z]+(?:-[a-z]+)?\b",
+    re.I,
+)
 PL_TRIAD_RE = re.compile(
-    r"\b[a-ząćęłńóśźż]+(?:\s+[a-ząćęłńóśźż]+){0,2},\s+[a-ząćęłńóśźż]+(?:\s+[a-ząćęłńóśźż]+){0,2}\s+(?:i|oraz)\s+[a-ząćęłńóśźż]+",
+    r"\b(?!(?:w|na|po|do|od|dla|przy|przed|gdy|kiedy|który|która|które)\b)"
+    r"[a-ząćęłńóśźż]+(?:-[a-ząćęłńóśźż]+)?,\s+"
+    r"[a-ząćęłńóśźż]+(?:-[a-ząćęłńóśźż]+)?\s+(?:i|oraz)\s+[a-ząćęłńóśźż]+(?:-[a-ząćęłńóśźż]+)?\b",
     re.I,
 )
 BOLD_BULLET_RE = re.compile(r"^\s*[-*•]\s+\*\*[^*\n]{2,50}\*\*\s*[:—–-]", re.M)
@@ -271,7 +276,7 @@ def analyze_text(text: str, lang: str = "auto") -> dict:
     catalog = PL_LEXICAL_TELLS if detected_lang == "pl" else EN_LEXICAL_TELLS
     lex_hits: list[str] = []
     for pat, label, _hint in catalog:
-        found = re.findall(pat, prose, flags=re.I | re.S)
+        found = re.findall(pat, prose, flags=re.I)
         if found:
             lex_hits.extend([label] * len(found))
     if lex_hits:

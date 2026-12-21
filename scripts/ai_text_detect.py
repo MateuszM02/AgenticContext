@@ -58,6 +58,8 @@ def main() -> int:
     else:
         text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     result = analyze_text(text, lang=args.lang)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
