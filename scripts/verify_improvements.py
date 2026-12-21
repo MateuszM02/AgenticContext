@@ -162,13 +162,46 @@ def check_i2_precompact_and_session_start():
                                input=ev_ss_agy, env=env_empty, capture_output=True, text=True)
         assert r_sec.returncode == 0 and TOKEN not in r_sec.stdout, f"secret leaked: {r_sec.stdout!r}"
 
-        # Empty workspace + empty store -> {}
+        # Empty workspace + empty store + empty HOME (no installed agents) -> {}
         empty_ws = tmp / "empty_ws"
         empty_ws.mkdir()
+        empty_home = tmp / "empty_home"
+        empty_home.mkdir()
+        env_empty_home = dict(env_empty, HOME=str(empty_home), USERPROFILE=str(empty_home))
         r_emp = subprocess.run([sys.executable, "-I", str(session_start), "--format", "agy"],
                                input=json.dumps({"workspacePath": str(empty_ws)}),
-                               env=env_empty, capture_output=True, text=True)
+                               env=env_empty_home, capture_output=True, text=True)
         assert r_emp.returncode == 0 and json.loads(r_emp.stdout) == {}, f"expected {{}}, got {r_emp.stdout!r}"
+
+        # Dynamic agent discovery (loose + plugin dirs, secret filtering, <= 15 lines with memory)
+        ag_home = tmp / "ag_home"
+        (ag_home / ".gemini" / "config" / "agents").mkdir(parents=True)
+        (ag_home / ".gemini" / "config" / "plugins" / "demo" / "agents").mkdir(parents=True)
+        (ag_home / ".claude" / "agents").mkdir(parents=True)
+        for p, body in (
+            (ag_home / ".gemini" / "config" / "agents" / "ai-detector.md",
+             "---\nname: ai-detector\ndescription: Detects AI prose. Call to check drafts.\n---\nBody\n"),
+            (ag_home / ".gemini" / "config" / "agents" / "leaky.md",
+             f"---\nname: leaky\ndescription: bad {TOKEN}\n---\nBody\n"),
+            (ag_home / ".gemini" / "config" / "plugins" / "demo" / "agents" / "text-humanizer.md",
+             "---\nname: text-humanizer\ndescription: Rewrites AI prose. Call to humanize.\n---\nBody\n"),
+            (ag_home / ".claude" / "agents" / "ai-detector.md",
+             "---\nname: ai-detector\ndescription: Claude detector. Call to check drafts.\n---\nBody\n"),
+        ):
+            p.write_text(body, encoding="utf-8")
+        env_ag = dict(env_empty, HOME=str(ag_home), USERPROFILE=str(ag_home))
+        r_da = subprocess.run([sys.executable, "-I", str(session_start), "--format", "agy"],
+                              input=json.dumps({"workspacePath": str(empty_ws)}),
+                              env=env_ag, capture_output=True, text=True)
+        assert r_da.returncode == 0, r_da.stderr
+        da_msg = json.loads(r_da.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+        assert "ai-detector" in da_msg and "text-humanizer" in da_msg, da_msg
+        assert "leaky" not in da_msg and TOKEN not in da_msg, da_msg
+        assert len(da_msg.splitlines()) <= 15, f"too long ({len(da_msg.splitlines())} lines):\n{da_msg}"
+        r_dc = subprocess.run([sys.executable, "-I", str(session_start), "--format", "claude"],
+                              input=json.dumps({"cwd": str(empty_ws)}),
+                              env=env_ag, capture_output=True, text=True)
+        assert r_dc.returncode == 0 and "Claude detector" in r_dc.stdout, r_dc.stdout
 
 
 # ---- I3: agent-memory BM25, decay, near-duplicate merge, consolidate/archive ----

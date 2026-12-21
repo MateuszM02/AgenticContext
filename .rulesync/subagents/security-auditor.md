@@ -1,6 +1,6 @@
 ---
 name: security-auditor
-description: Read-only security auditor that runs security-scan (Trivy + Opengrep) and reviews diffs for secrets, injection, and supply-chain risks.
+description: Read-only security auditor running security-scan (Trivy + Opengrep) and diff checks. Call to audit secrets, injection, or deps.
 targets: ["*"]
 claudecode:
   tools: ["Read", "Grep", "Glob", "Bash"]

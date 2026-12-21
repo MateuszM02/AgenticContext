@@ -105,7 +105,7 @@ def check_i8_shared_subagents():
                            cwd=REPO, capture_output=True, text=True)
         assert r.returncode == 0, f"install --home failed: {r.stderr}"
 
-        names = ("adversarial-verifier.md", "security-auditor.md", "fast-explorer.md")
+        names = ("adversarial-verifier.md", "security-auditor.md", "fast-explorer.md", "ai-detector.md", "text-humanizer.md")
         for n in names:
             assert (cl_agents / n).is_file(), f"missing Claude agent {n}"
             assert (ag_agents / n).is_file(), f"missing Antigravity agent {n}"
@@ -115,10 +115,11 @@ def check_i8_shared_subagents():
         assert "haiku" in cl_fast.lower(), f"Claude fast-explorer missing haiku:\n{cl_fast}"
         assert "flash" in ag_fast.lower(), f"Antigravity fast-explorer missing flash:\n{ag_fast}"
 
-        cl_ver = (cl_agents / "adversarial-verifier.md").read_text(encoding="utf-8")
-        ag_ver = (ag_agents / "adversarial-verifier.md").read_text(encoding="utf-8")
-        assert "disallowedTools" in cl_ver, f"Claude verifier missing disallowedTools:\n{cl_ver}"
-        assert "write_file" not in ag_ver and "edit_file" not in ag_ver, f"Antigravity verifier should be read-only:\n{ag_ver}"
+        for ro_name in ("adversarial-verifier.md", "ai-detector.md"):
+            cl_ro = (cl_agents / ro_name).read_text(encoding="utf-8")
+            ag_ro = (ag_agents / ro_name).read_text(encoding="utf-8")
+            assert "disallowedTools" in cl_ro, f"Claude {ro_name} missing disallowedTools:\n{cl_ro}"
+            assert "write_file" not in ag_ro and "edit_file" not in ag_ro, f"Antigravity {ro_name} should be read-only:\n{ag_ro}"
 
         u = subprocess.run([sys.executable, "-I", str(REPO / "uninstall.py"), "--home", str(home)],
                            cwd=REPO, capture_output=True, text=True)
@@ -169,7 +170,7 @@ def check_i9_antigravity_plugin():
 
         for sk in ("check-repo", "find-repo", "memory-archive"):
             assert (plug / "skills" / sk / "SKILL.md").is_file(), f"missing plugin skill {sk}"
-        for ag in ("adversarial-verifier.md", "security-auditor.md", "fast-explorer.md"):
+        for ag in ("adversarial-verifier.md", "security-auditor.md", "fast-explorer.md", "ai-detector.md", "text-humanizer.md"):
             assert (plug / "agents" / ag).is_file(), f"missing plugin agent {ag}"
         assert (plug / "mcp_config.json").is_file()
         assert "agensi" in json.loads((plug / "mcp_config.json").read_text(encoding="utf-8")).get("mcpServers", {})

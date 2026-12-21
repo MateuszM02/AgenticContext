@@ -343,9 +343,9 @@ def check_link_commands():
         bin_dir = Path(d)
         inst.link_commands(bin_dir)
         ext = ".cmd" if os.name == "nt" else ""
-        for cmd in ("security-scan", "agent-memory", "typescript-language-server", "pyright-langserver"):
+        for cmd in ("security-scan", "agent-memory", "ai-text-detect", "typescript-language-server", "pyright-langserver"):
             assert (bin_dir / f"{cmd}{ext}").is_file(), f"missing launcher {cmd}"
-        for cmd in ("agent-memory", "security-scan"):
+        for cmd in ("agent-memory", "security-scan", "ai-text-detect"):
             r = subprocess.run([str(bin_dir / f"{cmd}{ext}"), "--help"], capture_output=True, text=True)
             assert r.returncode == 0, f"{cmd} --help failed: {r.stderr}"
 
@@ -539,7 +539,7 @@ def check_uninstall_roundtrip():
             home / ".gemini" / "GEMINI.md", home / ".gemini" / "config" / "rules" / "machine.md",
             home / ".claude" / "skills" / "memory-archive", home / ".gemini" / "config" / "skills" / "memory-archive",
             home / ".gemini" / "antigravity-cli" / "skills" / "memory-archive",
-            bin_dir / "security-scan", bin_dir / "agent-memory", bin_dir / "rtk", bin_dir / "trivy", bin_dir / "opengrep",
+            bin_dir / "security-scan", bin_dir / "agent-memory", bin_dir / "ai-text-detect", bin_dir / "rtk", bin_dir / "trivy", bin_dir / "opengrep",
             home / ".cache" / "agentic-context", home / inst.MANIFEST_REL,
         ):
             assert not gone.exists(), f"should be removed: {gone}"

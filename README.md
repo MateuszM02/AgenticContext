@@ -51,7 +51,7 @@ To update a machine, run `agentic-context update` (`--dry-run` previews, `--forc
 | `.rulesync/rules/global.md` | Always-on rules, written as facts ("The user prefers…"), under 6,000 characters | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` |
 | `.rulesync/rules/machine.md` | OS-specific shell and PATH facts generated during `install.py` (15 lines at most) | `~/.claude/rules/machine.md`, `~/.gemini/config/rules/machine.md` |
 | `.rulesync/skills/` | Agent Skills (`SKILL.md` folders); descriptions under 300 characters | `~/.claude/skills/`, `~/.gemini/config/skills/`, `~/.gemini/antigravity-cli/skills/` |
-| `.rulesync/subagents/` | Shared cross-agent subagents (`adversarial-verifier`, `security-auditor`, `fast-explorer`) | `~/.claude/agents/`, `~/.gemini/config/agents/` |
+| `.rulesync/subagents/` | Shared cross-agent subagents (`adversarial-verifier`, `security-auditor`, `fast-explorer`, `ai-detector`, `text-humanizer`) | `~/.claude/agents/`, `~/.gemini/config/agents/` |
 | `.rulesync/permissions.jsonc`, `.aiignore` | Cross-agent secret read/destructive bash deny rules and ignore patterns | `permissions.deny` in Claude / Antigravity CLI, `~/.gemini/.geminiignore` |
 | `.rulesync/mcp.jsonc` | MCP servers for every agent (agensi) | `mcpServers` in `~/.claude.json` and `~/.gemini/config/mcp_config.json` |
 | `.rulesync/hooks.jsonc` | Hook registrations for `claudecode`, `antigravity-ide`, and `antigravity-cli` | `hooks` in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
@@ -64,6 +64,7 @@ To update a machine, run `agentic-context update` (`--dry-run` previews, `--forc
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
 | `memory-engine/` | Default fallback memory store + engine copy; synced machines auto-use `~/backup321/common/agentic-memory` when present | |
 | `scripts/memory_store.py` | Shared `agent-memory` CLI (`recall`, `read`, `write`, `update`, `feedback`, `forget`, `consolidate`, `sync`, `stats`) with BM25, decay, dedupe, and `backup321` conflict merge | `~/.local/bin/agent-memory` |
+| `scripts/ai_text_detect.py`, `agentic/ai_text.py` | Offline bilingual (EN/PL) stylometric AI-writing detector CLI (`ai-text-detect`) used by `ai-detector` and `text-humanizer` | `~/.local/bin/ai-text-detect` |
 | `package.json`, `package-lock.json`, `deps.json` | Exact versions of the outside tools, and the names and checksums of their backup copies | |
 | `scripts/scan.py` | The `security-scan` command (see Security scan) | |
 | `scripts/update_deps.py` | Moves the pins to newer versions, tests them and publishes the backups (see Dependencies) | |
@@ -87,7 +88,7 @@ Test after any change: `python -I hooks/test_hooks.py`, `python -I scripts/verif
 - `git_precommit.py` (optional `--with-git-hook`): enforces `MateuszM02` noreply email, blocks staged secret file paths, and scans staged diffs on manual terminal `git commit` calls.
 - `rtk hook claude` (PreToolUse, Claude Code): [RTK](https://github.com/rtk-ai/rtk) compresses git, grep, cat, ls, `npm run`, tsc, pytest and gh output. `rtk gain` shows the savings. Telemetry stays off unless `rtk telemetry enable` is run.
 - `precompact.py` (PreCompact, Claude Code): reminds compaction summaries to keep active plan/state paths, verification commands, decisions, and dirty git files.
-- `session_start.py` (SessionStart, Claude Code & Antigravity): injects secret-scanned workspace handoff files (`.agentic-handoff.md` / `HANDOFF.md`) and a compact memory-index pointer for `agent-memory` without needing an MCP server.
+- `session_start.py` (SessionStart, Claude Code & Antigravity): injects secret-scanned workspace handoff files (`.agentic-handoff.md` / `HANDOFF.md`), a compact memory-index pointer for `agent-memory`, and a dynamically discovered directory of installed subagents (name, description, and when to call).
 - `memory_commit.py` (PostToolUse, Claude Code & Antigravity): commits a git-tracked memory store after MCP memory writes or `agent-memory` CLI mutations (`write`, `update`, `forget`, `feedback`, `consolidate`, `sync`).
 - `session_end.py` (SessionEnd on Claude Code, Stop on Antigravity): reconciles `backup321` `*.conflict*` files, invalidates stale `hippo.db*`, rebuilds `INDEX.md`, and commits non-index store changes if git-backed.
 

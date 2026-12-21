@@ -1,6 +1,6 @@
 ---
 name: adversarial-verifier
-description: Read-only independent verifier that audits diffs, checks frozen tests and protected scope, and returns APPROVED or REJECTED.
+description: Read-only Maker-Checker verifier auditing diffs, tests, and scope for APPROVED/REJECTED. Call before merging or finishing major work.
 targets: ["*"]
 claudecode:
   tools: ["Read", "Grep", "Glob", "Bash"]
