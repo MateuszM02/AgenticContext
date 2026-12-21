@@ -547,11 +547,12 @@ def check_i6_backup321_sync_and_session_end():
                             env=env_se, capture_output=True, text=True, check=True)
         assert json.loads(r3.stdout) == {}, r3.stdout
 
-        # Headless tempdir / SYSTEM INSTRUCTIONS / error termination -> skips prompt
+        # Headless tempdir / SYSTEM INSTRUCTIONS / error termination / background tasks running (fullyIdle=False) -> skips prompt
         for skip_ev in (
             {**base_agy, "conversationId": "conv-stop-test-3", "cwd": str(tmp)},
             {**base_agy, "conversationId": "conv-stop-test-4", "lastUserInput": "SYSTEM INSTRUCTIONS:\nExtract JSON"},
             {**base_agy, "conversationId": "conv-stop-test-5", "terminationReason": "ERROR"},
+            {**base_agy, "conversationId": "conv-stop-test-6", "fullyIdle": False},
         ):
             rx = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "session_end.py"), "--format", "agy", "--event", "stop"],
                                 input=json.dumps(skip_ev), env=env_se, capture_output=True, text=True, check=True)

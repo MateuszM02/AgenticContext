@@ -223,7 +223,7 @@ def _inspect_turn_transcript(transcript_path: str, is_agy: bool) -> dict[str, ob
                 wrote_memory = True
 
     return {
-        "turn_marker": str(last_user_step if last_user_step is not None else len(entries)),
+        "turn_marker": str(last_user_step if last_user_step is not None else "head"),
         "user_text": last_user_text,
         "tool_count": tool_count,
         "wrote_memory": wrote_memory,
@@ -234,6 +234,8 @@ def should_prompt_memory_reflection(ev: dict, is_agy: bool) -> bool:
     if os.environ.get("AGENTIC_DISABLE_MEMORY_STOP") == "1":
         return False
     if ev.get("continuationActive") or ev.get("stop_hook_active"):
+        return False
+    if ev.get("fullyIdle") is False:
         return False
     if ev.get("agentId"):
         return False
