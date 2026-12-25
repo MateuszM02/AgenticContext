@@ -18,6 +18,11 @@ from agentic.common import BACKUP_REPO, out_cmd, run_cmd, sha256
 RULES = Path.home() / ".cache" / "agentic-context" / "opengrep-rules"
 
 
+def rules_dir(home: Path | None = None) -> Path:
+    """Returns the Opengrep rules cache directory for the given home (defaults to current HOME)."""
+    return (home or Path.home()) / ".cache" / "agentic-context" / "opengrep-rules"
+
+
 def load_deps() -> dict:
     """Loads pinned tool metadata and checksums from deps.json."""
     return json.loads((REPO / "deps.json").read_text(encoding="utf-8"))
@@ -82,6 +87,31 @@ def macos_asset(name: str, tag: str) -> str | None:
     }.get(name)
 
 
+def linux_asset(name: str, tag: str, machine: str | None = None) -> str | None:
+    """Maps a tool name and tag to the Linux asset filename matching CPU arch (x86_64 or arm64)."""
+    v = tag.lstrip("v")
+    arch = (machine or platform.machine()).lower()
+    if arch in ("arm64", "aarch64"):
+        arm = True
+    elif arch in ("x86_64", "amd64"):
+        arm = False
+    else:
+        return None
+    major = int(v.split(".", 1)[0]) if v and v[0].isdigit() else 0
+    og = (
+        ("opengrep_linux_aarch64" if arm else "opengrep_linux_x86")
+        if major >= 2
+        else ("opengrep_manylinux_aarch64" if arm else "opengrep_manylinux_x86")
+    )
+    return {
+        "rtk": "rtk-oss-aarch64-unknown-linux-gnu.tar.gz" if arm else "rtk-oss-x86_64-unknown-linux-gnu.tar.gz",
+        "trivy": f"trivy_{v}_Linux-ARM64.tar.gz" if arm else f"trivy_{v}_Linux-64bit.tar.gz",
+        "opengrep": og,
+        "mcpls": "mcpls-aarch64-unknown-linux-gnu.tar.gz" if arm else "mcpls-x86_64-unknown-linux-gnu.tar.gz",
+        "codebase-memory-mcp": "codebase-memory-mcp-linux-arm64.tar.gz" if arm else "codebase-memory-mcp-linux-amd64.tar.gz",
+    }.get(name)
+
+
 def extract_tar_binary(archive_path: Path, name: str, dest: Path) -> None:
     """Extracts a safe single binary named `name` from a .tar.gz archive into dest."""
     with tarfile.open(archive_path, "r:gz") as tf:
@@ -100,13 +130,13 @@ def extract_tar_binary(archive_path: Path, name: str, dest: Path) -> None:
 
 
 def ensure_tool(name: str, bin_dir: Path) -> str | None:
-    """Installs a pinned tool binary from deps.json (Windows or macOS) from its GitHub release."""
+    """Installs a pinned tool binary from deps.json (Windows, macOS, or Linux) from its GitHub release."""
     tool = load_deps()["tools"][name]
     if shutil.which(name):
         try:
             if tool["tag"].lstrip("v") in out_cmd(name, "--version"):
                 return None
-        except subprocess.CalledProcessError:
+        except (subprocess.SubprocessError, OSError):
             pass
     if os.name == "nt":
         with tempfile.TemporaryDirectory() as d:
@@ -129,11 +159,19 @@ def ensure_tool(name: str, bin_dir: Path) -> str | None:
         print(f"installed {name} {tool['tag']} to {bin_dir}")
         return f"{name}.exe"
 
-    asset = macos_asset(name, tool["tag"]) if sys.platform == "darwin" else None
+    asset = (
+        macos_asset(name, tool["tag"])
+        if sys.platform == "darwin"
+        else linux_asset(name, tool["tag"])
+        if sys.platform.startswith("linux")
+        else None
+    )
     if not asset or not shutil.which("gh"):
         print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
         return None
     with tempfile.TemporaryDirectory() as d:
+        digest = ""
+        path: Path | None = None
         try:
             digest = out_cmd(
                 "gh",
@@ -143,12 +181,22 @@ def ensure_tool(name: str, bin_dir: Path) -> str | None:
                 f'.assets[] | select(.name=="{asset}") | .digest',
             )
             run_cmd("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", asset, "-D", d, "--clobber")
-        except subprocess.CalledProcessError:
-            print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
-            return None
-        path = Path(d) / asset
-        if digest.startswith("sha256:") and sha256(path) != digest.split(":", 1)[1]:
-            sys.exit(f"{name}: checksum mismatch for {path.name}")
+            path = Path(d) / asset
+        except (subprocess.CalledProcessError, OSError):
+            backup_map = tool.get("posix_backup") if isinstance(tool.get("posix_backup"), dict) else {}
+            bk = backup_map.get(asset)
+            if isinstance(bk, dict) and bk.get("asset") and bk.get("sha256"):
+                print(f"{name} release not reachable; using the backup copy from the deps release")
+                path = fetch_backup(bk["asset"], bk["sha256"], d)
+                digest = f"sha256:{bk['sha256']}"
+            else:
+                print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+                return None
+        if digest.startswith("sha256:"):
+            if sha256(path) != digest.split(":", 1)[1]:
+                sys.exit(f"{name}: checksum mismatch for {path.name}")
+        else:
+            print(f"warning: {name} {tool['tag']} ({asset}) has no GitHub sha256 digest; skipped digest check")
         target = bin_dir / name
         if asset.endswith(".tar.gz"):
             extract_tar_binary(path, name, target)

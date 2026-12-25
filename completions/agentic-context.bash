@@ -1,4 +1,16 @@
-# Bash completion for agentic-context, agent-memory, agentic-doctor, and security-scan
+# Bash completion for agentic-context, agent-memory, agentic-doctor, security-scan, ai-text-detect, and web-research
+_ac_comp_words() {
+  local opts="$1" cur="$2"
+  local IFS=$'\n'
+  COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
+}
+
+_ac_comp_files() {
+  local kind="$1" cur="$2"
+  local IFS=$'\n'
+  COMPREPLY=( $(compgen "-$kind" -- "$cur") )
+}
+
 _agentic_memory_complete() {
   local sub_idx="$1"
   local cur="${COMP_WORDS[COMP_CWORD]}"
@@ -7,25 +19,25 @@ _agentic_memory_complete() {
   local cmds="list recall read write update feedback forget stats consolidate sync reindex"
 
   if [ "$COMP_CWORD" -eq "$sub_idx" ]; then
-    COMPREPLY=( $(compgen -W "$cmds --store -h --help" -- "$cur") )
+    _ac_comp_words "$cmds --store -h --help" "$cur"
     return 0
   fi
 
   case "$prev" in
-    --store) COMPREPLY=( $(compgen -d -- "$cur") ); return 0 ;;
-    --scope) COMPREPLY=( $(compgen -W "all global project" -- "$cur") ); return 0 ;;
-    --kind) COMPREPLY=( $(compgen -W "preference lesson decision fact pattern pitfall" -- "$cur") ); return 0 ;;
-    --pinned) COMPREPLY=( $(compgen -W "true false" -- "$cur") ); return 0 ;;
+    --store) _ac_comp_files d "$cur"; return 0 ;;
+    --scope) _ac_comp_words "all global project" "$cur"; return 0 ;;
+    --kind) _ac_comp_words "preference lesson decision fact pattern pitfall" "$cur"; return 0 ;;
+    --pinned) _ac_comp_words "true false" "$cur"; return 0 ;;
   esac
 
   case "$sub" in
-    list|recall) COMPREPLY=( $(compgen -W "--scope --project --limit --json --store" -- "$cur") ) ;;
-    read|stats|sync) COMPREPLY=( $(compgen -W "--json --store" -- "$cur") ) ;;
-    write) COMPREPLY=( $(compgen -W "--kind --title --body --tags --scope --project --pinned --force --store" -- "$cur") ) ;;
-    update) COMPREPLY=( $(compgen -W "--title --body --tags --kind --pinned --store" -- "$cur") ) ;;
-    feedback) COMPREPLY=( $(compgen -W "--helpful --wrong --store" -- "$cur") ) ;;
-    consolidate) COMPREPLY=( $(compgen -W "--max-entries --max-mb --json --store" -- "$cur") ) ;;
-    forget|reindex) COMPREPLY=( $(compgen -W "--store" -- "$cur") ) ;;
+    list|recall) _ac_comp_words "--scope --project --limit --json --store" "$cur" ;;
+    read|stats|sync) _ac_comp_words "--json --store" "$cur" ;;
+    write) _ac_comp_words "--kind --title --body --tags --scope --project --pinned --force --store" "$cur" ;;
+    update) _ac_comp_words "--title --body --tags --kind --pinned --store" "$cur" ;;
+    feedback) _ac_comp_words "--helpful --wrong --store" "$cur" ;;
+    consolidate) _ac_comp_words "--max-entries --max-mb --json --store" "$cur" ;;
+    forget|reindex) _ac_comp_words "--store" "$cur" ;;
   esac
 }
 
@@ -34,34 +46,51 @@ _agentic_context_complete() {
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
-  local cmds="help version update status doctor memory scan sync-prefs build-plugin install uninstall completion"
+  local cmds="help version update status doctor budget tools memory scan sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=( $(compgen -W "$cmds -h --help --version" -- "$cur") )
+    _ac_comp_words "$cmds -h --help --version" "$cur"
     return 0
   fi
 
   case "$cmd" in
-    update) COMPREPLY=( $(compgen -W "--dry-run --force --antigravity-plugin --with-git-hook" -- "$cur") ) ;;
-    version|status) COMPREPLY=( $(compgen -W "--json" -- "$cur") ) ;;
+    help) _ac_comp_words "$cmds" "$cur" ;;
+    update) _ac_comp_words "--dry-run --force --antigravity-plugin --with-git-hook -h --help" "$cur" ;;
+    version|status) _ac_comp_words "--json -h --help" "$cur" ;;
     doctor)
-      if [ "$prev" = "--home" ]; then COMPREPLY=( $(compgen -d -- "$cur") ); else COMPREPLY=( $(compgen -W "--fix --home --json" -- "$cur") ); fi
+      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--fix --home --json -h --help" "$cur"; fi
+      ;;
+    budget)
+      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --bench --json -h --help" "$cur"; fi
+      ;;
+    tools)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        _ac_comp_words "list enable disable -h --help" "$cur"
+      elif [ "$prev" = "--agent" ]; then
+        _ac_comp_words "all agy claude codex copilot cursor" "$cur"
+      elif [ "$prev" = "--home" ]; then
+        _ac_comp_files d "$cur"
+      else
+        _ac_comp_words "--agent --home --json -h --help" "$cur"
+      fi
       ;;
     memory) _agentic_memory_complete 2 ;;
     scan)
-      if [[ "$cur" == -* ]]; then COMPREPLY=( $(compgen -W "--all" -- "$cur") ); else COMPREPLY=( $(compgen -f -- "$cur") ); fi
+      if [[ "$cur" == -* ]]; then _ac_comp_words "--all -h --help" "$cur"; else _ac_comp_files f "$cur"; fi
       ;;
-    sync-prefs) COMPREPLY=( $(compgen -W "--check --write" -- "$cur") ) ;;
+    sync-prefs)
+      if [ "$prev" = "--global-md" ] || [ "$prev" = "--out" ]; then _ac_comp_files f "$cur"; else _ac_comp_words "--check --write --global-md --out -h --help" "$cur"; fi
+      ;;
     build-plugin)
-      if [ "$prev" = "--out" ]; then COMPREPLY=( $(compgen -d -- "$cur") ); else COMPREPLY=( $(compgen -W "--out --no-mcp --validate" -- "$cur") ); fi
+      if [ "$prev" = "--out" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--out --no-mcp --validate -h --help" "$cur"; fi
       ;;
     install)
-      if [ "$prev" = "--home" ]; then COMPREPLY=( $(compgen -d -- "$cur") ); else COMPREPLY=( $(compgen -W "--home --antigravity-plugin --with-git-hook" -- "$cur") ); fi
+      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --antigravity-plugin --with-git-hook --quiet-notes -h --help" "$cur"; fi
       ;;
     uninstall)
-      if [ "$prev" = "--home" ]; then COMPREPLY=( $(compgen -d -- "$cur") ); else COMPREPLY=( $(compgen -W "-y --yes --keep-tools --keep-node-modules --keep-system-deps --home -h --help" -- "$cur") ); fi
+      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "-y --yes --keep-tools --keep-node-modules --keep-system-deps --home -h --help" "$cur"; fi
       ;;
-    completion) COMPREPLY=( $(compgen -W "zsh bash pwsh" -- "$cur") ) ;;
+    completion) _ac_comp_words "zsh bash pwsh" "$cur" ;;
   esac
 }
 
@@ -71,22 +100,48 @@ _agentic_doctor_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
   local prev="${COMP_WORDS[COMP_CWORD-1]}"
   if [ "$prev" = "--home" ]; then
-    COMPREPLY=( $(compgen -d -- "$cur") )
+    _ac_comp_files d "$cur"
   else
-    COMPREPLY=( $(compgen -W "--fix --home --json -h --help" -- "$cur") )
+    _ac_comp_words "--fix --home --json -h --help" "$cur"
   fi
 }
 
 _security_scan_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
   if [[ "$cur" == -* ]]; then
-    COMPREPLY=( $(compgen -W "--all -h --help" -- "$cur") )
+    _ac_comp_words "--all -h --help" "$cur"
   else
-    COMPREPLY=( $(compgen -f -- "$cur") )
+    _ac_comp_files f "$cur"
   fi
+}
+
+_ai_text_detect_complete() {
+  local cur="${COMP_WORDS[COMP_CWORD]}"
+  if [[ "$cur" == -* ]]; then
+    _ac_comp_words "--json --lang -h --help" "$cur"
+  else
+    _ac_comp_files f "$cur"
+  fi
+}
+
+_web_research_complete() {
+  local cur="${COMP_WORDS[COMP_CWORD]}"
+  local prev="${COMP_WORDS[COMP_CWORD-1]}"
+  if [ "$COMP_CWORD" -eq 1 ]; then
+    _ac_comp_words "search fetch --version -h --help" "$cur"
+    return 0
+  fi
+  case "${COMP_WORDS[1]}" in
+    search) _ac_comp_words "--max --region --json -h --help" "$cur" ;;
+    fetch)
+      if [ "$prev" = "--html-file" ]; then _ac_comp_files f "$cur"; else _ac_comp_words "--max-chars --format --timeout --no-cache --allow-private --html-file --stdin -h --help" "$cur"; fi
+      ;;
+  esac
 }
 
 complete -F _agentic_context_complete agentic-context
 complete -F _agentic_memory_standalone_complete agent-memory
 complete -F _agentic_doctor_complete agentic-doctor
 complete -F _security_scan_complete security-scan
+complete -F _ai_text_detect_complete ai-text-detect
+complete -F _web_research_complete web-research

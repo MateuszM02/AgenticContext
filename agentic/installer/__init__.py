@@ -31,8 +31,10 @@ from agentic.installer.deps import (
     extract_rules,
     extract_tar_binary,
     fetch_backup,
+    linux_asset,
     load_deps,
     macos_asset,
+    rules_dir,
 )
 from agentic.installer.ecosystem import (
     ensure_antigravity_disabled_plugins,
@@ -86,6 +88,7 @@ __all__ = [
     "install_git_precommit",
     "launcher",
     "link_commands",
+    "linux_asset",
     "load_deps",
     "macos_asset",
     "managed_permission_denies",
@@ -96,6 +99,7 @@ __all__ = [
     "record_manifest",
     "resolve_install_memory_dir",
     "restore_user_permissions",
+    "rules_dir",
     "rulesync_generate",
     "run_uninstall",
     "set_user_env",

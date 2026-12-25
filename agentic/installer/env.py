@@ -23,7 +23,7 @@ def update_shell_profile(home: Path, env_vars: dict[str, str]) -> Path:
             'if [ -d "$HOME/.local/share/agentic-context/completions" ]; then',
             '  fpath=("$HOME/.local/share/agentic-context/completions" $fpath)',
             '  if (( $+functions[compdef] )); then',
-            '    autoload -Uz _agentic-context && compdef _agentic-context agentic-context agent-memory agentic-doctor security-scan',
+            '    autoload -Uz _agentic-context && compdef _agentic-context agentic-context agent-memory agentic-doctor security-scan ai-text-detect web-research',
             '  else',
             '    autoload -Uz compinit && compinit -i',
             '  fi',

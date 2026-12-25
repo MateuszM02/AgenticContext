@@ -1,42 +1,47 @@
-#compdef agentic-context agent-memory agentic-doctor security-scan
+#compdef agentic-context agent-memory agentic-doctor security-scan ai-text-detect web-research
 
 _agentic_context_comp() {
-  local -a commands mem_cmds shells scopes kinds
+  local -a commands mem_cmds shells scopes kinds tools_cmds wr_cmds
   commands=(
-    'help:show all commands and usage'
-    'version:show version, git commit, and install manifest check'
-    'update:pull updates and re-run install.py'
-    'status:show memory store, configs, plugins, and hook status'
-    'doctor:run diagnostics (pass --fix to auto-repair safe drift)'
-    'memory:manage shared long-term memory (agent-memory)'
-    'scan:run offline Trivy + Opengrep security scan (security-scan)'
-    'sync-prefs:check or update chat/preferences.md from global.md'
+    'help:show command help'
+    'version:show VERSION, git commit/branch, and install check'
+    'update:pull updates from git and re-run install.py'
+    'status:show memory store, configs, plugins, and git hook'
+    'doctor:run diagnostics (with --fix auto-repair)'
+    'budget:measure startup token footprint and hook latency'
+    'tools:list/enable/disable optional plugins and MCP servers'
+    'memory:manage shared memory store (agent-memory)'
+    'scan:run offline Trivy + Opengrep security scan'
+    'sync-prefs:check or sync chat/preferences.md'
     'build-plugin:build and validate Antigravity plugin bundle'
-    'install:run install.py with optional flags'
-    'uninstall:remove AgenticContext configs, tools, and completions'
-    'completion:print zsh, bash, or pwsh completion script'
+    'install:run install.py'
+    'uninstall:run interactive uninstaller'
+    'completion:print zsh/bash/pwsh completion script'
   )
 
   mem_cmds=(
-    'list:list stored memories sorted by strength'
-    'recall:BM25 search across active memories'
-    'read:read one memory entry by id'
-    'write:create or merge a new memory entry'
-    'update:update title, body, tags, kind, or pinned'
-    'feedback:mark an entry --helpful or --wrong'
-    'forget:archive/soft-delete an entry by id'
-    'stats:show entry count and text size'
-    'consolidate:merge duplicates and evict weakest entries'
+    'list:list active memory entries'
+    'recall:search memories with BM25 and decay ranking'
+    'read:print full entry by id'
+    'write:save a new memory entry'
+    'update:modify an existing memory entry'
+    'feedback:adjust strength (--helpful / --wrong)'
+    'forget:archive a memory entry'
+    'stats:show store counts and size'
+    'consolidate:merge duplicates and enforce caps'
     'sync:reconcile backup321 *.conflict* files and rebuild INDEX.md'
     'reindex:rebuild INDEX.md from store files'
   )
 
+  tools_cmds=('list:list optional plugins, MCPs, and CLIs' 'enable:enable a plugin or MCP server' 'disable:disable a plugin or MCP server')
+  wr_cmds=('search:keyless web search via ddgs' 'fetch:non-LLM HTML-to-clean-text extraction via trafilatura')
   shells=('zsh:Zsh completion script' 'bash:Bash completion script' 'pwsh:PowerShell completion script')
   scopes=('all:all memories' 'global:global memories' 'project:project memories')
   kinds=('preference' 'lesson' 'decision' 'fact' 'pattern' 'pitfall')
 
   local cur="${words[CURRENT]}"
   local prev="${words[CURRENT-1]}"
+  local -a flags agents
 
   case "${service}" in
     agent-memory)
@@ -44,20 +49,50 @@ _agentic_context_comp() {
       return
       ;;
     agentic-doctor)
-      if [[ "$cur" == -* ]]; then
-        local -a dflags
-        dflags=('--fix:auto-remediate safe config/memory/prefs drift' '--home:check configs under custom home' '--json:emit JSON report' '-h:show help' '--help:show help')
-        _describe -t flags 'doctor flag' dflags
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
       fi
+      flags=('--fix:auto-remediate safe config/memory/prefs/pycache drift' '--home:check configs under custom home' '--json:emit JSON report' '-h:show help' '--help:show help')
+      _describe -t flags 'doctor flag' flags
       return
       ;;
     security-scan)
       if [[ "$cur" == -* ]]; then
-        local -a sflags
-        sflags=('--all:include Opengrep WARNING findings' '-h:show help' '--help:show help')
-        _describe -t flags 'scan flag' sflags
+        flags=('--all:include Opengrep WARNING findings' '-h:show help' '--help:show help')
+        _describe -t flags 'scan flag' flags
       else
-        _files -/
+        _files
+      fi
+      return
+      ;;
+    ai-text-detect)
+      if [[ "$cur" == -* ]]; then
+        flags=('--json:emit JSON report' '--lang:force language (auto/en/pl)' '-h:show help' '--help:show help')
+        _describe -t flags 'ai-text-detect flag' flags
+      else
+        _files
+      fi
+      return
+      ;;
+    web-research)
+      if (( CURRENT == 2 )); then
+        if [[ "$cur" == -* ]]; then
+          flags=('--version:show version' '-h:show help' '--help:show help')
+          _describe -t flags 'flag' flags
+        else
+          _describe -t commands 'web-research command' wr_cmds
+        fi
+        return
+      fi
+      if [[ "${words[2]}" == "search" ]]; then
+        flags=('--max:max results' '--region:region code' '--json:JSON output' '-h:show help' '--help:show help')
+        _describe -t flags 'search flag' flags
+      elif [[ "${words[2]}" == "fetch" ]]; then
+        if [[ "$prev" == "--html-file" ]]; then
+          _files; return
+        fi
+        flags=('--max-chars:per-page char cap' '--format:text/markdown/json' '--timeout:per-URL timeout' '--no-cache:bypass cache' '--allow-private:allow private/loopback IPs' '--html-file:extract local HTML file' '--stdin:read HTML from stdin' '-h:show help' '--help:show help')
+        _describe -t flags 'fetch flag' flags
       fi
       return
       ;;
@@ -65,9 +100,8 @@ _agentic_context_comp() {
 
   if (( CURRENT == 2 )); then
     if [[ "$cur" == -* ]]; then
-      local -a gflags
-      gflags=('-h:show help' '--help:show help' '--version:show version')
-      _describe -t flags 'flag' gflags
+      flags=('-h:show help' '--help:show help' '--version:show version')
+      _describe -t flags 'flag' flags
     else
       _describe -t commands 'agentic-context command' commands
     fi
@@ -75,8 +109,12 @@ _agentic_context_comp() {
   fi
 
   local cmd="${words[2]}"
-  local -a flags
   case "$cmd" in
+    help)
+      if (( CURRENT == 3 )); then
+        _describe -t commands 'agentic-context command' commands
+      fi
+      ;;
     update)
       flags=(
         '--dry-run:check updates without pulling or installing'
@@ -87,43 +125,68 @@ _agentic_context_comp() {
       _describe -t flags 'update flag' flags
       ;;
     version|status)
-      flags=('--json:emit JSON output')
+      flags=('--json:emit JSON output' '-h:show help' '--help:show help')
       _describe -t flags 'flag' flags
       ;;
     doctor)
       if [[ "$prev" == "--home" ]]; then
         _files -/; return
       fi
-      flags=('--fix:auto-repair safe drift' '--home:custom home dir' '--json:emit JSON report')
+      flags=('--fix:auto-repair safe drift' '--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
       _describe -t flags 'doctor flag' flags
+      ;;
+    budget)
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      flags=('--home:custom home dir' '--bench:run hook latency benchmarks' '--json:emit JSON report' '-h:show help' '--help:show help')
+      _describe -t flags 'budget flag' flags
+      ;;
+    tools)
+      if (( CURRENT == 3 )); then
+        _describe -t subcommands 'tools command' tools_cmds
+        return
+      fi
+      if [[ "$prev" == "--agent" ]]; then
+        agents=('all' 'agy' 'claude' 'codex' 'copilot' 'cursor')
+        _describe -t agents 'agent' agents; return
+      fi
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      flags=('--agent:target agent' '--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
+      _describe -t flags 'tools flag' flags
       ;;
     memory)
       _agentic_memory_complete 3
       ;;
     scan)
       if [[ "$cur" == -* ]]; then
-        flags=('--all:include Opengrep WARNING findings')
+        flags=('--all:include Opengrep WARNING findings' '-h:show help' '--help:show help')
         _describe -t flags 'scan flag' flags
       else
         _files
       fi
       ;;
     sync-prefs)
-      flags=('--check:check for drift' '--write:sync chat/preferences.md')
+      if [[ "$prev" == "--global-md" || "$prev" == "--out" ]]; then
+        _files; return
+      fi
+      flags=('--check:check for drift' '--write:sync chat/preferences.md' '--global-md:source global.md' '--out:output preferences.md' '-h:show help' '--help:show help')
       _describe -t flags 'sync-prefs flag' flags
       ;;
     build-plugin)
       if [[ "$prev" == "--out" ]]; then
         _files -/; return
       fi
-      flags=('--out:output plugin dir' '--no-mcp:omit mcp_config.json' '--validate:validate bundle')
+      flags=('--out:output plugin dir' '--no-mcp:omit mcp_config.json' '--validate:validate bundle' '-h:show help' '--help:show help')
       _describe -t flags 'build-plugin flag' flags
       ;;
     install)
       if [[ "$prev" == "--home" ]]; then
         _files -/; return
       fi
-      flags=('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook')
+      flags=('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook' '--quiet-notes:suppress release notes' '-h:show help' '--help:show help')
       _describe -t flags 'install flag' flags
       ;;
     uninstall)

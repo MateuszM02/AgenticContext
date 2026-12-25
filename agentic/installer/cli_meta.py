@@ -16,7 +16,14 @@ COMPLETION_FILES = {
     "bash": "agentic-context.bash",
     "pwsh": "agentic-context-completer.ps1",
 }
-COMPLETION_COMMANDS = ("agentic-context", "agent-memory", "agentic-doctor", "security-scan")
+COMPLETION_COMMANDS = (
+    "agentic-context",
+    "agent-memory",
+    "agentic-doctor",
+    "security-scan",
+    "ai-text-detect",
+    "web-research",
+)
 PWSH_COMP_START = "# >>> AgenticContext completion >>>"
 PWSH_COMP_END = "# <<< AgenticContext completion <<<"
 

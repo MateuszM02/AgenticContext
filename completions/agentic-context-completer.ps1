@@ -1,11 +1,32 @@
-# Native PowerShell argument completer for agentic-context, agent-memory, agentic-doctor, and security-scan.
-Register-ArgumentCompleter -Native -CommandName @('agentic-context', 'agentic-context.cmd', 'agent-memory', 'agent-memory.cmd', 'agentic-doctor', 'agentic-doctor.cmd', 'security-scan', 'security-scan.cmd') -ScriptBlock {
+# Native PowerShell argument completer for AgenticContext CLIs.
+Register-ArgumentCompleter -Native -CommandName @(
+    'agentic-context', 'agentic-context.cmd',
+    'agent-memory', 'agent-memory.cmd',
+    'agentic-doctor', 'agentic-doctor.cmd',
+    'security-scan', 'security-scan.cmd',
+    'ai-text-detect', 'ai-text-detect.cmd',
+    'web-research', 'web-research.cmd'
+) -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
     $tokens = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text })
     $exeName = if ($tokens.Count -ge 1) { [IO.Path]::GetFileNameWithoutExtension($tokens[0]) } else { 'agentic-context' }
     $argIdx = if ([string]::IsNullOrEmpty($wordToComplete)) { $tokens.Count } else { $tokens.Count - 1 }
     $prev = if ($argIdx -ge 1 -and ($argIdx - 1) -lt $tokens.Count) { $tokens[$argIdx - 1] } else { '' }
+
+    # Path-valued flags return filesystem completions
+    if ($prev -in @('--home', '--out', '--store', '--html-file', '--global-md')) {
+        $dirOnly = $prev -in @('--home', '--out', '--store')
+        $items = if ($dirOnly) {
+            Get-ChildItem -Directory -Path "$wordToComplete*" -ErrorAction SilentlyContinue
+        } else {
+            Get-ChildItem -Path "$wordToComplete*" -ErrorAction SilentlyContinue
+        }
+        $items | ForEach-Object {
+            [System.Management.Automation.CompletionResult]::new($_.FullName, $_.Name, 'ProviderItem', $_.FullName)
+        }
+        return
+    }
 
     $memCmds = @('list', 'recall', 'read', 'write', 'update', 'feedback', 'forget', 'stats', 'consolidate', 'sync', 'reindex')
     $memFlags = @{
@@ -21,16 +42,33 @@ Register-ArgumentCompleter -Native -CommandName @('agentic-context', 'agentic-co
         'forget'      = @('--store')
         'reindex'     = @('--store')
     }
+    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'tools', 'memory', 'scan', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
 
     $candidates = @()
     if ($prev -eq '--scope') {
         $candidates = @('all', 'global', 'project')
     } elseif ($prev -eq '--kind') {
         $candidates = @('preference', 'lesson', 'decision', 'fact', 'pattern', 'pitfall')
+    } elseif ($prev -eq '--pinned') {
+        $candidates = @('true', 'false')
+    } elseif ($prev -eq '--agent') {
+        $candidates = @('all', 'agy', 'claude', 'codex', 'copilot', 'cursor')
+    } elseif ($prev -eq '--format') {
+        $candidates = @('text', 'markdown', 'json')
     } elseif ($exeName -eq 'agentic-doctor') {
         $candidates = @('--fix', '--home', '--json', '-h', '--help')
     } elseif ($exeName -eq 'security-scan') {
         $candidates = @('--all', '-h', '--help')
+    } elseif ($exeName -eq 'ai-text-detect') {
+        $candidates = @('--json', '--lang', '-h', '--help')
+    } elseif ($exeName -eq 'web-research') {
+        if ($argIdx -le 1) {
+            $candidates = if ($wordToComplete -like '-*') { @('--version', '-h', '--help') } else { @('search', 'fetch') }
+        } elseif ($tokens[1] -eq 'search') {
+            $candidates = @('--max', '--region', '--json', '-h', '--help')
+        } elseif ($tokens[1] -eq 'fetch') {
+            $candidates = @('--max-chars', '--format', '--timeout', '--no-cache', '--allow-private', '--html-file', '--stdin', '-h', '--help')
+        }
     } elseif ($exeName -eq 'agent-memory') {
         if ($argIdx -le 1) {
             $candidates = if ($wordToComplete -like '-*') { @('--store', '-h', '--help') } else { $memCmds }
@@ -39,20 +77,28 @@ Register-ArgumentCompleter -Native -CommandName @('agentic-context', 'agentic-co
             $candidates = if ($memFlags.ContainsKey($sub)) { $memFlags[$sub] } else { @('--store') }
         }
     } else {
-        $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'memory', 'scan', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
         if ($argIdx -le 1) {
             $candidates = if ($wordToComplete -like '-*') { @('-h', '--help', '--version') } else { $topCmds }
         } else {
             $cmd = $tokens[1]
             switch ($cmd) {
-                'update'       { $candidates = @('--dry-run', '--force', '--antigravity-plugin', '--with-git-hook') }
-                'version'      { $candidates = @('--json') }
-                'status'       { $candidates = @('--json') }
-                'doctor'       { $candidates = @('--fix', '--home', '--json') }
-                'scan'         { $candidates = @('--all') }
-                'sync-prefs'   { $candidates = @('--check', '--write') }
-                'build-plugin' { $candidates = @('--out', '--no-mcp', '--validate') }
-                'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook') }
+                'help'         { $candidates = $topCmds }
+                'update'       { $candidates = @('--dry-run', '--force', '--antigravity-plugin', '--with-git-hook', '-h', '--help') }
+                'version'      { $candidates = @('--json', '-h', '--help') }
+                'status'       { $candidates = @('--json', '-h', '--help') }
+                'doctor'       { $candidates = @('--fix', '--home', '--json', '-h', '--help') }
+                'budget'       { $candidates = @('--home', '--bench', '--json', '-h', '--help') }
+                'tools'        {
+                    if ($argIdx -le 2) {
+                        $candidates = @('list', 'enable', 'disable', '-h', '--help')
+                    } else {
+                        $candidates = @('--agent', '--home', '--json', '-h', '--help')
+                    }
+                }
+                'scan'         { $candidates = @('--all', '-h', '--help') }
+                'sync-prefs'   { $candidates = @('--check', '--write', '--global-md', '--out', '-h', '--help') }
+                'build-plugin' { $candidates = @('--out', '--no-mcp', '--validate', '-h', '--help') }
+                'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook', '--quiet-notes', '-h', '--help') }
                 'uninstall'    { $candidates = @('-y', '--yes', '--keep-tools', '--keep-node-modules', '--keep-system-deps', '--home', '-h', '--help') }
                 'completion'   { $candidates = @('zsh', 'bash', 'pwsh') }
                 'memory'       {
