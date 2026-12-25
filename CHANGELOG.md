@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+- Added unified in-process PreToolUse dispatcher (`hooks/dispatch.py`) collapsing 3–6 serial Python subprocesses per tool call into one VM across all 5 agents (~2–5x faster: AGY 200→104 ms, Claude 185→87 ms, Codex/Copilot/Cursor ~420→85 ms).
+- Added `agentic-context budget [--bench] [--json]` (`agentic/budget.py`) measuring startup token footprint and hook latency across all 5 agents, and `agentic-context tools [list|enable|disable]` (`agentic/tools_mgr.py`) toggling optional plugins and MCP servers.
+- Extended `agentic-doctor` with deep 5-agent checks: TOML validation (`codex/config.toml` & `mcpls.toml`), `web-research` venv import check, `.rulesync/skills/**/__pycache__` drift check (`--fix`), `PermissionError` resilience, and 5-agent `dispatch.py` live smoke tests.
+- Fixed Windows PS 5.1 UTF-8 BOM crashes (`install.ps1`, `uninstall.ps1`, `read_json`), null User `Path`/PS quote escaping, Codex TOML Windows path escaping, non-MCP `config.toml` section preservation, stale MCP path refresh, `uninstall --keep-tools` preserving `web-research`, `claude_plugins=[]` fallback, `update_deps.py` 5-tool tracking, Zsh `_describe` inline arrays, stale memory `KINDS` in completions, offline Trivy `--skip-db-update` retry, `web-research` SSRF/5MB cap, `install.sh` piped/keg-only handling, and duplicate `"What's new:"` output.
+- Added Linux `x86_64`/`arm64` auto-install for all 5 pinned binaries in `deps.py`, full completion parity across zsh/bash/PowerShell (including `budget`, `tools`, `ai-text-detect`, `web-research`), and updated `README.md` + root `AGENTS.md`.
+- Optimized `session_start.py` (`INDEX.md` fast-path + target-aware agent dirs), `session_end.py` (chunked backwards tail scan), atomic `XDG_STATE_HOME` state writes, `quiet.py` lazy log pruning, lazy CLI imports, `hooks/_hook_io.py`, parameterized managed block helpers, and decomposed `validator.py:validate_plugin` / `agentic_cli.py:cmd_update`.
+
 ## 1.2.1
 - Added `upgrade-loop` global skill (`.rulesync/skills/upgrade-loop/`): 2-phase full-repository verification and 4-wave `agentic-loop` optimization workflow with wave-boundary time-budget guards, atomic commits, `adversarial-verifier` gate, `references/wave-playbook.md`, and pure-stdlib `scripts/repo_metrics.py` (`--compare` Markdown deltas).
 
