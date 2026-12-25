@@ -145,7 +145,7 @@ def _validate_toml_text(text: str) -> str | None:
     return None
 
 
-def check_codex_and_mcpls(home: Path) -> dict:
+def check_codex_and_mcpls(home: Path, custom_home: bool = False) -> dict:
     errors: list[str] = []
     warns: list[str] = []
     checked = 0
@@ -178,7 +178,7 @@ def check_codex_and_mcpls(home: Path) -> dict:
             err = _validate_toml_text(txt)
             if err:
                 errors.append(f"mcpls.toml: {err}")
-            else:
+            elif not custom_home:
                 for m in re.finditer(r'(?m)^\s*command\s*=\s*"((?:\\.|[^"\\])*)"', txt):
                     cmd_path = m.group(1).replace("\\\\", "\\")
                     if not Path(cmd_path).is_file() and not shutil.which(cmd_path):
@@ -384,7 +384,7 @@ def run_checks(home: Path, custom_home: bool) -> dict:
     checks = [
         check_rule_budgets(),
         check_json_configs(home),
-        check_codex_and_mcpls(home),
+        check_codex_and_mcpls(home, custom_home),
         check_web_research_and_skills(home, REPO),
         check_hooks_live(),
         check_memory_store(home, custom_home),

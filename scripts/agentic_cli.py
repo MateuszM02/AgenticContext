@@ -122,6 +122,67 @@ def cmd_version(args: argparse.Namespace, repo: Path = REPO, home: Path | None =
     return 0
 
 
+def _resolve_upstream(repo: Path, read_git_head_info) -> tuple[str, str]:
+    ok_up, up_out = _git_run(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    if ok_up and "/" in up_out:
+        remote, branch = up_out.split("/", 1)
+        return remote, branch
+    head_info = read_git_head_info(repo)
+    if head_info["branch"] and head_info["branch"] != "detached":
+        return "origin", head_info["branch"]
+    return "origin", "main"
+
+
+def _handle_up_to_date(
+    args: argparse.Namespace,
+    repo: Path,
+    resolved_home: Path,
+    remote: str,
+    branch: str,
+    old_ver: str,
+    head_sha: str,
+    remote_sha: str,
+    ahead: int,
+    dirty: bool,
+    install_flags: list[str],
+    emit: Callable[[str], None],
+    check_install_mismatch,
+) -> int:
+    if ahead > 0 and not args.force:
+        emit(f"No need to update — already on newest version (v{old_ver}, commit {head_sha}; {ahead} unpushed commit(s)).")
+        return 0
+    if args.force and (ahead > 0 or dirty):
+        if args.dry_run:
+            emit(f"dry-run: would reset {repo} to {remote}/{branch} ({remote_sha}) and re-run install.py.")
+            return 0
+        emit(f"update: resetting {repo} to {remote}/{branch} ({remote_sha}) (--force)...")
+        ok_rs, rs_err = _git_run(repo, "reset", "--hard", "FETCH_HEAD")
+        if not ok_rs:
+            emit(f"ERROR: git reset failed: {rs_err}")
+            return 1
+        return _run_install_py(repo, [*install_flags, "--quiet-notes"])
+    mismatch = check_install_mismatch(repo=repo, home=resolved_home)
+    if not args.force and not mismatch:
+        emit(f"No need to update — already on newest version (v{old_ver}, commit {head_sha}).")
+        return 0
+    if args.dry_run:
+        emit(f"dry-run: repo is at v{old_ver} ({head_sha}); would re-run install.py to refresh configs/launchers.")
+        return 0
+    emit(f"update: refreshing install at v{old_ver} ({head_sha})...")
+    return _run_install_py(repo, install_flags)
+
+
+def _print_update_notes(repo: Path, old_ver: str, new_ver: str, head_sha: str, new_sha: str, emit, parse_release_notes) -> None:
+    notes = parse_release_notes(repo / "CHANGELOG.md", old_ver, new_ver)
+    if not notes and head_sha and new_sha and head_sha != new_sha:
+        _, log_txt = _git_run(repo, "log", "--format=%s (%h)", f"{head_sha}..HEAD")
+        notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
+    if notes:
+        emit("What's new:")
+        for item in notes:
+            emit(f"  - {item}")
+
+
 def cmd_update(
     args: argparse.Namespace,
     repo: Path = REPO,
@@ -141,15 +202,7 @@ def cmd_update(
         emit(f"ERROR: Local uncommitted changes found in {repo}. Commit or stash them first, or pass --force to reset.")
         return 1
 
-    remote, branch = "origin", "main"
-    ok_up, up_out = _git_run(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-    if ok_up and "/" in up_out:
-        remote, branch = up_out.split("/", 1)
-    else:
-        head_info = read_git_head_info(repo)
-        if head_info["branch"] and head_info["branch"] != "detached":
-            branch = head_info["branch"]
-
+    remote, branch = _resolve_upstream(repo, read_git_head_info)
     emit(f"update: checking {remote}/{branch} for updates...")
     ok_ft, ft_err = _git_run(repo, "fetch", "--quiet", remote, branch)
     if not ok_ft:
@@ -159,44 +212,18 @@ def cmd_update(
     _, head_sha = _git_run(repo, "rev-parse", "--short", "HEAD")
     _, remote_sha = _git_run(repo, "rev-parse", "--short", "FETCH_HEAD")
     ok_cnt, cnt_out = _git_run(repo, "rev-list", "--left-right", "--count", "HEAD...FETCH_HEAD")
-    ahead, behind = 0, 0
     m = re.match(r"^(\d+)\s+(\d+)$", cnt_out) if ok_cnt else None
-    if m:
-        ahead, behind = int(m.group(1)), int(m.group(2))
+    ahead, behind = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
     old_ver = read_version(repo)
-    install_flags: list[str] = []
-    if args.antigravity_plugin:
-        install_flags.append("--antigravity-plugin")
-    if args.with_git_hook:
-        install_flags.append("--with-git-hook")
-
+    install_flags = [
+        flag for flag, on in (("--antigravity-plugin", args.antigravity_plugin), ("--with-git-hook", args.with_git_hook)) if on
+    ]
     if behind == 0:
-        if ahead > 0 and not args.force:
-            emit(f"No need to update — already on newest version (v{old_ver}, commit {head_sha}; {ahead} unpushed commit(s)).")
-            return 0
-        if args.force and (ahead > 0 or dirty):
-            if args.dry_run:
-                emit(f"dry-run: would reset {repo} to {remote}/{branch} ({remote_sha}) and re-run install.py.")
-                return 0
-            emit(f"update: resetting {repo} to {remote}/{branch} ({remote_sha}) (--force)...")
-            ok_rs, rs_err = _git_run(repo, "reset", "--hard", "FETCH_HEAD")
-            if not ok_rs:
-                emit(f"ERROR: git reset failed: {rs_err}")
-                return 1
-            rc = _run_install_py(repo, [*install_flags, "--quiet-notes"])
-            return rc
-
-        mismatch = check_install_mismatch(repo=repo, home=resolved_home)
-        if not args.force and not mismatch:
-            emit(f"No need to update — already on newest version (v{old_ver}, commit {head_sha}).")
-            return 0
-        if args.dry_run:
-            emit(f"dry-run: repo is at v{old_ver} ({head_sha}); would re-run install.py to refresh configs/launchers.")
-            return 0
-        emit(f"update: refreshing install at v{old_ver} ({head_sha})...")
-        return _run_install_py(repo, install_flags)
-
+        return _handle_up_to_date(
+            args, repo, resolved_home, remote, branch, old_ver, head_sha, remote_sha,
+            ahead, dirty, install_flags, emit, check_install_mismatch,
+        )
     if ahead > 0 and not args.force:
         emit(f"ERROR: Local branch diverged from {remote}/{branch} ({ahead} ahead, {behind} behind). Resolve with git or pass --force.")
         return 1
@@ -223,14 +250,7 @@ def cmd_update(
         emit(f"ERROR: Pulled v{new_ver} ({new_sha}), but install.py exited {rc}.")
         return rc
     emit(f"Updated AgenticContext from v{old_ver} ({head_sha}) to v{new_ver} ({new_sha}).")
-    notes = parse_release_notes(repo / "CHANGELOG.md", old_ver, new_ver)
-    if not notes and head_sha and new_sha and head_sha != new_sha:
-        _, log_txt = _git_run(repo, "log", "--format=%s (%h)", f"{head_sha}..HEAD")
-        notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
-    if notes:
-        emit("What's new:")
-        for item in notes:
-            emit(f"  - {item}")
+    _print_update_notes(repo, old_ver, new_ver, head_sha, new_sha, emit, parse_release_notes)
     return 0
 
 

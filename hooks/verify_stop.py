@@ -9,9 +9,13 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
+
+HOOKS_DIR = Path(__file__).resolve().parent
+if str(HOOKS_DIR) not in sys.path:
+    sys.path.insert(0, str(HOOKS_DIR))
+from _hook_io import atomic_write_json, is_temp_dir as _is_temp_dir, state_path  # noqa: E402
 
 SOURCE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".go", ".sh", ".ps1"}
 SENTINEL_WINDOW_S = 60
@@ -19,15 +23,7 @@ MAX_BLOCKS_IN_WINDOW = 2
 
 
 def _sentinel_path() -> Path:
-    override = os.environ.get("AGENTIC_VERIFY_SENTINEL_FILE", "").strip()
-    if override:
-        return Path(override)
-    state_root = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")) / "agentic-context"
-    try:
-        state_root.mkdir(parents=True, exist_ok=True)
-        return state_root / "verify-stop-state.json"
-    except OSError:
-        return Path(tempfile.gettempdir()) / "agentic-verify-stop-state.json"
+    return state_path("verify-stop-state.json", "AGENTIC_VERIFY_SENTINEL_FILE", "agentic-verify-stop-state.json")
 
 
 def _load_sentinel() -> dict[str, list[float]]:
@@ -52,29 +48,9 @@ def _record_block(key: str) -> None:
     hits.append(now)
     data[key] = hits[-5:]
     try:
-        sp = _sentinel_path()
-        sp.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=sp.parent, prefix=".vs-", delete=False) as tf:
-            json.dump(data, tf)
-            tmp_name = tf.name
-        os.replace(tmp_name, sp)
+        atomic_write_json(_sentinel_path(), data, prefix=".vs-")
     except OSError:
         pass
-
-
-def _is_temp_dir(path_str: str) -> bool:
-    if not path_str:
-        return True
-    try:
-        resolved = os.path.normcase(os.path.realpath(path_str))
-        temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
-    except OSError:
-        return True
-    for prefix in (temp_root, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"):
-        norm = prefix.rstrip("/\\")
-        if resolved == norm or resolved.startswith(norm + os.sep):
-            return True
-    return False
 
 
 def _has_dirty_source_files(root: Path) -> bool:

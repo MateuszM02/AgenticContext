@@ -25,7 +25,7 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from agentic import common, guard, memory, plugin, security, yaml_frontmatter  # noqa: E402
+from agentic import common, memory, plugin, security, yaml_frontmatter  # noqa: E402
 from agentic.installer import config as inst_config  # noqa: E402
 from agentic.installer import extract_tar_binary  # noqa: E402
 from agentic.memory import paths as mem_paths  # noqa: E402

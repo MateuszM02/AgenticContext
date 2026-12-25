@@ -276,6 +276,119 @@ def test_uninstaller_cli_and_flags() -> None:
         assert r3.returncode == 0 and "Uninstalling AgenticContext" in r3.stdout, f"{r3.stdout}\n{r3.stderr}"
 
 
+def test_wave_regressions_and_features() -> None:
+    sys.path.insert(0, str(REPO))
+    from agentic import budget, common, tools_mgr
+    from agentic.installer import config as inst_config
+    from agentic.installer import deps as inst_deps
+    from agentic.installer import ecosystem as inst_eco
+    from agentic.installer import uninstall as inst_un
+    import scripts.doctor as doctor_mod
+
+    # 1. UTF-8 BOM read_json support
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        bom_file = tmp / "bom.json"
+        bom_file.write_bytes(b'\xef\xbb\xbf{"ok": true}\n')
+        assert common.read_json(bom_file) == {"ok": True}
+
+        # 2. Codex TOML Windows backslash escaping + non-MCP section preservation
+        codex_toml = tmp / "config.toml"
+        codex_toml.write_text('model = "gpt-5"\n\n[user_custom]\nflag = true\n\n[mcp_servers.user_srv]\ncommand = "echo"\n', encoding="utf-8")
+        snap = inst_config._snapshot_codex_user_mcps(codex_toml)
+        assert 'model = "gpt-5"' in snap and "[user_custom]" in snap and "[mcp_servers.user_srv]" in snap, snap
+        inst_eco._upsert_codex_mcp_block(codex_toml, {"mcpls": {"command": r"C:\Users\me\mcpls.exe", "args": ["--config", r"C:\cfg\mcpls.toml"], "env": {"PATH": r"C:\Windows\System32"}}})
+        cx_txt = codex_toml.read_text(encoding="utf-8")
+        assert doctor_mod._validate_toml_text(cx_txt) is None, cx_txt
+        assert r"C:\\Users\\me\\mcpls.exe" in cx_txt
+
+        # 3. uninstall --keep-tools keeps web-research-venv and launcher
+        home = tmp / "home"
+        bin_dir = home / ".local" / "bin"
+        wr_venv = home / ".local" / "share" / "agentic-context" / "web-research-venv"
+        comp_dir = home / ".local" / "share" / "agentic-context" / "completions"
+        bin_dir.mkdir(parents=True)
+        wr_venv.mkdir(parents=True)
+        comp_dir.mkdir(parents=True)
+        (bin_dir / "web-research").write_text("#!/bin/sh\n", encoding="utf-8")
+        (bin_dir / "agentic-context").write_text("#!/bin/sh\n", encoding="utf-8")
+        (wr_venv / "marker").write_text("ok", encoding="utf-8")
+        inst_un.clean_completions(home)
+        inst_un.clean_bins_and_caches(home, {"bin_files": ["web-research", "agentic-context"]}, keep_tools=True)
+        assert (wr_venv / "marker").is_file() and (bin_dir / "web-research").is_file()
+        assert not comp_dir.exists() and not (bin_dir / "agentic-context").exists()
+
+        # 4. update_deps.py tracks all 5 tools from deps.json
+        import scripts.update_deps as ud_mod
+        assert set(ud_mod.TOOLS.keys()) == {"rtk", "trivy", "opengrep", "mcpls", "codebase-memory-mcp"}
+
+        # 5. deps.py linux_asset() coverage
+        assert inst_deps.linux_asset("mcpls", "v0.11.0", "x86_64") == "mcpls-x86_64-unknown-linux-gnu.tar.gz"
+        assert inst_deps.linux_asset("codebase-memory-mcp", "v0.13.0", "aarch64") == "codebase-memory-mcp-linux-arm64.tar.gz"
+        assert inst_deps.linux_asset("opengrep", "v1.33.1", "x86_64") == "opengrep_manylinux_x86"
+        assert inst_deps.linux_asset("opengrep", "v2.0.0", "aarch64") == "opengrep_linux_aarch64"
+
+        # 6. tools_mgr list/enable/disable roundtrip on temp home
+        pdir = home / ".gemini" / "config" / "plugins" / "cbm"
+        pdir.mkdir(parents=True)
+        (pdir / "plugin.json").write_text('{"name":"cbm","disabled":true}\n', encoding="utf-8")
+        (home / ".gemini" / "config" / "mcp_config.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
+        res_en = tools_mgr.set_tool_state("cbm", True, home)
+        assert res_en["enabled"] is True and json.loads((pdir / "plugin.json").read_text())["disabled"] is False
+        res_dis = tools_mgr.set_tool_state("cbm", False, home)
+        assert res_dis["enabled"] is False and json.loads((pdir / "plugin.json").read_text())["disabled"] is True
+        tools_mgr.set_tool_state("mcpls", True, home, agent="agy")
+        assert "mcpls" in json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
+        tools_mgr.set_tool_state("mcpls", False, home, agent="agy")
+        assert "mcpls" not in json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
+
+        # 7. budget report structure
+        rep = budget.compute_budget(home, repo=REPO, run_bench=False)
+        assert set(rep["agents"].keys()) == {"claude", "antigravity", "codex", "copilot", "cursor"}
+        assert "AgenticContext startup token budget" in budget.format_budget(rep)
+
+        # 8. doctor TOML check catches unescaped Windows backslash
+        assert doctor_mod._validate_toml_text(r'command = "C:\Users\me\x.exe"') is not None
+        assert doctor_mod._validate_toml_text('[permissions.rulesync.filesystem.":workspace_roots"]\n') is None
+
+        # 9. scan.py offline Trivy fallback via mock trivy + opengrep
+        mock_bin = tmp / "mockbin"
+        mock_bin.mkdir()
+        trivy_m = mock_bin / "trivy"
+        trivy_m.write_text(
+            "#!/usr/bin/env python3\nimport sys\n"
+            "if '--skip-db-update' in sys.argv: sys.exit(0)\n"
+            "sys.stderr.write('FATAL DB error: failed to download vulnerability DB: 403 Forbidden\\n')\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        trivy_m.chmod(0o755)
+        og_m = mock_bin / "opengrep"
+        og_m.write_text("#!/usr/bin/env python3\nimport sys; sys.exit(0)\n", encoding="utf-8")
+        og_m.chmod(0o755)
+        fake_rules = tmp / "rules"
+        (fake_rules / "python").mkdir(parents=True)
+        rs = subprocess.run(
+            [sys.executable, "-I", str(REPO / "scripts" / "scan.py"), str(tmp)],
+            env={**os.environ, "PATH": f"{mock_bin}{os.pathsep}{os.environ['PATH']}", "OPENGREP_RULES_DIR": str(fake_rules)},
+            capture_output=True, text=True, timeout=10,
+        )
+        assert rs.returncode == 0 and "--skip-db-update" in rs.stdout, f"{rs.stdout}\n{rs.stderr}"
+
+        # 10. web_research SSRF guard rejects loopback
+        import scripts.web_research as wr_mod
+        assert wr_mod._is_disallowed_ip("127.0.0.1") is True
+        assert wr_mod._is_disallowed_ip("169.254.169.254") is True
+        assert wr_mod._is_disallowed_ip("93.184.216.34") is False
+
+        # 11. Completions have valid syntax and no stale memory kinds
+        for cf in ("_agentic-context", "agentic-context.bash", "agentic-context-completer.ps1"):
+            txt = (REPO / "completions" / cf).read_text(encoding="utf-8")
+            assert "gotcha" not in txt and "architecture" not in txt and "pitfall" in txt, cf
+        assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
+        assert subprocess.run(["bash", "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
+
+
 if __name__ == "__main__":
     test_hook_adapter()
     test_audit_layout()
@@ -283,4 +396,5 @@ if __name__ == "__main__":
     test_web_research_cli_help()
     test_uninstaller_cli_and_flags()
     test_five_agent_install_uninstall_roundtrip()
-    print("PASS: test_ecosystem (hook_adapter, audit_layout, upgrade_loop, web_research, uninstaller, 5-agent roundtrip)")
+    test_wave_regressions_and_features()
+    print("PASS: test_ecosystem (hook_adapter, audit_layout, upgrade_loop, web_research, uninstaller, 5-agent roundtrip, wave_regressions)")

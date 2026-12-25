@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -258,8 +259,6 @@ def clean_rules_and_skills(home: Path) -> None:
     mcpls_cfg = home / ".config" / "mcpls" / "mcpls.toml"
     if mcpls_cfg.is_file():
         try:
-            import re
-
             txt = mcpls_cfg.read_text(encoding="utf-8", errors="replace")
             if not re.search(r"(?m)^#\s*user-managed\s*$", txt):
                 mcpls_cfg.unlink()

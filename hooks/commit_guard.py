@@ -11,6 +11,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+HOOKS_DIR = Path(__file__).resolve().parent
+if str(HOOKS_DIR) not in sys.path:
+    sys.path.insert(0, str(HOOKS_DIR))
+from _hook_io import git_run as _git_run_io, read_stdin_json  # noqa: E402
+
 _COMMIT_RE = re.compile(r"\bgit\b(?:\s+-[cC]\s+\S+)*\s+commit\b")
 _GIT_C_RE = re.compile(r'\bgit\b\s+-C\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
 _RULE_RE = re.compile(
@@ -52,14 +57,7 @@ def _emit(decision: str, reason: str, is_agy: bool) -> None:
 
 
 def _git(repo: Path, *args: str, text: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=text,
-        encoding="utf-8" if text else None,
-        errors="replace" if text else None,
-        timeout=8,
-    )
+    return _git_run_io(repo, *args, timeout=8, text=text)
 
 
 def _git_cwd(part: str, default_cwd: str) -> Path:
@@ -305,8 +303,7 @@ def check_payload(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
 
 def main() -> None:
     global _IS_AGY
-    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
-    d = json.loads(raw) if raw else {}
+    d = read_stdin_json()
     is_agy = "toolCall" in d
     _IS_AGY = is_agy
     if is_agy:

@@ -11,7 +11,7 @@ import venv
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import mcp_servers_of, read_json, write_json, write_lf
+from agentic.common import mcp_servers_of, read_json, strip_managed_block, upsert_managed_block, write_json, write_lf
 
 _CODEX_MCP_START = "# >>> AgenticContext MCP >>>"
 _CODEX_MCP_END = "# <<< AgenticContext MCP <<<"
@@ -257,7 +257,7 @@ def ensure_antigravity_disabled_plugins(home: Path, bin_dir: Path, run_network: 
 
 def _upsert_codex_mcp_block(codex_toml: Path, servers: dict[str, dict]) -> None:
     codex_toml.parent.mkdir(parents=True, exist_ok=True)
-    lines = [_CODEX_MCP_START]
+    lines: list[str] = []
     for name, spec in servers.items():
         lines.append(f"[mcp_servers.{name}]")
         lines.append(f"command = {_toml_str(spec['command'])}")
@@ -269,29 +269,11 @@ def _upsert_codex_mcp_block(codex_toml: Path, servers: dict[str, dict]) -> None:
             for ek, ev in env.items():
                 lines.append(f"{ek} = {_toml_str(str(ev))}")
         lines.append("")
-    lines.append(_CODEX_MCP_END)
-    block = "\n".join(lines)
-
-    existing = codex_toml.read_text(encoding="utf-8").replace("\r\n", "\n") if codex_toml.is_file() else ""
-    pat = re.compile(rf"{re.escape(_CODEX_MCP_START)}\n.*?\n{re.escape(_CODEX_MCP_END)}", re.S)
-    if pat.search(existing):
-        updated = pat.sub(lambda _: block, existing, count=1)
-    else:
-        sep = "\n\n" if existing.strip() else ""
-        updated = f"{existing.rstrip()}{sep}{block}\n" if existing.strip() else f"{block}\n"
-    write_lf(codex_toml, updated)
+    upsert_managed_block(codex_toml, "\n".join(lines), start=_CODEX_MCP_START, end=_CODEX_MCP_END)
 
 
 def strip_codex_mcp_block(codex_toml: Path) -> bool:
-    if not codex_toml.is_file():
-        return False
-    text = codex_toml.read_text(encoding="utf-8").replace("\r\n", "\n")
-    pat = re.compile(rf"\n*{re.escape(_CODEX_MCP_START)}\n.*?\n{re.escape(_CODEX_MCP_END)}\n*", re.S)
-    updated = pat.sub("\n", text).strip()
-    if updated == text.strip():
-        return False
-    write_lf(codex_toml, (updated + "\n") if updated else "")
-    return True
+    return strip_managed_block(codex_toml, start=_CODEX_MCP_START, end=_CODEX_MCP_END)
 
 
 def sync_cross_agent_mcps(home: Path, bin_dir: Path) -> None:

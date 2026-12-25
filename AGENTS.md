@@ -1,0 +1,29 @@
+# AgenticContext
+
+Cross-agent source (`rulesync`, hooks, skills, subagents, MCP, shared memory) installed for Claude Code, Google Antigravity (IDE & CLI), GPT Codex, GitHub Copilot, and Cursor.
+
+## Layout
+
+- `agentic/` — modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `budget`, `tools_mgr`, `guard/`, `memory/`, `plugin/`, `installer/`)
+- `hooks/` — `dispatch.py` (unified in-process PreToolUse dispatcher for all 5 agents), `pretool.py` (self-protected standalone guard), `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `memory_commit.py`, `precompact.py`, `git_precommit.py`, `quiet.py`
+- `.rulesync/` — rules (`global.md`, `machine.md`), skills, subagents, `hooks.jsonc`, `mcp.jsonc`, `permissions.jsonc`, `.aiignore`
+- `scripts/` — CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `update_deps.py`, `build_plugin.py`, `build_archive.py`, `sync_chat_prefs.py`) and verification suites
+- `completions/` — zsh, bash, and PowerShell argument completers
+- `memory-engine/memory/upstream/` — vendored upstream `hippo-memory` (do not refactor)
+
+## Verify
+
+```sh
+python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 -I scripts/test_modular.py && python3 -I scripts/test_ecosystem.py && python3 -I scripts/test_ai_text.py && python3 -I scripts/verify_parity.py && python3 -I scripts/verify_improvements.py && python3 -I scripts/verify_7_9.py && python3 -I scripts/verify_10_15.py
+```
+
+Also run `python3 -I scripts/doctor.py` and `python3 -I scripts/build_plugin.py --out /tmp/ac-plug --validate && rm -rf /tmp/ac-plug`.
+
+## Rules & Pitfalls
+
+- **Frozen tests**: Do not edit `hooks/test_hooks.py`, `scripts/verify_parity.py`, `scripts/verify_improvements.py`, `scripts/verify_7_9.py`, or `scripts/verify_10_15.py`.
+- **Self-protection**: `hooks/pretool.py` and `agentic/guard/*.py` are protected by live `PreToolUse` (`AGENTIC_ALLOW_SELF_EDIT=1` required from the host; never bypass a deny).
+- **Python 3.9 compatibility**: `scripts/` and `.rulesync/skills/*/scripts/*.py` run on macOS `/usr/bin/python3` (3.9); use `from __future__ import annotations`, no backslashes in f-string expressions, and guard 3.10+ stdlib imports (`tomllib`).
+- **Release parity**: Keep `VERSION`, `agentic/plugin/builder.py` plugin manifest version, and `CHANGELOG.md` in sync.
+- **No bytecode in skills**: Run skill scripts with `python3 -B` so `skillspector` stays free of `SC8`/`SC9` warnings.
+- **Windows defaults**: Preserve BOM-free UTF-8 writes in `install.ps1` and `read_json(..., encoding="utf-8-sig")`.

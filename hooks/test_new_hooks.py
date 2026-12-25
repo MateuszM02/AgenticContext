@@ -324,10 +324,71 @@ def test_session_start_optional_tools() -> None:
         assert r_off == {}, r_off
 
 
+def test_dispatch_and_session_start_targets() -> None:
+    tmp = tempfile.gettempdir()
+    cases = (
+        ("agy", {"toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf ~"}}, "cwd": tmp},
+         {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}, "cwd": tmp},
+         lambda d: d.get("decision")),
+        ("claude", {"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}, "cwd": tmp},
+         {"tool_name": "Bash", "tool_input": {"command": "git status"}, "cwd": tmp},
+         lambda d: d.get("hookSpecificOutput", {}).get("permissionDecision")),
+        ("codex", {"tool_name": "shell", "tool_input": {"command": "rm -rf ~"}, "cwd": tmp},
+         {"tool_name": "shell", "tool_input": {"command": "git status"}, "cwd": tmp},
+         lambda d: d.get("hookSpecificOutput", {}).get("permissionDecision")),
+        ("copilot", {"toolName": "run_in_terminal", "toolArgs": json.dumps({"command": "rm -rf ~"}), "cwd": tmp},
+         {"toolName": "run_in_terminal", "toolArgs": json.dumps({"command": "git status"}), "cwd": tmp},
+         lambda d: d.get("permissionDecision")),
+        ("cursor", {"command": "rm -rf ~", "cwd": tmp},
+         {"command": "git status", "cwd": tmp},
+         lambda d: d.get("permission")),
+    )
+    for tgt, deny_ev, allow_ev, getter in cases:
+        rd = _run_hook("dispatch.py", deny_ev, args=("--target", tgt, "--event", "pre"))
+        ra = _run_hook("dispatch.py", allow_ev, args=("--target", tgt, "--event", "pre"))
+        assert getter(rd) == "deny", (tgt, rd)
+        assert getter(ra) in ("allow", None), (tgt, ra)
+
+    # agy_guard deny through dispatch.py
+    rag = _run_hook(
+        "dispatch.py",
+        {"toolCall": {"name": "run_command", "args": {"CommandLine": "agy --mode default -p hi"}}, "cwd": tmp},
+        args=("--target", "agy", "--event", "pre"),
+    )
+    assert rag.get("decision") == "deny" and "agy-guard:" in rag.get("reason", ""), rag
+
+    # session_start target-aware Codex TOML discovery + INDEX.md fast-path
+    with tempfile.TemporaryDirectory() as d:
+        home = Path(d)
+        cx_agents = home / ".codex" / "agents"
+        cx_agents.mkdir(parents=True)
+        (cx_agents / "helper.toml").write_text('name = "helper"\ndescription = "Fast Codex helper"\n', encoding="utf-8")
+        store = home / "store"
+        (store / "global" / "episodic").mkdir(parents=True)
+        (store / "INDEX.md").write_text(
+            "# AppForge memory index\n\n## Global\n\n"
+            "- [pitfall] Fast index title | global:mem_abc123 | 1 | global/episodic/mem_abc123.md\n",
+            encoding="utf-8",
+        )
+        env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "APPFORGE_MEMORY_DIR": str(store)}
+        res = subprocess.run(
+            [sys.executable, "-I", str(HERE / "session_start.py"), "--format", "claude", "--target", "codex"],
+            input=json.dumps({"cwd": str(home)}).encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=15,
+        )
+        assert res.returncode == 0, res.stderr.decode(errors="replace")
+        txt = res.stdout.decode("utf-8", errors="replace")
+        assert "helper: Fast Codex helper" in txt and "~/.codex/agents" in txt, txt
+        assert "Fast index title" in txt, txt
+
+
 if __name__ == "__main__":
     test_commit_guard()
     test_agy_guard()
     test_verify_stop()
     test_drift_notify()
     test_session_start_optional_tools()
-    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools)")
+    test_dispatch_and_session_start_targets()
+    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools, dispatch_5agent)")

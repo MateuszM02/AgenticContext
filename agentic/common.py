@@ -164,11 +164,11 @@ def deep_merge(base: dict, extra: dict) -> dict:
     return base
 
 
-def upsert_managed_block(path: Path, body: str) -> Path:
+def upsert_managed_block(path: Path, body: str, start: str = BLOCK_START, end: str = BLOCK_END) -> Path:
     """Writes or updates a managed AgenticContext block in a line-based file while preserving user lines."""
-    block = f"{BLOCK_START}\n{body.strip()}\n{BLOCK_END}"
+    block = f"{start}\n{body.strip()}\n{end}"
     existing = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else ""
-    pattern = re.compile(rf"{re.escape(BLOCK_START)}\n.*?\n{re.escape(BLOCK_END)}", re.S)
+    pattern = re.compile(rf"{re.escape(start)}\n.*?\n{re.escape(end)}", re.S)
     if pattern.search(existing):
         updated = pattern.sub(lambda _: block, existing, count=1)
     else:
@@ -180,12 +180,12 @@ def upsert_managed_block(path: Path, body: str) -> Path:
     return path
 
 
-def strip_managed_block(path: Path) -> bool:
+def strip_managed_block(path: Path, start: str = BLOCK_START, end: str = BLOCK_END) -> bool:
     """Removes the managed AgenticContext block from a file if present; returns True when updated."""
     if not path.is_file():
         return False
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    pattern = re.compile(rf"\n?{re.escape(BLOCK_START)}\n.*?\n{re.escape(BLOCK_END)}\n?", re.S)
+    pattern = re.compile(rf"\n?{re.escape(start)}\n.*?\n{re.escape(end)}\n?", re.S)
     updated = pattern.sub("\n", text)
     if updated == text:
         return False

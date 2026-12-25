@@ -13,15 +13,17 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+HOOKS_DIR = Path(__file__).resolve().parent
+if str(HOOKS_DIR) not in sys.path:
+    sys.path.insert(0, str(HOOKS_DIR))
 
+from _hook_io import atomic_write_json, git_run, is_temp_dir as _is_temp_dir_base, state_path  # noqa: E402
 from agentic.memory.paths import resolve_store  # noqa: E402
 from agentic.memory.sync import sync_store  # noqa: E402
 
@@ -35,15 +37,7 @@ REFLECT_REASON = (
 
 _MEMORY_WRITE_CLI_RE = re.compile(r"\bagent-memory\b.*\b(write|update|forget|feedback)\b")
 def _watermark_file() -> Path:
-    override = os.environ.get("AGENTIC_STOP_WATERMARK_FILE", "").strip()
-    if override:
-        return Path(override)
-    state_root = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")) / "agentic-context"
-    try:
-        state_root.mkdir(parents=True, exist_ok=True)
-        return state_root / "stop-watermarks.json"
-    except OSError:
-        return Path(tempfile.gettempdir()) / "agentic-memory-stop-watermarks.json"
+    return state_path("stop-watermarks.json", "AGENTIC_STOP_WATERMARK_FILE", "agentic-memory-stop-watermarks.json")
 
 
 def _already_marked(turn_key: str) -> bool:
@@ -56,11 +50,7 @@ def _already_marked(turn_key: str) -> bool:
         if turn_key in seen:
             return True
         seen = [*seen[-199:], turn_key]
-        wm.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=wm.parent, prefix=".wm-", delete=False) as tf:
-            json.dump({"keys": seen}, tf)
-            tmp_name = tf.name
-        os.replace(tmp_name, wm)
+        atomic_write_json(wm, {"keys": seen}, prefix=".wm-")
         return False
     except Exception:
         return False
@@ -80,17 +70,6 @@ _SUBSTANTIVE_TOOLS = {
     "search_web",
     "call_mcp_tool",
 }
-
-
-def git_run(store: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(store), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=5,
-    )
 
 
 def sync_and_commit_store() -> None:
@@ -114,19 +93,7 @@ def sync_and_commit_store() -> None:
 
 
 def _is_temp_dir(path_str: str) -> bool:
-    if not path_str:
-        return False
-    try:
-        resolved = os.path.normcase(os.path.realpath(path_str))
-        temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
-    except OSError:
-        return False
-    prefixes = [temp_root, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]
-    for prefix in prefixes:
-        norm = prefix.rstrip("/\\")
-        if resolved == norm or resolved.startswith(norm + os.sep):
-            return True
-    return False
+    return _is_temp_dir_base(path_str, empty_is_temp=False)
 
 
 def _read_tail_lines(path: Path, chunk_bytes: int = 131072, max_total_bytes: int = 1048576) -> list[dict]:

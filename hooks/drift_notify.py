@@ -7,22 +7,18 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+HOOKS_DIR = Path(__file__).resolve().parent
+if str(HOOKS_DIR) not in sys.path:
+    sys.path.insert(0, str(HOOKS_DIR))
+from _hook_io import atomic_write_json, is_temp_dir as _is_temp_dir, state_path  # noqa: E402
 
 _SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".pytest_cache"}
 
 
 def _state_file() -> Path:
-    override = os.environ.get("AGENTIC_DRIFT_STATE_FILE", "").strip()
-    if override:
-        return Path(override)
-    state_root = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")) / "agentic-context"
-    try:
-        state_root.mkdir(parents=True, exist_ok=True)
-        return state_root / "drift-notify.json"
-    except OSError:
-        return Path(tempfile.gettempdir()) / "agentic-drift-notify.json"
+    return state_path("drift-notify.json", "AGENTIC_DRIFT_STATE_FILE", "agentic-drift-notify.json")
 
 
 def _already_sent(digest: str) -> bool:
@@ -34,29 +30,10 @@ def _already_sent(digest: str) -> bool:
             seen = []
         if digest in seen:
             return True
-        sf.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=sf.parent, prefix=".dn-", delete=False) as tf:
-            json.dump({"keys": [*seen[-199:], digest]}, tf)
-            tmp_name = tf.name
-        os.replace(tmp_name, sf)
+        atomic_write_json(sf, {"keys": [*seen[-199:], digest]}, prefix=".dn-")
         return False
     except Exception:
         return False
-
-
-def _is_temp_dir(path_str: str) -> bool:
-    if not path_str:
-        return True
-    try:
-        resolved = os.path.normcase(os.path.realpath(path_str))
-        temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
-    except OSError:
-        return True
-    for prefix in (temp_root, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"):
-        norm = prefix.rstrip("/\\")
-        if resolved == norm or resolved.startswith(norm + os.sep):
-            return True
-    return False
 
 
 def _git_head(repo: Path) -> str:

@@ -5,11 +5,10 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import MANIFEST_REL, read_json, write_lf
+from agentic.common import MANIFEST_REL, read_json, strip_managed_block, upsert_managed_block, write_lf
 
 COMPLETION_FILES = {
     "zsh": "_agentic-context",
@@ -134,16 +133,11 @@ def install_completions(home: Path, repo: Path = REPO) -> Path:
     pwsh_comp = comp_dir / COMPLETION_FILES["pwsh"]
     if pwsh_comp.is_file() and (shutil.which("pwsh") or shutil.which("powershell") or (home / ".config" / "powershell").is_dir()):
         q_comp = str(pwsh_comp).replace("'", "''")
-        block = f"{PWSH_COMP_START}\nif (Test-Path -LiteralPath '{q_comp}') {{ . '{q_comp}' }}\n{PWSH_COMP_END}"
-        pattern = re.compile(rf"\n?{re.escape(PWSH_COMP_START)}\n.*?\n{re.escape(PWSH_COMP_END)}\n?", re.S)
+        body = f"if (Test-Path -LiteralPath '{q_comp}') {{ . '{q_comp}' }}"
         for prof in _pwsh_profiles(home):
             if prof.parent.name != "WindowsPowerShell" and not prof.parent.exists() and not shutil.which("pwsh"):
                 continue
-            prof.parent.mkdir(parents=True, exist_ok=True)
-            existing = prof.read_text(encoding="utf-8").replace("\r\n", "\n") if prof.is_file() else ""
-            cleaned = pattern.sub("\n", existing).strip()
-            updated = (f"{cleaned}\n\n{block}\n" if cleaned else f"{block}\n")
-            write_lf(prof, updated)
+            upsert_managed_block(prof, body, start=PWSH_COMP_START, end=PWSH_COMP_END)
     return comp_dir
 
 
@@ -157,16 +151,5 @@ def clean_completions(home: Path) -> None:
         share_dir.rmdir()
     except OSError:
         pass
-    pattern = re.compile(rf"\n?{re.escape(PWSH_COMP_START)}\n.*?\n{re.escape(PWSH_COMP_END)}\n?", re.S)
     for prof in _pwsh_profiles(home):
-        if not prof.is_file():
-            continue
-        text = prof.read_text(encoding="utf-8").replace("\r\n", "\n")
-        updated = pattern.sub("\n", text).lstrip("\n")
-        if updated != text:
-            if updated.strip():
-                if not updated.endswith("\n"):
-                    updated += "\n"
-                write_lf(prof, updated)
-            else:
-                prof.unlink()
+        strip_managed_block(prof, start=PWSH_COMP_START, end=PWSH_COMP_END)

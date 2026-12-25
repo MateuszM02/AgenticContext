@@ -8,6 +8,11 @@ import re
 import sys
 from pathlib import Path
 
+HOOKS_DIR = Path(__file__).resolve().parent
+if str(HOOKS_DIR) not in sys.path:
+    sys.path.insert(0, str(HOOKS_DIR))
+from _hook_io import read_stdin_json  # noqa: E402
+
 CMD_TOOLS = {"run_command", "Bash", "PowerShell"}
 WRITE_TOOLS = {
     "write_file",
@@ -138,8 +143,7 @@ def check_payload(tool: str, ti: dict, cwd: str = ".") -> tuple[str, str] | None
 
 def main() -> None:
     global _IS_AGY
-    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
-    d = json.loads(raw) if raw else {}
+    d = read_stdin_json()
     is_agy = "toolCall" in d
     _IS_AGY = is_agy
     if is_agy:
