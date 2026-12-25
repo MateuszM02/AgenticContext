@@ -84,10 +84,10 @@ def check_json_configs(home: Path) -> dict:
             continue
         checked += 1
         try:
-            data = json.loads(strip_jsonc(p.read_text(encoding="utf-8")))
+            data = json.loads(strip_jsonc(p.read_text(encoding="utf-8-sig")))
             if not isinstance(data, dict):
                 errors.append(f"{rel}: top-level must be JSON object")
-        except ValueError as e:
+        except (OSError, ValueError) as e:
             errors.append(f"{rel}: {e}")
 
     plug_dir = home / ".gemini" / "config" / "plugins" / "agentic-context"

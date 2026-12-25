@@ -17,12 +17,13 @@ $ManifestPath = Join-Path $HOME '.local\state\agentic-context\install-manifest.j
 function Record-SystemPkg([string]$Id) {
     $dir = Split-Path -Parent $ManifestPath
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    $data = if (Test-Path $ManifestPath) { Get-Content $ManifestPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+    $data = if (Test-Path $ManifestPath) { Get-Content $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }
     $pkgs = @()
     if ($data.PSObject.Properties['system_packages'] -and $data.system_packages) { $pkgs = @($data.system_packages) }
     if ($pkgs -notcontains $Id) { $pkgs += $Id }
     $data | Add-Member -NotePropertyName 'system_packages' -NotePropertyValue $pkgs -Force
-    $data | ConvertTo-Json -Depth 5 | Set-Content -Path $ManifestPath -Encoding UTF8
+    $json = ($data | ConvertTo-Json -Depth 5) + "`n"
+    [System.IO.File]::WriteAllText($ManifestPath, $json, [System.Text.UTF8Encoding]::new($false))
 }
 
 function Install-Tool([string]$Cmd, [string]$Id, [scriptblock]$Ok = { $true }) {

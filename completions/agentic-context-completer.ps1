@@ -26,7 +26,7 @@ Register-ArgumentCompleter -Native -CommandName @('agentic-context', 'agentic-co
     if ($prev -eq '--scope') {
         $candidates = @('all', 'global', 'project')
     } elseif ($prev -eq '--kind') {
-        $candidates = @('fact', 'decision', 'gotcha', 'preference', 'convention', 'architecture')
+        $candidates = @('preference', 'lesson', 'decision', 'fact', 'pattern', 'pitfall')
     } elseif ($exeName -eq 'agentic-doctor') {
         $candidates = @('--fix', '--home', '--json', '-h', '--help')
     } elseif ($exeName -eq 'security-scan') {

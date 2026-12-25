@@ -74,8 +74,21 @@ def main():
         sys.exit(2)
 
     print("== Trivy: dependencies, secrets, misconfigurations", flush=True)
-    trivy = subprocess.run(["trivy", "fs", "--quiet", "--scanners", "vuln,secret,misconfig", "--skip-dirs", "node_modules",
-                            "--exit-code", "1", args.path]).returncode
+    trivy_base = ["trivy", "fs", "--quiet", "--scanners", "vuln,secret,misconfig", "--skip-dirs", "node_modules", "--exit-code", "1"]
+    t_proc = subprocess.run([*trivy_base, args.path], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    t_err = (t_proc.stderr or "")
+    t_out = (t_proc.stdout or "")
+    if t_proc.returncode > 1 or (t_proc.returncode != 0 and any(k in t_err.lower() for k in ("db error", "failed to download", "vulnerability db", "403 forbidden"))):
+        if any(k in t_err.lower() for k in ("db error", "failed to download", "vulnerability db", "403 forbidden")):
+            print("note: Trivy DB update unavailable (offline/blocked); retrying with --skip-db-update --offline-scan", flush=True)
+            t_proc = subprocess.run([*trivy_base, "--skip-db-update", "--offline-scan", args.path],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
+            t_out, t_err = (t_proc.stdout or ""), (t_proc.stderr or "")
+    if t_out:
+        print(t_out, end="", flush=True)
+    if t_err:
+        print(t_err, end="", file=sys.stderr, flush=True)
+    trivy = t_proc.returncode
     print("\n== Opengrep: code patterns", flush=True)
     severity = ["--severity=ERROR", "--severity=WARNING"] if args.all else ["--severity=ERROR"]
     opengrep = subprocess.run(["opengrep", "scan", "--quiet", "--text", "--error", "--exclude=node_modules", *severity,

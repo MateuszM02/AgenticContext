@@ -36,11 +36,20 @@ def update_shell_profile(home: Path, env_vars: dict[str, str]) -> Path:
     return upsert_managed_block(profile, "\n".join(lines))
 
 
+def _ps_quote(value: str) -> str:
+    return value.replace("'", "''")
+
+
 def set_user_env(name: str, value: str) -> None:
     """Sets process env var and persists it in Windows User environment variables when on Windows."""
     os.environ[name] = value
     if os.name == "nt":
-        run_cmd("powershell", "-NoProfile", "-Command", f"[Environment]::SetEnvironmentVariable('{name}', '{value}', 'User')")
+        run_cmd(
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"[Environment]::SetEnvironmentVariable('{_ps_quote(name)}', '{_ps_quote(value)}', 'User')",
+        )
 
 
 def user_bin() -> Path:
@@ -48,12 +57,15 @@ def user_bin() -> Path:
     bin_dir = Path.home() / ".local" / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
+        q_bin = _ps_quote(str(bin_dir))
         run_cmd(
             "powershell",
             "-NoProfile",
             "-Command",
-            f"$p=[Environment]::GetEnvironmentVariable('Path','User'); if (($p -split ';') -notcontains '{bin_dir}') "
-            f"{{[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';{bin_dir}'), 'User')}}",
+            f"$p=[Environment]::GetEnvironmentVariable('Path','User'); if (-not $p) {{ $p='' }}; "
+            f"if (($p -split ';') -notcontains '{q_bin}') "
+            f"{{ $n = if ($p) {{ $p.TrimEnd(';') + ';{q_bin}' }} else {{ '{q_bin}' }}; "
+            f"[Environment]::SetEnvironmentVariable('Path', $n, 'User') }}",
         )
     if str(bin_dir) not in os.environ["PATH"].split(os.pathsep):
         os.environ["PATH"] += os.pathsep + str(bin_dir)

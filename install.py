@@ -81,6 +81,8 @@ def main() -> None:
                     help="install Antigravity bundle as ~/.gemini/config/plugins/agentic-context/ without loose IDE duplicates")
     ap.add_argument("--with-git-hook", action="store_true",
                     help="install global git pre-commit hook (~/.config/agentic-context/git-hooks) in ~/.gitconfig")
+    ap.add_argument("--quiet-notes", action="store_true",
+                    help="suppress release-note output (used by agentic-context update)")
     args = ap.parse_args()
     home = (args.home or Path.home()).resolve()
     memory_dir = resolve_install_memory_dir(home, bool(args.home))
@@ -174,14 +176,15 @@ def main() -> None:
             "antigravity_plugin": str(agy_plugin_dir) if agy_plugin_dir else None,
             "git_hooks_dir": str(git_hooks_dir) if git_hooks_dir else None,
         })
-        notes = parse_release_notes(REPO / "CHANGELOG.md", prev_ver, cur_ver)
-        if not notes and prev_ver == cur_ver and prev_sha and git_info["commit"] and prev_sha != git_info["commit"]:
-            log_txt = out("git", "-C", str(REPO), "log", "--format=%s (%h)", f"{prev_sha}..HEAD")
-            notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
-        if notes:
-            print("\nWhat's new:")
-            for item in notes:
-                print(f"  - {item}")
+        if not args.quiet_notes:
+            notes = parse_release_notes(REPO / "CHANGELOG.md", prev_ver, cur_ver)
+            if not notes and prev_ver == cur_ver and prev_sha and git_info["commit"] and prev_sha != git_info["commit"]:
+                log_txt = out("git", "-C", str(REPO), "log", "--format=%s (%h)", f"{prev_sha}..HEAD")
+                notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
+            if notes:
+                print("\nWhat's new:")
+                for item in notes:
+                    print(f"  - {item}")
     print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
     print("Run `agentic-context help` or `agentic-doctor` any time to check health and commands.")
     print("First time on this machine: sign in to agensi via /mcp in Claude Code or MCP settings in Antigravity.")

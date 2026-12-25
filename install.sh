@@ -9,17 +9,37 @@ if [ "$(uname -s)" = "Darwin" ]; then
   done
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -n "${1:-}" ]; then
-  DIR="$1"
-elif [ -d "$SCRIPT_DIR/.git" ]; then
-  DIR="$SCRIPT_DIR"
-else
-  DIR="$HOME/AgenticContext"
+SRC_PATH="${BASH_SOURCE[0]:-$0}"
+SCRIPT_DIR="$(cd "$(dirname "$SRC_PATH")" 2>/dev/null && pwd || pwd)"
+INSTALL_ARGS=()
+DIR=""
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      echo "Usage: bash install.sh [DIR] [--antigravity-plugin] [--with-git-hook] [--home DIR]"
+      exit 0
+      ;;
+    --antigravity-plugin|--with-git-hook)
+      INSTALL_ARGS+=("$arg")
+      ;;
+    -*)
+      INSTALL_ARGS+=("$arg")
+      ;;
+    *)
+      if [ -z "$DIR" ]; then DIR="$arg"; else INSTALL_ARGS+=("$arg"); fi
+      ;;
+  esac
+done
+if [ -z "$DIR" ]; then
+  if [ -d "$SCRIPT_DIR/.git" ]; then
+    DIR="$SCRIPT_DIR"
+  else
+    DIR="$HOME/AgenticContext"
+  fi
 fi
 
 MANIFEST_FILE="$HOME/.local/state/agentic-context/install-manifest.json"
-BREW_PY="$(command -v python3 || true)"
+BREW_PY=""
 
 git_ok() { command -v git >/dev/null 2>&1; }
 gh_ok() { command -v gh >/dev/null 2>&1; }
@@ -31,8 +51,9 @@ node_ok() {
 }
 
 brew_pick_supported() {
-  [ -n "$BREW_PY" ] || { echo "$1"; return 0; }
-  HOMEBREW_NO_ENV_HINTS=1 "$BREW_PY" - "$@" <<'PY'
+  local py_bin="${BREW_PY:-$(command -v python3 || true)}"
+  [ -n "$py_bin" ] || { echo "$1"; return 0; }
+  HOMEBREW_NO_ENV_HINTS=1 "$py_bin" - "$@" <<'PY'
 import json, subprocess, sys
 for cand in sys.argv[1:]:
     try:
@@ -74,7 +95,6 @@ brew_ensure_pkg() {
   local pkg
   pkg="$(brew_pick_supported "$@")" || { echo "No non-deprecated Homebrew formula found among: $*" >&2; exit 1; }
   brew install "$pkg"
-  record_system_pkg "$pkg"
   if [[ "$pkg" == *@* ]]; then
     local prefix
     prefix="$(brew --prefix "$pkg" 2>/dev/null || true)"
@@ -82,6 +102,8 @@ brew_ensure_pkg() {
       [ -d "$prefix/$sub" ] && case ":$PATH:" in *":$prefix/$sub:"*) ;; *) export PATH="$prefix/$sub:$PATH" ;; esac
     done
   fi
+  BREW_PY="$(command -v python3 || true)"
+  record_system_pkg "$pkg"
 }
 
 if [ "$(uname -s)" = "Darwin" ]; then
@@ -110,4 +132,4 @@ else
   gh repo clone MateuszM02/AgenticContext "$DIR"
 fi
 
-python3 -I "$DIR/install.py"
+python3 -I "$DIR/install.py" "${INSTALL_ARGS[@]}"

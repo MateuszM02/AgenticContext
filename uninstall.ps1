@@ -53,7 +53,7 @@ function Confirm-Step([string]$question) {
 $ManifestPath = Join-Path $HOME '.local\state\agentic-context\install-manifest.json'
 $SystemPkgs = @()
 if (Test-Path $ManifestPath) {
-    $data = Get-Content $ManifestPath -Raw | ConvertFrom-Json
+    $data = Get-Content $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($data.PSObject.Properties['system_packages'] -and $data.system_packages) {
         $SystemPkgs = @($data.system_packages)
     }
@@ -70,6 +70,10 @@ if ($KeepTools) {
     Write-Host 'Kept shared CLI tools.'
 }
 
+if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+    Write-Error 'python not found on PATH; cannot run uninstall.py'
+    exit 1
+}
 & python @pyArgs
 if ($LASTEXITCODE -ne 0) { throw "uninstall.py failed with exit code $LASTEXITCODE" }
 

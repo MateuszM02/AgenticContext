@@ -177,7 +177,7 @@ def cmd_update(
             if not ok_rs:
                 emit(f"ERROR: git reset failed: {rs_err}")
                 return 1
-            rc = _run_install_py(repo, install_flags)
+            rc = _run_install_py(repo, [*install_flags, "--quiet-notes"])
             return rc
 
         mismatch = check_install_mismatch(repo=repo, home=resolved_home)
@@ -211,7 +211,7 @@ def cmd_update(
 
     new_ver = read_version(repo)
     _, new_sha = _git_run(repo, "rev-parse", "--short", "HEAD")
-    rc = _run_install_py(repo, install_flags)
+    rc = _run_install_py(repo, [*install_flags, "--quiet-notes"])
     if rc != 0:
         emit(f"ERROR: Pulled v{new_ver} ({new_sha}), but install.py exited {rc}.")
         return rc

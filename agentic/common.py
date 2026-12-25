@@ -124,7 +124,7 @@ def read_json(path: Path) -> dict:
     """Reads a JSON or JSONC file as a top-level dict, or returns {} if absent or empty."""
     if not path.exists():
         return {}
-    stripped = strip_jsonc(path.read_text(encoding="utf-8"))
+    stripped = strip_jsonc(path.read_text(encoding="utf-8-sig"))
     if not stripped.strip():
         return {}
     try:

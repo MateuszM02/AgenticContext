@@ -126,7 +126,8 @@ def install_completions(home: Path, repo: Path = REPO) -> Path:
 
     pwsh_comp = comp_dir / COMPLETION_FILES["pwsh"]
     if pwsh_comp.is_file() and (shutil.which("pwsh") or shutil.which("powershell") or (home / ".config" / "powershell").is_dir()):
-        block = f"{PWSH_COMP_START}\nif (Test-Path -LiteralPath '{pwsh_comp}') {{ . '{pwsh_comp}' }}\n{PWSH_COMP_END}"
+        q_comp = str(pwsh_comp).replace("'", "''")
+        block = f"{PWSH_COMP_START}\nif (Test-Path -LiteralPath '{q_comp}') {{ . '{q_comp}' }}\n{PWSH_COMP_END}"
         pattern = re.compile(rf"\n?{re.escape(PWSH_COMP_START)}\n.*?\n{re.escape(PWSH_COMP_END)}\n?", re.S)
         for prof in _pwsh_profiles(home):
             if prof.parent.name != "WindowsPowerShell" and not prof.parent.exists() and not shutil.which("pwsh"):
@@ -142,8 +143,13 @@ def install_completions(home: Path, repo: Path = REPO) -> Path:
 def clean_completions(home: Path) -> None:
     """Removes installed AgenticContext completion files and PowerShell profile blocks."""
     share_dir = home / ".local" / "share" / "agentic-context"
-    if share_dir.exists():
-        shutil.rmtree(share_dir, ignore_errors=True)
+    comp_dir = share_dir / "completions"
+    if comp_dir.exists():
+        shutil.rmtree(comp_dir, ignore_errors=True)
+    try:
+        share_dir.rmdir()
+    except OSError:
+        pass
     pattern = re.compile(rf"\n?{re.escape(PWSH_COMP_START)}\n.*?\n{re.escape(PWSH_COMP_END)}\n?", re.S)
     for prof in _pwsh_profiles(home):
         if not prof.is_file():

@@ -271,7 +271,7 @@ def clean_rules_and_skills(home: Path) -> None:
 def clean_env(home: Path, manifest: dict) -> None:
     """Reverts AgenticContext env vars / PATH entries from shell profiles or Windows user env."""
     if os.name == "nt":
-        bin_dir = str(home / ".local" / "bin")
+        bin_dir = str(home / ".local" / "bin").replace("'", "''")
         ps_lines = [f"[Environment]::SetEnvironmentVariable('{k}', $null, 'User')" for k in ENV_KEYS]
         ps_lines.append(
             f"$p=[Environment]::GetEnvironmentVariable('Path','User'); "
@@ -296,13 +296,15 @@ def clean_bins_and_caches(home: Path, manifest: dict, keep_tools: bool) -> None:
     bin_dir = home / ".local" / "bin"
     candidates: set[str] = set()
     for name in LAUNCHER_NAMES:
+        if keep_tools and name == "web-research":
+            continue
         candidates.update((name, f"{name}.cmd"))
     if not keep_tools:
         for name in TOOL_NAMES:
             candidates.update((name, f"{name}.exe"))
     for name in manifest.get("bin_files", []):
         if isinstance(name, str) and Path(name).name == name:
-            if keep_tools and Path(name).stem in TOOL_NAMES:
+            if keep_tools and (Path(name).stem in TOOL_NAMES or Path(name).stem == "web-research"):
                 continue
             candidates.add(name)
     for name in candidates:
@@ -346,7 +348,11 @@ def clean_claude_plugins(manifest: dict) -> None:
     if not shutil.which("claude"):
         return
     extra = json.loads((REPO / "claude" / "settings.json").read_text(encoding="utf-8"))
-    targets = manifest.get("claude_plugins") or [p for p, on in extra.get("enabledPlugins", {}).items() if on]
+    targets = (
+        manifest["claude_plugins"]
+        if "claude_plugins" in manifest
+        else [p for p, on in extra.get("enabledPlugins", {}).items() if on]
+    )
     if not targets:
         return
     installed = out_cmd("claude", "plugin", "list")
@@ -367,8 +373,8 @@ def clean_optional_clis(manifest: dict, keep_tools: bool) -> None:
 
 
 def clean_repo_pycache() -> None:
-    """Removes __pycache__ directories inside AgenticContext source folders."""
-    for sub in ("agentic", "hooks", "scripts"):
+    """Removes __pycache__ directories inside AgenticContext source and skill folders."""
+    for sub in ("agentic", "hooks", "scripts", ".rulesync/skills"):
         root = REPO / sub
         if not root.is_dir():
             continue

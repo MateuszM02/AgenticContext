@@ -270,10 +270,15 @@ def _check_shell_lint(repo: Path, staged: set[str]) -> str | None:
     return None
 
 
+_IS_AGY = False
+
+
 def main() -> None:
+    global _IS_AGY
     raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
     d = json.loads(raw) if raw else {}
     is_agy = "toolCall" in d
+    _IS_AGY = is_agy
     if is_agy:
         tc = d.get("toolCall") or {}
         tool, ti = tc.get("name", ""), tc.get("args") or {}
@@ -319,5 +324,5 @@ if __name__ == "__main__":
         raise
     except Exception:
         # Non-security lint hook fails open so unexpected errors never wedge commits.
-        print("{}")
+        print('{"decision":"allow"}' if _IS_AGY else "{}")
         sys.exit(0)

@@ -115,10 +115,15 @@ def _run_layout_audit(root: Path) -> dict[str, object]:
 
 
 def _run_test_cmd(root: Path, cmd: str) -> dict[str, object]:
+    import shlex
+
     t0 = time.perf_counter()
+    use_shell = any(op in cmd for op in ("&&", "||", "|", ";", ">", "<", "$(", "`"))
     try:
         res = subprocess.run(
-            cmd, shell=True, cwd=str(root),
+            cmd if use_shell else shlex.split(cmd),
+            shell=use_shell,
+            cwd=str(root),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
         )
     except subprocess.TimeoutExpired:

@@ -14,7 +14,7 @@ _agentic_memory_complete() {
   case "$prev" in
     --store) COMPREPLY=( $(compgen -d -- "$cur") ); return 0 ;;
     --scope) COMPREPLY=( $(compgen -W "all global project" -- "$cur") ); return 0 ;;
-    --kind) COMPREPLY=( $(compgen -W "fact decision gotcha preference convention architecture" -- "$cur") ); return 0 ;;
+    --kind) COMPREPLY=( $(compgen -W "preference lesson decision fact pattern pitfall" -- "$cur") ); return 0 ;;
     --pinned) COMPREPLY=( $(compgen -W "true false" -- "$cur") ); return 0 ;;
   esac
 

@@ -32,6 +32,8 @@ TOOLS = {  # name: (repo, Windows asset, with {v} for the version)
     "rtk": ("rtk-ai/rtk", "rtk-oss-x86_64-pc-windows-msvc.zip"),
     "trivy": ("aquasecurity/trivy", "trivy_{v}_windows-64bit.zip"),
     "opengrep": ("opengrep/opengrep", "opengrep_windows_x86.exe"),
+    "mcpls": ("bug-ops/mcpls", "mcpls-x86_64-pc-windows-msvc.zip"),
+    "codebase-memory-mcp": ("DeusData/codebase-memory-mcp", "codebase-memory-mcp-windows-amd64.zip"),
 }
 RULES_REPO, RULE_DIRS = "opengrep/opengrep-rules", ["bash", "dockerfile", "javascript", "python", "typescript"]
 
@@ -211,6 +213,9 @@ def main():
             tools[name], f = fetch_tool(name, pin["tag"] if args.keep and pin else None, d, pin)
             if f:
                 files[name] = f
+        for name, pin in current.get("tools", {}).items():
+            if name not in tools:
+                tools[name] = pin
         pin = current.get("opengrep_rules")
         rules, rules_zip = fetch_rules(pin["commit"] if args.keep and pin else None, d, pin)
         try:

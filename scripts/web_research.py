@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
+import socket
 import sys
 import time
 import warnings
@@ -17,6 +19,7 @@ warnings.filterwarnings("ignore", message=".*SOCKS support.*")
 __version__ = "1.0.0"
 CACHE_DIR = Path.home() / ".cache" / "agentic-context" / "web-research"
 CACHE_TTL_S = 3600
+MAX_HTML_BYTES = 5 * 1024 * 1024
 DEFAULT_UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -136,10 +139,38 @@ def _extract_html(html: str, url: str, fmt: str, max_chars: int, trafilatura) ->
     }
 
 
-def _fetch_one(url: str, fmt: str, max_chars: int, timeout: int, use_cache: bool, trafilatura) -> dict:
+def _is_disallowed_ip(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return True
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+
+
+def _check_public_host(url: str) -> str | None:
+    parsed = urlparse(url)
+    host = parsed.hostname
+    if not host:
+        return "missing hostname"
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        return f"could not resolve host {host!r}: {e}"
+    for info in infos:
+        ip_str = info[4][0]
+        if _is_disallowed_ip(ip_str):
+            return f"refusing private/loopback/link-local address {ip_str} for {host!r} (pass --allow-private to override)"
+    return None
+
+
+def _fetch_one(url: str, fmt: str, max_chars: int, timeout: int, use_cache: bool, trafilatura, allow_private: bool = False) -> dict:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         return {"url": url, "error": f"unsupported URL scheme: {parsed.scheme!r}"}
+    if not allow_private:
+        err = _check_public_host(url)
+        if err:
+            return {"url": url, "error": err}
     key = f"{url}|{fmt}|{max_chars}"
     if use_cache:
         cached = _cache_get(key)
@@ -151,11 +182,14 @@ def _fetch_one(url: str, fmt: str, max_chars: int, timeout: int, use_cache: bool
         cfg = use_config()
         cfg.set("DEFAULT", "DOWNLOAD_TIMEOUT", str(timeout))
         cfg.set("DEFAULT", "USER_AGENTS", DEFAULT_UA)
+        cfg.set("DEFAULT", "MAX_FILE_SIZE", str(MAX_HTML_BYTES))
         html = trafilatura.fetch_url(url, config=cfg)
     except Exception:
         html = trafilatura.fetch_url(url)
     if not html:
         return {"url": url, "error": "failed to download page (blocked, timeout, or empty response)"}
+    if len(html.encode("utf-8", errors="replace")) > MAX_HTML_BYTES:
+        return {"url": url, "error": f"response exceeds {MAX_HTML_BYTES} byte limit"}
     rec = _extract_html(html, url, fmt, max_chars, trafilatura)
     if use_cache and rec.get("text"):
         _cache_put(key, rec)
@@ -209,11 +243,16 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         p = Path(args.html_file)
         if not p.is_file():
             sys.exit(f"web-research: file not found: {p}")
+        if p.stat().st_size > MAX_HTML_BYTES:
+            sys.exit(f"web-research: HTML file exceeds {MAX_HTML_BYTES} byte limit")
         html = p.read_text(encoding="utf-8", errors="replace")
         url = args.urls[0] if args.urls else f"file://{p.resolve().as_posix()}"
         records.append(_extract_html(html, url, args.format, args.max_chars, trafilatura))
     elif args.stdin:
-        html = sys.stdin.read()
+        raw = sys.stdin.buffer.read(MAX_HTML_BYTES + 1)
+        if len(raw) > MAX_HTML_BYTES:
+            sys.exit(f"web-research: stdin HTML exceeds {MAX_HTML_BYTES} byte limit")
+        html = raw.decode("utf-8", errors="replace")
         url = args.urls[0] if args.urls else ""
         records.append(_extract_html(html, url, args.format, args.max_chars, trafilatura))
     else:
@@ -222,7 +261,16 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         ordered: dict[str, dict] = {}
         with ThreadPoolExecutor(max_workers=min(4, len(args.urls))) as pool:
             futs = {
-                pool.submit(_fetch_one, u, args.format, args.max_chars, args.timeout, not args.no_cache, trafilatura): u
+                pool.submit(
+                    _fetch_one,
+                    u,
+                    args.format,
+                    args.max_chars,
+                    args.timeout,
+                    not args.no_cache,
+                    trafilatura,
+                    args.allow_private,
+                ): u
                 for u in args.urls
             }
             for fut in as_completed(futs):
@@ -259,6 +307,7 @@ def main() -> int:
     sp_f.add_argument("--format", choices=("text", "markdown", "json"), default="text", help="Output format.")
     sp_f.add_argument("--timeout", type=int, default=15, help="Per-URL timeout in seconds (default: 15).")
     sp_f.add_argument("--no-cache", action="store_true", help="Bypass 1-hour local extraction cache.")
+    sp_f.add_argument("--allow-private", action="store_true", help="Allow fetching loopback/private/link-local IPs.")
     sp_f.add_argument("--html-file", help="Extract offline from a local HTML file.")
     sp_f.add_argument("--stdin", action="store_true", help="Extract offline from HTML on stdin.")
     sp_f.set_defaults(func=cmd_fetch)

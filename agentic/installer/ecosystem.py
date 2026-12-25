@@ -1,11 +1,11 @@
 """Cross-agent ecosystem packaging: mcpls config, web-research venv, optional CLIs, disabled AGY plugins, and MCP sync."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import venv
 from pathlib import Path
@@ -22,6 +22,10 @@ _MARKETPLACE_PLUGINS = (
     ("chrome-devtools-plugin", "Chrome DevTools"),
     ("github", "GitHub"),
 )
+
+
+def _toml_str(val: str) -> str:
+    return json.dumps(val, ensure_ascii=False)
 
 
 def _bin_exe(bin_dir: Path, name: str) -> str:
@@ -51,7 +55,7 @@ def ensure_mcpls_config(home: Path, bin_dir: Path) -> Path:
         'position_encodings = ["utf-8", "utf-16"]\n\n'
         "[[lsp_servers]]\n"
         'language_id = "python"\n'
-        f'command = "{pyright}"\n'
+        f"command = {_toml_str(pyright)}\n"
         'args = ["--stdio"]\n'
         'file_patterns = ["**/*.py", "**/*.pyi"]\n'
         "timeout_seconds = 30\n\n"
@@ -59,7 +63,7 @@ def ensure_mcpls_config(home: Path, bin_dir: Path) -> Path:
         'project_markers = ["pyproject.toml", "uv.lock", "requirements.txt", "setup.py"]\n\n'
         "[[lsp_servers]]\n"
         'language_id = "typescript"\n'
-        f'command = "{tsls}"\n'
+        f"command = {_toml_str(tsls)}\n"
         'args = ["--stdio"]\n'
         'file_patterns = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"]\n'
         "timeout_seconds = 30\n\n"
@@ -115,7 +119,7 @@ def ensure_web_research(home: Path, bin_dir: Path) -> str | None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         target = bin_dir / "web-research.cmd"
-        write_lf(target, f'@echo off\r\n"{vpy}" -I "{script}" %*\r\n')
+        target.write_bytes(f'@echo off\r\n"{vpy}" -I "{script}" %*\r\n'.encode("utf-8"))
         return target.name
     target = bin_dir / "web-research"
     write_lf(target, f'#!/bin/sh\nexec "{vpy.as_posix()}" -I "{script}" "$@"\n')
@@ -256,14 +260,14 @@ def _upsert_codex_mcp_block(codex_toml: Path, servers: dict[str, dict]) -> None:
     lines = [_CODEX_MCP_START]
     for name, spec in servers.items():
         lines.append(f"[mcp_servers.{name}]")
-        lines.append(f'command = "{spec["command"]}"')
-        args_str = ", ".join(f'"{a}"' for a in spec.get("args", []))
+        lines.append(f"command = {_toml_str(spec['command'])}")
+        args_str = ", ".join(_toml_str(a) for a in spec.get("args", []))
         lines.append(f"args = [{args_str}]")
         env = spec.get("env")
         if isinstance(env, dict) and env:
             lines.append(f"[mcp_servers.{name}.env]")
             for ek, ev in env.items():
-                lines.append(f'{ek} = "{ev}"')
+                lines.append(f"{ek} = {_toml_str(str(ev))}")
         lines.append("")
     lines.append(_CODEX_MCP_END)
     block = "\n".join(lines)
@@ -312,7 +316,7 @@ def sync_cross_agent_mcps(home: Path, bin_dir: Path) -> None:
         data = read_json(path)
         servers = dict(mcp_servers_of(data, path))
         for k, v in additions.items():
-            servers.setdefault(k, v)
+            servers[k] = v
         data["mcpServers"] = servers
         write_json(path, data)
 

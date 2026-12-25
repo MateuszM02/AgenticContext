@@ -174,7 +174,8 @@ def translate_output(target: str, event: str, stdout_text: str) -> str:
         except ValueError:
             data = {}
         if isinstance(data, dict):
-            hso = data.get("hookSpecificOutput") if isinstance(data.get("hookSpecificOutput"), dict) else data
+            raw_hso = data.get("hookSpecificOutput")
+            hso = raw_hso if isinstance(raw_hso, dict) else data
             dec = str(hso.get("permissionDecision") or hso.get("decision") or "").lower()
             if dec in ("deny", "ask", "allow"):
                 decision = dec
@@ -204,7 +205,7 @@ def translate_output(target: str, event: str, stdout_text: str) -> str:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0] if __doc__ else "Hook adapter")
     ap.add_argument("--target", choices=("codex", "copilot", "cursor"), required=True)
     ap.add_argument("--script", required=True, help="Hook script basename under hooks/")
     ap.add_argument("--event", choices=("pre", "post", "start", "stop"), default="pre")

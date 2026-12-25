@@ -69,8 +69,12 @@ def managed_permission_denies(target: str, home: Path | None = None) -> set[str]
                         denies.add(f"{tname}({stripped})")
                     tokens = pat.split()
                     esc = lambda s: re.sub(r"([.*+?^${}()|[\]\\])", r"\\\1", s)
-                    body = " ".join(f"^{esc(t[:-1])}.*$" if t.endswith("*") else f"^{esc(t)}$" for t in tokens)
-                    denies.add(f"{tname}(regex:{body})")
+                    parts = [f"{esc(t[:-1])}.*" if t.endswith("*") else esc(t) for t in tokens]
+                    joined = r"\s+".join(parts)
+                    denies.add(f"{tname}(regex:^{joined}$)")
+                    # rulesync's antigravity-cli generator wraps each token individually in ^...$
+                    legacy_body = " ".join(f"^{esc(t[:-1])}.*$" if t.endswith("*") else f"^{esc(t)}$" for t in tokens)
+                    denies.add(f"{tname}(regex:{legacy_body})")
     return denies
 
 
@@ -101,26 +105,78 @@ def restore_user_permissions(data: dict, snap: dict) -> None:
 
 
 def _snapshot_codex_user_mcps(codex_toml: Path) -> str:
-    """Extracts user-owned [mcp_servers.*] tables from ~/.codex/config.toml before rulesync overwrites it."""
+    """Extracts user-owned sections and keys from ~/.codex/config.toml before rulesync overwrites it."""
     if not codex_toml.is_file():
         return ""
     text = codex_toml.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-    text = re.sub(r"# >>> AgenticContext MCP >>>\n.*?\n# <<< AgenticContext MCP <<<", "", text, flags=re.S)
+    text = re.sub(r"# >>> AgenticContext MCP >>>\n.*?\n# <<< AgenticContext MCP <<<\n?", "", text, flags=re.S)
     kept: list[str] = []
-    keep_cur = False
+    skip_section = False
     for line in text.splitlines():
-        m = re.match(r"^\s*\[mcp_servers\.([A-Za-z0-9_-]+)(?:\.[^]]+)?\]\s*$", line)
-        if m:
-            keep_cur = m.group(1) not in MANAGED_MCP_NAMES
-            if keep_cur:
+        m_mcp = re.match(r"^\s*\[mcp_servers\.([A-Za-z0-9_-]+)(?:\.[^]]+)?\]\s*$", line)
+        if m_mcp:
+            skip_section = m_mcp.group(1) in MANAGED_MCP_NAMES
+            if not skip_section:
                 kept.append(line)
             continue
         if re.match(r"^\s*\[", line):
-            keep_cur = False
+            skip_section = False
+            kept.append(line)
             continue
-        if keep_cur:
+        if not skip_section:
             kept.append(line)
     return "\n".join(kept).strip()
+
+
+def _merge_codex_user_toml(codex_toml: Path, user_toml: str) -> None:
+    """Restores user-owned Codex TOML sections/keys not already emitted by rulesync."""
+    if not user_toml or not codex_toml.is_file():
+        return
+    cur_lines = codex_toml.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").splitlines()
+    cur_sections = {ln.strip() for ln in cur_lines if re.match(r"^\s*\[", ln)}
+    cur_root_keys = {
+        ln.split("=", 1)[0].strip()
+        for ln in cur_lines
+        if "=" in ln and not ln.lstrip().startswith("#")
+    }
+    # Check root keys only up to the first table header
+    cur_root_keys = set()
+    for ln in cur_lines:
+        if re.match(r"^\s*\[", ln):
+            break
+        if "=" in ln and not ln.lstrip().startswith("#"):
+            cur_root_keys.add(ln.split("=", 1)[0].strip())
+
+    add_root: list[str] = []
+    add_sections: list[str] = []
+    in_section = False
+    skip_cur = False
+    for ln in user_toml.splitlines():
+        if re.match(r"^\s*\[", ln):
+            in_section = True
+            skip_cur = ln.strip() in cur_sections
+            if not skip_cur:
+                add_sections.append(ln)
+            continue
+        if not in_section:
+            if "=" in ln and not ln.lstrip().startswith("#"):
+                k = ln.split("=", 1)[0].strip()
+                if k not in cur_root_keys:
+                    add_root.append(ln)
+            elif ln.strip() and not ln.lstrip().startswith("#"):
+                add_root.append(ln)
+        elif not skip_cur:
+            add_sections.append(ln)
+
+    parts: list[str] = []
+    if add_root:
+        parts.append("\n".join(add_root).strip())
+    cur_text = "\n".join(cur_lines).strip()
+    if cur_text:
+        parts.append(cur_text)
+    if add_sections:
+        parts.append("\n".join(add_sections).strip())
+    write_lf(codex_toml, "\n\n".join(p for p in parts if p) + "\n")
 
 
 def _rewrite_adapter_hooks_file(path: Path, target_name: str) -> None:
@@ -256,9 +312,11 @@ def rulesync_generate(home: Path) -> None:
     if (prev_claude_hooks or prev_claude_perms) and claude_settings_file.exists():
         cs = read_json(claude_settings_file)
         if prev_claude_hooks:
-            cur_hooks = cs.get("hooks") if isinstance(cs.get("hooks"), dict) else {}
+            raw_cur = cs.get("hooks")
+            cur_hooks: dict = raw_cur if isinstance(raw_cur, dict) else {}
             for ev, entries in prev_claude_hooks.items():
-                cur_hooks[ev] = [*entries, *(cur_hooks.get(ev) or [])]
+                existing = cur_hooks.get(ev)
+                cur_hooks[ev] = [*entries, *(existing if isinstance(existing, list) else [])]
             cs["hooks"] = cur_hooks
         restore_user_permissions(cs, prev_claude_perms)
         write_json(claude_settings_file, cs)
@@ -283,9 +341,11 @@ def rulesync_generate(home: Path) -> None:
             prev_h = prev_extra_hooks.get(hf) or {}
             if prev_h:
                 hdata = read_json(hf)
-                cur_h = hdata.get("hooks") if isinstance(hdata.get("hooks"), dict) else {}
+                raw_h = hdata.get("hooks")
+                cur_h: dict = raw_h if isinstance(raw_h, dict) else {}
                 for ev, entries in prev_h.items():
-                    cur_h[ev] = [*entries, *(cur_h.get(ev) or [])]
+                    existing = cur_h.get(ev)
+                    cur_h[ev] = [*entries, *(existing if isinstance(existing, list) else [])]
                 hdata["hooks"] = cur_h
                 write_json(hf, hdata)
             _rewrite_adapter_hooks_file(hf, target_name)
@@ -339,8 +399,7 @@ def rulesync_generate(home: Path) -> None:
 
     bin_dir = home / ".local" / "bin"
     if prev_codex_user_mcps and codex_toml.is_file():
-        cur_cx = codex_toml.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").rstrip()
-        write_lf(codex_toml, f"{cur_cx}\n\n{prev_codex_user_mcps}\n")
+        _merge_codex_user_toml(codex_toml, prev_codex_user_mcps)
     ensure_mcpls_config(home, bin_dir)
     sync_cross_agent_mcps(home, bin_dir)
 

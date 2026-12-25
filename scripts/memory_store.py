@@ -155,7 +155,7 @@ Shared BM25 + decay Markdown memory store for Claude Code, Antigravity, and Gemi
 Examples:
   agent-memory list --limit 10
   agent-memory recall "rclone exFAT"
-  agent-memory write --kind gotcha --title "exFAT mtime" --body "Use --modify-window 2s"
+  agent-memory write --kind pitfall --title "exFAT mtime" --body "Use --modify-window 2s"
   agent-memory sync
 """
 
