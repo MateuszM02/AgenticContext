@@ -195,7 +195,7 @@ def check_codex_and_mcpls(home: Path, custom_home: bool = False) -> dict:
     return {"name": "codex_and_mcpls", "status": "ok", "detail": f"{checked} TOML config(s) valid"}
 
 
-def check_web_research_and_skills(home: Path, repo: Path = REPO) -> dict:
+def check_web_research_and_skills(home: Path, repo: Path = REPO, custom_home: bool = False) -> dict:
     errors: list[str] = []
     warns: list[str] = []
 
@@ -218,7 +218,7 @@ def check_web_research_and_skills(home: Path, repo: Path = REPO) -> dict:
             errors.append(f"web-research venv check failed: {e}")
 
     skills_dir = repo / ".rulesync" / "skills"
-    if skills_dir.is_dir():
+    if not custom_home and skills_dir.is_dir():
         pycaches = [p for p in skills_dir.rglob("__pycache__") if p.is_dir()]
         if pycaches:
             warns.append(f"{len(pycaches)} __pycache__ dir(s) under .rulesync/skills (run --fix to clean)")
@@ -385,7 +385,7 @@ def run_checks(home: Path, custom_home: bool) -> dict:
         check_rule_budgets(),
         check_json_configs(home),
         check_codex_and_mcpls(home, custom_home),
-        check_web_research_and_skills(home, REPO),
+        check_web_research_and_skills(home, REPO, custom_home),
         check_hooks_live(),
         check_memory_store(home, custom_home),
         check_chat_preferences(),
