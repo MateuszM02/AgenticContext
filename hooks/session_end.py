@@ -36,7 +36,14 @@ REFLECT_REASON = (
 _MEMORY_WRITE_CLI_RE = re.compile(r"\bagent-memory\b.*\b(write|update|forget|feedback)\b")
 def _watermark_file() -> Path:
     override = os.environ.get("AGENTIC_STOP_WATERMARK_FILE", "").strip()
-    return Path(override) if override else (Path(tempfile.gettempdir()) / "agentic-memory-stop-watermarks.json")
+    if override:
+        return Path(override)
+    state_root = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")) / "agentic-context"
+    try:
+        state_root.mkdir(parents=True, exist_ok=True)
+        return state_root / "stop-watermarks.json"
+    except OSError:
+        return Path(tempfile.gettempdir()) / "agentic-memory-stop-watermarks.json"
 
 
 def _already_marked(turn_key: str) -> bool:
@@ -49,7 +56,11 @@ def _already_marked(turn_key: str) -> bool:
         if turn_key in seen:
             return True
         seen = [*seen[-199:], turn_key]
-        wm.write_text(json.dumps({"keys": seen}), encoding="utf-8")
+        wm.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=wm.parent, prefix=".wm-", delete=False) as tf:
+            json.dump({"keys": seen}, tf)
+            tmp_name = tf.name
+        os.replace(tmp_name, wm)
         return False
     except Exception:
         return False
@@ -118,14 +129,30 @@ def _is_temp_dir(path_str: str) -> bool:
     return False
 
 
-def _read_tail_lines(path: Path, max_bytes: int = 131072) -> list[dict]:
+def _read_tail_lines(path: Path, chunk_bytes: int = 131072, max_total_bytes: int = 1048576) -> list[dict]:
+    """Reads transcript tail backwards in chunks until a human turn boundary or cap is reached."""
     try:
         size = path.stat().st_size
+        pos = size
+        raw_chunks: list[bytes] = []
+        read_total = 0
         with path.open("rb") as f:
-            if size > max_bytes:
-                f.seek(size - max_bytes)
-                f.readline()  # discard partial first line
-            raw = f.read().decode("utf-8", errors="replace")
+            while pos > 0 and read_total < max_total_bytes:
+                to_read = min(chunk_bytes, pos, max_total_bytes - read_total)
+                pos -= to_read
+                f.seek(pos)
+                chunk = f.read(to_read)
+                raw_chunks.append(chunk)
+                read_total += len(chunk)
+                # Fast boundary check before reading older chunks
+                if b'"USER_INPUT"' in chunk or b'"type": "user"' in chunk or b'"type":"user"' in chunk:
+                    break
+        raw_bytes = b"".join(reversed(raw_chunks))
+        if pos > 0:
+            nl = raw_bytes.find(b"\n")
+            if nl != -1:
+                raw_bytes = raw_bytes[nl + 1 :]
+        raw = raw_bytes.decode("utf-8", errors="replace")
     except OSError:
         return []
     out: list[dict] = []

@@ -15,7 +15,6 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from agentic.common import strip_jsonc, write_lf  # noqa: E402
-from agentic.installer import rulesync_generate  # noqa: E402
 from agentic.memory import load_entries, resolve_default_memory_dir, sync_store  # noqa: E402
 from agentic.plugin import validate_plugin  # noqa: E402
 from agentic.yaml_frontmatter import split_frontmatter  # noqa: E402
@@ -261,6 +260,8 @@ def auto_fix(home: Path, custom_home: bool, checks: list[dict]) -> list[str]:
 
     if by_name.get("json_configs", {}).get("status") != "ok":
         try:
+            from agentic.installer import rulesync_generate
+
             rulesync_generate(home)
             fixed.append(f"regenerated Claude/Antigravity configs under {home}")
         except SystemExit:

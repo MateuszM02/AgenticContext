@@ -123,6 +123,19 @@ def _check_write(path_str: str, text: str) -> tuple[str, str] | None:
 _IS_AGY = False
 
 
+def check_payload(tool: str, ti: dict, cwd: str = ".") -> tuple[str, str] | None:
+    """Checks a normalized PreToolUse tool payload; returns ('deny'|'ask', reason) or None."""
+    if tool in CMD_TOOLS:
+        cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
+        return _check_command(cmd)
+    if tool in WRITE_TOOLS:
+        path_str = str(
+            ti.get("file_path") or ti.get("Path") or ti.get("AbsolutePath") or ti.get("TargetFile") or ""
+        )
+        return _check_write(path_str, _extract_written_text(ti))
+    return None
+
+
 def main() -> None:
     global _IS_AGY
     raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
@@ -135,19 +148,9 @@ def main() -> None:
     else:
         tool, ti = d.get("tool_name", ""), d.get("tool_input") or {}
 
-    if tool in CMD_TOOLS:
-        cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
-        hit = _check_command(cmd)
-        if hit:
-            _emit(hit[0], hit[1], is_agy)
-    elif tool in WRITE_TOOLS:
-        path_str = str(
-            ti.get("file_path") or ti.get("Path") or ti.get("AbsolutePath") or ti.get("TargetFile") or ""
-        )
-        hit = _check_write(path_str, _extract_written_text(ti))
-        if hit:
-            _emit(hit[0], hit[1], is_agy)
-
+    hit = check_payload(tool, ti)
+    if hit:
+        _emit(hit[0], hit[1], is_agy)
     _emit("allow", "", is_agy)
 
 

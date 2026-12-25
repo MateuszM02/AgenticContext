@@ -15,7 +15,14 @@ _SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "
 
 def _state_file() -> Path:
     override = os.environ.get("AGENTIC_DRIFT_STATE_FILE", "").strip()
-    return Path(override) if override else (Path(tempfile.gettempdir()) / "agentic-drift-notify.json")
+    if override:
+        return Path(override)
+    state_root = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")) / "agentic-context"
+    try:
+        state_root.mkdir(parents=True, exist_ok=True)
+        return state_root / "drift-notify.json"
+    except OSError:
+        return Path(tempfile.gettempdir()) / "agentic-drift-notify.json"
 
 
 def _already_sent(digest: str) -> bool:
@@ -27,7 +34,11 @@ def _already_sent(digest: str) -> bool:
             seen = []
         if digest in seen:
             return True
-        sf.write_text(json.dumps({"keys": [*seen[-199:], digest]}), encoding="utf-8")
+        sf.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=sf.parent, prefix=".dn-", delete=False) as tf:
+            json.dump({"keys": [*seen[-199:], digest]}, tf)
+            tmp_name = tf.name
+        os.replace(tmp_name, sf)
         return False
     except Exception:
         return False

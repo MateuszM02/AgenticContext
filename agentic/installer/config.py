@@ -207,6 +207,11 @@ def _rewrite_adapter_hooks_file(path: Path, target_name: str) -> None:
         def _patch_handler(h: dict) -> None:
             nonlocal changed
             cmd = str(h.get("command") or "")
+            if "dispatch.py" in cmd:
+                extra = ("--target", target_name, "--event", ev_kind)
+                h["command"] = hook_command("dispatch.py", fallback, extra_args=extra)
+                changed = True
+                return
             if "hook_adapter.py" not in cmd:
                 return
             m = re.search(r"--script\s+(\S+)", cmd)
@@ -354,6 +359,7 @@ def rulesync_generate(home: Path) -> None:
         hooks = read_json(agy_hooks_file)
         if isinstance(hooks.get("rulesync"), dict):
             agy_rewrites = (
+                ("dispatch.py", '{"decision":"allow"}', ("--target", "agy", "--event", "pre")),
                 ("pretool.py", '{"decision":"allow"}', ()),
                 ("commit_guard.py", '{"decision":"allow"}', ()),
                 ("agy_guard.py", '{"decision":"allow"}', ()),

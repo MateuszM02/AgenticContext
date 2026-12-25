@@ -228,12 +228,31 @@ def main() -> None:
 
     canonical = translate_input(ev, args.target, args.event)
     extra = list(args.extra)
-    if script_name == "session_start.py" and "--format" not in extra:
-        extra.extend(["--format", "claude"])
+    if script_name == "session_start.py":
+        if "--format" not in extra:
+            extra.extend(["--format", "claude"])
+        if "--target" not in extra:
+            extra.extend(["--target", args.target])
     elif script_name == "session_end.py" and "--format" not in extra:
         extra.extend(["--format", "claude", "--event", "stop"])
     elif script_name == "verify_stop.py" and "--format" not in extra:
         extra.extend(["--format", "claude"])
+
+    # Fast in-process path for pretool.py avoids spawning a second Python interpreter.
+    if script_name == "pretool.py" and args.event == "pre":
+        hooks_dir = str(REPO / "hooks")
+        if hooks_dir not in sys.path:
+            sys.path.insert(0, hooks_dir)
+        try:
+            import dispatch  # noqa: E402
+
+            _, out = dispatch.evaluate_pretool(ev, args.target)
+        except Exception as e:
+            print(f"guard error: {e!r}", file=sys.stderr)
+            sys.exit(2)
+        if out:
+            print(out)
+        return
 
     res = subprocess.run(
         [sys.executable, "-I", str(script_path), *extra],

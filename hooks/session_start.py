@@ -78,11 +78,71 @@ def matching_project_keys(store: Path, cwd: str) -> set[str]:
     return keys
 
 
+def _load_from_index(store: Path) -> list[dict] | None:
+    """Fast-paths SessionStart memory summary from pre-built INDEX.md when present and fresh."""
+    idx_file = store / "INDEX.md"
+    if not idx_file.is_file():
+        return None
+    try:
+        idx_mtime = idx_file.stat().st_mtime_ns
+        # Verify INDEX.md isn't older than global/episodic or projects/ dirs
+        for sub in (store / "global" / "episodic", store / "projects"):
+            if sub.is_dir() and sub.stat().st_mtime_ns > idx_mtime:
+                return None
+        proj_root = store / "projects"
+        if proj_root.is_dir():
+            for p in proj_root.iterdir():
+                ep = p / "episodic"
+                if ep.is_dir() and ep.stat().st_mtime_ns > idx_mtime:
+                    return None
+        raw = idx_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+    items: list[dict] = []
+    cur_scope = ""
+    for line in raw.splitlines():
+        if line.startswith("## "):
+            hdr = line[3:].strip()
+            cur_scope = "global" if hdr == "Global" else "project"
+            continue
+        if not line.startswith("- ["):
+            continue
+        parts = [p.strip() for p in line[2:].split("|")]
+        if len(parts) < 4:
+            continue
+        head = parts[0]
+        if "]" not in head:
+            continue
+        kind, title = head[1:].split("]", 1)
+        mem_id = parts[1]
+        try:
+            strength = float(parts[2])
+        except ValueError:
+            continue
+        pinned = any(p == "pinned" for p in parts[3:])
+        pk = None
+        if cur_scope == "project" and mem_id.startswith("project:"):
+            segs = mem_id.split(":", 2)
+            pk = segs[1] if len(segs) == 3 else None
+        items.append({
+            "scope": cur_scope or ("global" if mem_id.startswith("global:") else "project"),
+            "project_key": pk,
+            "kind": kind.strip(),
+            "title": title.strip(),
+            "strength": strength,
+            "pinned": pinned,
+        })
+    return items if items else None
+
+
 def memory_context_block(cwd: str) -> str:
     store = resolve_store(None)
     if not store.is_dir():
         return ""
-    items = load_entries(store)
+    items = _load_from_index(store)
+    if items is None:
+        items = load_entries(store)
     if not items:
         return ""
 
@@ -107,14 +167,30 @@ def memory_context_block(cwd: str) -> str:
     return "\n".join(lines)
 
 
-def discover_agents(is_agy: bool) -> list[tuple[str, str]]:
-    """Scans installed subagent Markdown files and returns sorted (name, description) pairs."""
+def _parse_codex_toml_agent(path: Path) -> tuple[str, str]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ("", "")
+    import re
+
+    m_name = re.search(r'(?m)^\s*name\s*=\s*"([^"]+)"', text)
+    m_desc = re.search(r'(?m)^\s*description\s*=\s*"([^"]+)"', text)
+    name = m_name.group(1) if m_name else path.stem
+    desc = m_desc.group(1) if m_desc else ""
+    return (name, desc)
+
+
+def discover_agents(is_agy: bool, target: str = "") -> list[tuple[str, str]]:
+    """Scans installed subagent files for the active runtime and returns sorted (name, description) pairs."""
+    eff = target or ("agy" if is_agy else "claude")
+    pattern = "*.md"
     if "AGENTIC_AGENTS_DIR" in os.environ:
         raw_dir = os.environ["AGENTIC_AGENTS_DIR"].strip()
         dirs = [Path(raw_dir)] if raw_dir else []
     else:
         home = Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
-        if is_agy:
+        if eff == "agy":
             dirs = [home / ".gemini" / "config" / "agents"]
             plugins_dir = home / ".gemini" / "config" / "plugins"
             if plugins_dir.is_dir():
@@ -130,6 +206,14 @@ def discover_agents(is_agy: bool) -> list[tuple[str, str]]:
                         except Exception:
                             pass
                     dirs.append(p)
+        elif eff == "codex":
+            dirs = [home / ".codex" / "agents"]
+            pattern = "*.toml"
+        elif eff == "copilot":
+            dirs = [home / ".copilot" / "agents"]
+            pattern = "*.agent.md"
+        elif eff == "cursor":
+            dirs = [home / ".cursor" / "agents"]
         else:
             dirs = [home / ".claude" / "agents"]
 
@@ -138,13 +222,18 @@ def discover_agents(is_agy: bool) -> list[tuple[str, str]]:
     for d in dirs:
         if not d.is_dir():
             continue
-        for md in sorted(d.glob("*.md")):
-            try:
-                fm, _ = split_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                continue
-            name = " ".join(str(fm.get("name") or "").split())
-            desc = " ".join(str(fm.get("description") or "").split())
+        for fpath in sorted(d.glob(pattern)):
+            if pattern == "*.toml":
+                raw_name, raw_desc = _parse_codex_toml_agent(fpath)
+            else:
+                try:
+                    fm, _ = split_frontmatter(fpath.read_text(encoding="utf-8", errors="replace"))
+                except OSError:
+                    continue
+                raw_name = str(fm.get("name") or "")
+                raw_desc = str(fm.get("description") or "")
+            name = " ".join(raw_name.split())
+            desc = " ".join(raw_desc.split())
             if not name or not desc or name in seen:
                 continue
             if has_secret(name) or has_secret(desc):
@@ -157,16 +246,20 @@ def discover_agents(is_agy: bool) -> list[tuple[str, str]]:
     return found
 
 
-def agents_context_block(is_agy: bool) -> str:
+def agents_context_block(is_agy: bool, target: str = "") -> str:
     """Formats installed subagents into a compact SessionStart directory block."""
-    agents = discover_agents(is_agy)
+    eff = target or ("agy" if is_agy else "claude")
+    agents = discover_agents(is_agy, eff)
     if not agents:
         return ""
-    header = (
-        "Available subagents (delegate via invoke_subagent):"
-        if is_agy
-        else "Available subagents (delegate via Agent tool):"
-    )
+    hint_map = {
+        "agy": "delegate via invoke_subagent",
+        "claude": "delegate via Agent tool",
+        "codex": "installed in ~/.codex/agents",
+        "copilot": "installed in ~/.copilot/agents",
+        "cursor": "installed in ~/.cursor/agents",
+    }
+    header = f"Available subagents ({hint_map.get(eff, 'delegate via subagent tool')}):"
     if len(agents) > 8:
         lines = [header, *(f"- {n}: {d}" for n, d in agents[:7]), f"- ... (+{len(agents) - 7} more installed agents)"]
     else:
@@ -229,6 +322,7 @@ def optional_tools_block(is_agy: bool) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--format", choices=("auto", "claude", "agy"), default="auto")
+    ap.add_argument("--target", choices=("auto", "claude", "agy", "codex", "copilot", "cursor"), default="auto")
     args = ap.parse_args()
 
     try:
@@ -239,9 +333,10 @@ def main() -> None:
     if not isinstance(ev, dict):
         ev = {}
 
-    is_agy = args.format == "agy" or (
-        args.format == "auto" and any(k in ev for k in ("conversationId", "workspacePath", "agentId"))
+    is_agy = args.target == "agy" or args.format == "agy" or (
+        args.target == "auto" and args.format == "auto" and any(k in ev for k in ("conversationId", "workspacePath", "agentId"))
     )
+    eff_target = args.target if args.target != "auto" else ("agy" if is_agy else "claude")
     cwd = ev.get("workspacePath") or ev.get("cwd") or os.getcwd()
 
     try:
@@ -249,7 +344,7 @@ def main() -> None:
     except Exception:
         mem_block = ""
     try:
-        agents_block = agents_context_block(is_agy)
+        agents_block = agents_context_block(is_agy, eff_target)
     except Exception:
         agents_block = ""
     try:

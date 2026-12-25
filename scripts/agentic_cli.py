@@ -17,16 +17,17 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from agentic.common import MANIFEST_REL, ensure_homebrew_path, read_json  # noqa: E402
-from agentic.installer.cli_meta import (  # noqa: E402
-    COMPLETION_FILES,
-    check_install_mismatch,
-    parse_release_notes,
-    read_git_head_info,
-    read_version,
-)
-from agentic.memory import compute_stats, load_entries, resolve_default_memory_dir  # noqa: E402
 
 ensure_homebrew_path()
+
+
+def _read_version_fast(repo: Path = REPO) -> str:
+    vf = repo / "VERSION"
+    if vf.is_file():
+        val = vf.read_text(encoding="utf-8", errors="replace").strip()
+        if val:
+            return val
+    return "0.0.0"
 
 
 USAGE_HELP = """\
@@ -85,6 +86,8 @@ def _fmt_sha(git_info: dict[str, str]) -> str:
 
 
 def cmd_version(args: argparse.Namespace, repo: Path = REPO, home: Path | None = None) -> int:
+    from agentic.installer.cli_meta import check_install_mismatch, read_git_head_info, read_version
+
     resolved_home = (home or Path.home()).resolve()
     ver = read_version(repo)
     git_info = read_git_head_info(repo)
@@ -123,6 +126,8 @@ def cmd_update(
     home: Path | None = None,
     emit: Callable[[str], None] = print,
 ) -> int:
+    from agentic.installer.cli_meta import check_install_mismatch, parse_release_notes, read_git_head_info, read_version
+
     resolved_home = (home or Path.home()).resolve()
     if not (repo / ".git").exists() or not shutil.which("git"):
         emit("ERROR: Repository has no .git folder or git is not installed; pull manually and run install.py.")
@@ -228,6 +233,9 @@ def cmd_update(
 
 
 def cmd_status(args: argparse.Namespace, repo: Path = REPO, home: Path | None = None) -> int:
+    from agentic.installer.cli_meta import check_install_mismatch, read_git_head_info, read_version
+    from agentic.memory import compute_stats, load_entries, resolve_default_memory_dir
+
     resolved_home = (home or Path.home()).resolve()
     ver = read_version(repo)
     git_info = read_git_head_info(repo)
@@ -302,6 +310,8 @@ def cmd_status(args: argparse.Namespace, repo: Path = REPO, home: Path | None = 
 
 
 def cmd_completion(args: argparse.Namespace, repo: Path = REPO) -> int:
+    from agentic.installer.cli_meta import COMPLETION_FILES
+
     path = repo / "completions" / COMPLETION_FILES[args.shell]
     if not path.is_file():
         print(f"Error: completion script not found at {path}", file=sys.stderr)
@@ -320,10 +330,10 @@ def _delegate(script_rel: str, forward_args: list[str], cwd: Path | None = None)
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     if not raw or raw[0] in ("-h", "--help"):
-        print(f"agentic-context v{read_version(REPO)}\n{USAGE_HELP}", end="")
+        print(f"agentic-context v{_read_version_fast(REPO)}\n{USAGE_HELP}", end="")
         return 0
     if raw[0] == "--version":
-        print(f"agentic-context v{read_version(REPO)}")
+        print(f"agentic-context v{_read_version_fast(REPO)}")
         return 0
 
     subcmd = raw[0]
@@ -376,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
         return _delegate("scripts/build_plugin.py", rest, cwd=REPO)
     if subcmd == "help":
         if not rest:
-            print(f"agentic-context v{read_version(REPO)}\n{USAGE_HELP}", end="")
+            print(f"agentic-context v{_read_version_fast(REPO)}\n{USAGE_HELP}", end="")
             return 0
         topic = rest[0]
         if topic in ("memory", "scan", "doctor", "sync-prefs", "build-plugin", "install", "uninstall"):
@@ -399,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     p_st.add_argument("--json", action="store_true")
 
     p_comp = sub.add_parser("completion")
-    p_comp.add_argument("shell", choices=tuple(COMPLETION_FILES))
+    p_comp.add_argument("shell", choices=("zsh", "bash", "pwsh"))
 
     args = ap.parse_args(raw)
     if args.cmd == "version":

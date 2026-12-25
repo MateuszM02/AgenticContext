@@ -78,6 +78,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
 
     raw_hooks = read_json(REPO / ".rulesync" / "hooks.jsonc").get("antigravity-ide", {}).get("hooks", {})
     plugin_hook_specs = (
+        ("dispatch.py", '{"decision":"allow"}', ("--target", "agy", "--event", "pre")),
         ("pretool.py", '{"decision":"allow"}', ()),
         ("commit_guard.py", '{"decision":"allow"}', ()),
         ("agy_guard.py", '{"decision":"allow"}', ()),

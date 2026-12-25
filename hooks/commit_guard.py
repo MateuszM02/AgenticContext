@@ -273,26 +273,13 @@ def _check_shell_lint(repo: Path, staged: set[str]) -> str | None:
 _IS_AGY = False
 
 
-def main() -> None:
-    global _IS_AGY
-    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
-    d = json.loads(raw) if raw else {}
-    is_agy = "toolCall" in d
-    _IS_AGY = is_agy
-    if is_agy:
-        tc = d.get("toolCall") or {}
-        tool, ti = tc.get("name", ""), tc.get("args") or {}
-        cwd = ti.get("Cwd") or d.get("cwd") or "."
-    else:
-        tool, ti, cwd = d.get("tool_name", ""), d.get("tool_input") or {}, d.get("cwd") or "."
-
+def check_payload(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
+    """Checks a normalized PreToolUse tool payload; returns ('deny', reason) or None."""
     if tool not in ("run_command", "Bash", "PowerShell"):
-        _emit("allow", "", is_agy)
-
+        return None
     cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
     if not _COMMIT_RE.search(cmd):
-        _emit("allow", "", is_agy)
-
+        return None
     for part in re.split(r"[;&|\n]+", cmd):
         if not _COMMIT_RE.search(part):
             continue
@@ -312,8 +299,26 @@ def main() -> None:
         for check in (_check_versions, _check_shell_lint):
             err = check(root, staged)
             if err:
-                _emit("deny", err, is_agy)
+                return ("deny", err)
+    return None
 
+
+def main() -> None:
+    global _IS_AGY
+    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
+    d = json.loads(raw) if raw else {}
+    is_agy = "toolCall" in d
+    _IS_AGY = is_agy
+    if is_agy:
+        tc = d.get("toolCall") or {}
+        tool, ti = tc.get("name", ""), tc.get("args") or {}
+        cwd = ti.get("Cwd") or d.get("cwd") or "."
+    else:
+        tool, ti, cwd = d.get("tool_name", ""), d.get("tool_input") or {}, d.get("cwd") or "."
+
+    hit = check_payload(tool, ti, cwd)
+    if hit:
+        _emit(hit[0], hit[1], is_agy)
     _emit("allow", "", is_agy)
 
 

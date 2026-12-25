@@ -22,6 +22,7 @@ LAUNCHER_NAMES = (*SERVERS.keys(), "agentic-context", "security-scan", "agent-me
 MANAGED_MCP_NAMES = ("agensi", "mcpls", "context7", "chrome-devtools")
 MANAGED_HOOK_MARKERS = (
     "pretool.py",
+    "dispatch.py",
     "commit_guard.py",
     "agy_guard.py",
     "memory_commit.py",

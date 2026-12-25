@@ -20,7 +20,14 @@ MAX_BLOCKS_IN_WINDOW = 2
 
 def _sentinel_path() -> Path:
     override = os.environ.get("AGENTIC_VERIFY_SENTINEL_FILE", "").strip()
-    return Path(override) if override else (Path(tempfile.gettempdir()) / "agentic-verify-stop-state.json")
+    if override:
+        return Path(override)
+    state_root = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")) / "agentic-context"
+    try:
+        state_root.mkdir(parents=True, exist_ok=True)
+        return state_root / "verify-stop-state.json"
+    except OSError:
+        return Path(tempfile.gettempdir()) / "agentic-verify-stop-state.json"
 
 
 def _load_sentinel() -> dict[str, list[float]]:
@@ -45,7 +52,12 @@ def _record_block(key: str) -> None:
     hits.append(now)
     data[key] = hits[-5:]
     try:
-        _sentinel_path().write_text(json.dumps(data), encoding="utf-8")
+        sp = _sentinel_path()
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=sp.parent, prefix=".vs-", delete=False) as tf:
+            json.dump(data, tf)
+            tmp_name = tf.name
+        os.replace(tmp_name, sp)
     except OSError:
         pass
 

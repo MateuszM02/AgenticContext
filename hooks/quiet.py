@@ -25,6 +25,19 @@ log = os.path.join(log_dir, time.strftime("%Y%m%d-%H%M%S-") + f"{os.getpid()}-" 
 with open(log, "w", encoding="utf-8") as f:
     f.write(text)
 
+# Lazily prune logs older than 7 days or beyond newest 100 files.
+try:
+    cutoff = time.time() - 7 * 86400
+    entries = sorted(
+        ((os.path.getmtime(os.path.join(log_dir, n)), os.path.join(log_dir, n)) for n in os.listdir(log_dir) if n.endswith(".log")),
+        reverse=True,
+    )
+    for idx, (mt, fp) in enumerate(entries):
+        if idx >= 100 or mt < cutoff:
+            os.unlink(fp)
+except OSError:
+    pass
+
 if r.returncode == 0:
     shown = lines[-10:]
 else:
