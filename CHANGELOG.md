@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.1
+- Added `upgrade-loop` global skill (`.rulesync/skills/upgrade-loop/`): 2-phase full-repository verification and 4-wave `agentic-loop` optimization workflow with wave-boundary time-budget guards, atomic commits, `adversarial-verifier` gate, `references/wave-playbook.md`, and pure-stdlib `scripts/repo_metrics.py` (`--compare` Markdown deltas).
+
 ## 1.2.0
 - Expanded `rulesync` and installer/uninstaller support to 5 coding agents: **Claude Code**, **Google Antigravity (IDE & CLI)**, **GPT Codex**, **GitHub Copilot**, and **Cursor** (via `hooks/hook_adapter.py`).
 - Added project-independent lifecycle hooks: `commit_guard.py` (manifest version sync, opt-in version bump, cross-OS shell lint), `agy_guard.py` (`agy` flag/slug checks + LLM eval confirmation), `verify_stop.py` (change-gated offline test runner), and `drift_notify.py` (zero-token `PostInvocation` drift notice).

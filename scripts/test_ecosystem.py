@@ -124,6 +124,46 @@ def test_web_research_cli_help() -> None:
     assert r.returncode == 0 and "search" in r.stdout.decode() and "fetch" in r.stdout.decode()
 
 
+def test_upgrade_loop_metrics_and_compare() -> None:
+    metrics_script = REPO / ".rulesync" / "skills" / "upgrade-loop" / "scripts" / "repo_metrics.py"
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        src = tmp / "src"
+        src.mkdir()
+        (src / "a.py").write_text(
+            "def helper(x):\n    if x > 0:\n        for i in range(x):\n            if i % 2 == 0 and i > 1:\n                return i\n    return 0\n",
+            encoding="utf-8",
+        )
+        (src / "b.py").write_text(
+            "def helper(x):\n    return x\n" + ("# pad\n" * 12),
+            encoding="utf-8",
+        )
+        before_json = tmp / "before.json"
+        after_json = tmp / "after.json"
+        r1 = _run_py(metrics_script, [str(tmp), "--src", "src", "--max-loc", "10", "--json", "--out", str(before_json)])
+        assert r1.returncode == 0, r1.stderr.decode()
+        data = json.loads(r1.stdout.decode())
+        assert data["py_files"] == 2
+        assert data["oversized_count"] == 1 and data["oversized_files"][0]["path"] == "src/b.py"
+        assert data["max_cc"] >= 4 and data["max_cc_fn"] == "src/a.py:helper"
+        assert data["duplicate_fn_count"] == 1 and "helper" in data["duplicate_fn_names"]
+
+        # Simulate optimization snapshot and test --compare
+        after_data = dict(data, total_loc=data["total_loc"] - 10, max_cc=2, tests_passed=5, custom_tokens=1000)
+        before_data = dict(data, tests_passed=3, custom_tokens=2000)
+        before_json.write_text(json.dumps(before_data), encoding="utf-8")
+        after_json.write_text(json.dumps(after_data), encoding="utf-8")
+        rc = _run_py(metrics_script, ["--compare", str(before_json), str(after_json)])
+        assert rc.returncode == 0, rc.stderr.decode()
+        table = rc.stdout.decode()
+        assert "| `custom_tokens` | 2000 | 1000 | -1000 (-50.0%) |" in table
+        assert "| `tests_passed` | 3 | 5 | +2 (+66.7%) (better) |" in table
+
+        # Invalid/outside --src fails cleanly with non-zero exit
+        bad = _run_py(metrics_script, [str(tmp), "--src", "../outside_nonexistent"])
+        assert bad.returncode == 1
+
+
 def test_five_agent_install_uninstall_roundtrip() -> None:
     with tempfile.TemporaryDirectory() as d:
         home = Path(d)
@@ -191,6 +231,9 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             home / ".agents" / "skills" / "repo-architect" / "SKILL.md",
             home / ".copilot" / "skills" / "repo-architect" / "SKILL.md",
             home / ".cursor" / "skills" / "repo-architect" / "SKILL.md",
+            home / ".agents" / "skills" / "upgrade-loop" / "SKILL.md",
+            home / ".copilot" / "skills" / "upgrade-loop" / "SKILL.md",
+            home / ".cursor" / "skills" / "upgrade-loop" / "SKILL.md",
         ):
             assert p.is_file(), f"missing generated file: {p}"
 
@@ -212,6 +255,7 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
         assert "hook_adapter.py" not in (home / ".codex" / "hooks.json").read_text()
         assert not (home / ".config" / "mcpls" / "mcpls.toml").exists()
         assert not (home / ".agents" / "skills" / "repo-architect").exists()
+        assert not (home / ".agents" / "skills" / "upgrade-loop").exists()
 
 
 def test_uninstaller_cli_and_flags() -> None:
@@ -235,7 +279,8 @@ def test_uninstaller_cli_and_flags() -> None:
 if __name__ == "__main__":
     test_hook_adapter()
     test_audit_layout()
+    test_upgrade_loop_metrics_and_compare()
     test_web_research_cli_help()
     test_uninstaller_cli_and_flags()
     test_five_agent_install_uninstall_roundtrip()
-    print("PASS: test_ecosystem (hook_adapter, audit_layout, web_research, uninstaller, 5-agent roundtrip)")
+    print("PASS: test_ecosystem (hook_adapter, audit_layout, upgrade_loop, web_research, uninstaller, 5-agent roundtrip)")
