@@ -5,10 +5,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ImportError:
+    tomllib = None  # type: ignore[assignment]
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
@@ -79,7 +85,11 @@ def check_json_configs(home: Path) -> dict:
         Path(".cursor") / "hooks.json",
     ):
         p = home / rel
-        if not p.is_file():
+        try:
+            if not p.is_file():
+                continue
+        except OSError as e:
+            errors.append(f"{rel}: {e}")
             continue
         checked += 1
         try:
@@ -90,7 +100,11 @@ def check_json_configs(home: Path) -> dict:
             errors.append(f"{rel}: {e}")
 
     plug_dir = home / ".gemini" / "config" / "plugins" / "agentic-context"
-    if plug_dir.is_dir():
+    try:
+        has_plug = plug_dir.is_dir()
+    except OSError:
+        has_plug = False
+    if has_plug:
         checked += 1
         errors.extend(f"plugin: {e}" for e in validate_plugin(plug_dir, run_agy_cli=False))
 
@@ -103,9 +117,123 @@ def check_json_configs(home: Path) -> dict:
     }
 
 
+def _validate_toml_text(text: str) -> str | None:
+    if tomllib is not None:
+        try:
+            tomllib.loads(text)
+            return None
+        except Exception as e:
+            return str(e)
+    for idx, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("["):
+            if not re.fullmatch(r"\[{1,2}[A-Za-z0-9_.\-\"':/ ]+\]{1,2}", s):
+                return f"line {idx}: malformed table header {s!r}"
+            continue
+        if "=" not in s:
+            return f"line {idx}: expected key = value"
+        _, val = s.split("=", 1)
+        val = val.strip()
+        # Catch unescaped Windows backslashes inside TOML basic strings
+        for m in re.finditer(r'"((?:\\.|[^"\\])*)"', val):
+            inner = m.group(1)
+            for bm in re.finditer(r"\\(.)", inner):
+                if bm.group(1) not in ('"', "\\", "b", "t", "n", "f", "r", "u", "U"):
+                    return f"line {idx}: invalid TOML escape \\{bm.group(1)}"
+    return None
+
+
+def check_codex_and_mcpls(home: Path) -> dict:
+    errors: list[str] = []
+    warns: list[str] = []
+    checked = 0
+
+    codex_toml = home / ".codex" / "config.toml"
+    try:
+        has_codex = codex_toml.is_file()
+    except OSError as e:
+        has_codex = False
+        errors.append(f"codex config.toml: {e}")
+    if has_codex:
+        checked += 1
+        try:
+            err = _validate_toml_text(codex_toml.read_text(encoding="utf-8", errors="replace"))
+            if err:
+                errors.append(f"codex config.toml: {err}")
+        except OSError as e:
+            errors.append(f"codex config.toml: {e}")
+
+    mcpls_toml = home / ".config" / "mcpls" / "mcpls.toml"
+    try:
+        has_mcpls = mcpls_toml.is_file()
+    except OSError as e:
+        has_mcpls = False
+        errors.append(f"mcpls.toml: {e}")
+    if has_mcpls:
+        checked += 1
+        try:
+            txt = mcpls_toml.read_text(encoding="utf-8", errors="replace")
+            err = _validate_toml_text(txt)
+            if err:
+                errors.append(f"mcpls.toml: {err}")
+            else:
+                for m in re.finditer(r'(?m)^\s*command\s*=\s*"((?:\\.|[^"\\])*)"', txt):
+                    cmd_path = m.group(1).replace("\\\\", "\\")
+                    if not Path(cmd_path).is_file() and not shutil.which(cmd_path):
+                        warns.append(f"mcpls command missing: {cmd_path}")
+        except OSError as e:
+            errors.append(f"mcpls.toml: {e}")
+
+    if checked == 0:
+        return {"name": "codex_and_mcpls", "status": "ok", "detail": "no Codex/mcpls TOML configs present"}
+    if errors:
+        return {"name": "codex_and_mcpls", "status": "fail", "detail": "; ".join(errors)}
+    if warns:
+        return {"name": "codex_and_mcpls", "status": "warn", "detail": "; ".join(warns)}
+    return {"name": "codex_and_mcpls", "status": "ok", "detail": f"{checked} TOML config(s) valid"}
+
+
+def check_web_research_and_skills(home: Path, repo: Path = REPO) -> dict:
+    errors: list[str] = []
+    warns: list[str] = []
+
+    vpy = home / ".local" / "share" / "agentic-context" / "web-research-venv" / (
+        "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    )
+    try:
+        has_vpy = vpy.is_file()
+    except OSError:
+        has_vpy = False
+    if has_vpy:
+        try:
+            r = subprocess.run(
+                [str(vpy), "-c", "import trafilatura; import ddgs"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if r.returncode != 0:
+                errors.append("web-research venv missing trafilatura or ddgs")
+        except (OSError, subprocess.SubprocessError) as e:
+            errors.append(f"web-research venv check failed: {e}")
+
+    skills_dir = repo / ".rulesync" / "skills"
+    if skills_dir.is_dir():
+        pycaches = [p for p in skills_dir.rglob("__pycache__") if p.is_dir()]
+        if pycaches:
+            warns.append(f"{len(pycaches)} __pycache__ dir(s) under .rulesync/skills (run --fix to clean)")
+
+    if errors:
+        return {"name": "web_research_and_skills", "status": "fail", "detail": "; ".join(errors)}
+    if warns:
+        return {"name": "web_research_and_skills", "status": "warn", "detail": "; ".join(warns)}
+    return {"name": "web_research_and_skills", "status": "ok", "detail": "skills clean (0 __pycache__); web-research OK"}
+
+
 def check_hooks_live() -> dict:
     errors: list[str] = []
     pretool = REPO / "hooks" / "pretool.py"
+    dispatch = REPO / "hooks" / "dispatch.py"
     session_start = REPO / "hooks" / "session_start.py"
     try:
         r_cl = subprocess.run(
@@ -129,6 +257,40 @@ def check_hooks_live() -> dict:
     except Exception as e:
         errors.append(f"Antigravity PreToolUse error: {e}")
 
+    # Smoke-test unified dispatcher across all 5 agent formats
+    dispatch_cases = (
+        ("agy", {"toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf ~"}}, "cwd": str(REPO)},
+         {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}, "cwd": str(REPO)},
+         lambda d: d.get("decision")),
+        ("claude", {"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}, "cwd": str(REPO)},
+         {"tool_name": "Bash", "tool_input": {"command": "git status"}, "cwd": str(REPO)},
+         lambda d: d.get("hookSpecificOutput", {}).get("permissionDecision")),
+        ("codex", {"tool_name": "shell", "tool_input": {"command": "rm -rf ~"}, "cwd": str(REPO)},
+         {"tool_name": "shell", "tool_input": {"command": "git status"}, "cwd": str(REPO)},
+         lambda d: d.get("hookSpecificOutput", {}).get("permissionDecision")),
+        ("copilot", {"toolName": "run_in_terminal", "toolArgs": json.dumps({"command": "rm -rf ~"}), "cwd": str(REPO)},
+         {"toolName": "run_in_terminal", "toolArgs": json.dumps({"command": "git status"}), "cwd": str(REPO)},
+         lambda d: d.get("permissionDecision")),
+        ("cursor", {"command": "rm -rf ~", "cwd": str(REPO)},
+         {"command": "git status", "cwd": str(REPO)},
+         lambda d: d.get("permission")),
+    )
+    if dispatch.is_file():
+        for tgt, deny_ev, allow_ev, getter in dispatch_cases:
+            try:
+                rd = subprocess.run([sys.executable, "-I", str(dispatch), "--target", tgt, "--event", "pre"],
+                                    input=json.dumps(deny_ev), capture_output=True, text=True, timeout=5)
+                ra = subprocess.run([sys.executable, "-I", str(dispatch), "--target", tgt, "--event", "pre"],
+                                    input=json.dumps(allow_ev), capture_output=True, text=True, timeout=5)
+                d_dec = getter(json.loads(rd.stdout or "{}")) if rd.stdout.strip() else None
+                a_dec = getter(json.loads(ra.stdout or "{}")) if ra.stdout.strip() else "allow"
+                if rd.returncode != 0 or d_dec != "deny":
+                    errors.append(f"dispatch.py {tgt} deny smoke failed")
+                if ra.returncode != 0 or a_dec not in ("allow", None):
+                    errors.append(f"dispatch.py {tgt} allow smoke failed")
+            except Exception as e:
+                errors.append(f"dispatch.py {tgt} error: {e}")
+
     try:
         r_ss = subprocess.run(
             [sys.executable, "-I", str(session_start), "--format", "agy"],
@@ -143,7 +305,7 @@ def check_hooks_live() -> dict:
     return {
         "name": "hooks_live",
         "status": "fail" if errors else "ok",
-        "detail": "; ".join(errors) if errors else "Claude & Antigravity PreToolUse + SessionStart hooks OK",
+        "detail": "; ".join(errors) if errors else "5-agent dispatch.py + pretool.py + SessionStart hooks OK",
     }
 
 
@@ -222,6 +384,8 @@ def run_checks(home: Path, custom_home: bool) -> dict:
     checks = [
         check_rule_budgets(),
         check_json_configs(home),
+        check_codex_and_mcpls(home),
+        check_web_research_and_skills(home, REPO),
         check_hooks_live(),
         check_memory_store(home, custom_home),
         check_chat_preferences(),
@@ -257,6 +421,16 @@ def auto_fix(home: Path, custom_home: bool, checks: list[dict]) -> list[str]:
         store = resolve_default_memory_dir(home=home, env=env)
         res = sync_store(store)
         fixed.append(f"reconciled {res['reconciled']} memory conflict(s) in {store}")
+
+    if by_name.get("web_research_and_skills", {}).get("status") == "warn":
+        skills_dir = REPO / ".rulesync" / "skills"
+        cleaned = 0
+        if skills_dir.is_dir():
+            for cache in list(skills_dir.rglob("__pycache__")):
+                shutil.rmtree(cache, ignore_errors=True)
+                cleaned += 1
+        if cleaned:
+            fixed.append(f"removed {cleaned} __pycache__ dir(s) under .rulesync/skills")
 
     if by_name.get("json_configs", {}).get("status") != "ok":
         try:

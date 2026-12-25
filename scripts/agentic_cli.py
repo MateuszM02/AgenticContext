@@ -39,6 +39,8 @@ Cross-agent setup for Claude Code, Google Antigravity, and Gemini (rules, skills
   update [--dry-run] [--force]   pull updates from git and re-run install.py
   status [--json]                show memory store, installed configs/plugins, git hook, and conflicts
   doctor [--fix] [--json]        run diagnostics (with --fix to auto-repair safe drift)
+  budget [--bench] [--json]      measure startup token footprint and hook latency across 5 agents
+  tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
   memory <args...>               manage shared memory store (delegates to agent-memory)
   scan [PATH] [--all]            run offline Trivy + Opengrep scan (delegates to security-scan)
   sync-prefs [--check|--write]   check or update chat/preferences.md from global.md
@@ -309,6 +311,45 @@ def cmd_status(args: argparse.Namespace, repo: Path = REPO, home: Path | None = 
     return 0
 
 
+def cmd_budget(args: argparse.Namespace, repo: Path = REPO, home: Path | None = None) -> int:
+    from agentic.budget import compute_budget, format_budget
+
+    resolved_home = (Path(args.home) if args.home else (home or Path.home())).resolve()
+    report = compute_budget(resolved_home, repo=repo, run_bench=bool(args.bench))
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_budget(report))
+    return 0
+
+
+def cmd_tools(args: argparse.Namespace, home: Path | None = None) -> int:
+    from agentic.tools_mgr import format_tools, list_tools, set_tool_state
+
+    resolved_home = (Path(args.home) if args.home else (home or Path.home())).resolve()
+    bin_dir = resolved_home / ".local" / "bin"
+    action = args.action or "list"
+    if action == "list":
+        items = list_tools(resolved_home, bin_dir=bin_dir)
+        print(json.dumps(items, indent=2) if args.json else format_tools(items))
+        return 0
+    if not args.name:
+        print(f"ERROR: `agentic-context tools {action}` requires a tool name.", file=sys.stderr)
+        return 2
+    try:
+        res = set_tool_state(args.name, action == "enable", resolved_home, bin_dir=bin_dir, agent=args.agent)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        state_lbl = "enabled" if res["enabled"] else "disabled"
+        where = ", ".join(res["changed"]) if res["changed"] else "no matching config updated"
+        print(f"{res['name']}: {state_lbl} ({where})")
+    return 0
+
+
 def cmd_completion(args: argparse.Namespace, repo: Path = REPO) -> int:
     from agentic.installer.cli_meta import COMPLETION_FILES
 
@@ -391,7 +432,9 @@ def main(argv: list[str] | None = None) -> int:
         topic = rest[0]
         if topic in ("memory", "scan", "doctor", "sync-prefs", "build-plugin", "install", "uninstall"):
             return main([topic, "--help"])
-        return main([topic, "--help"]) if topic in ("version", "update", "status", "completion") else main(["-h"])
+        if topic in ("version", "update", "status", "budget", "tools", "completion"):
+            return main([topic, "--help"])
+        return main(["-h"])
 
     ap = argparse.ArgumentParser(prog="agentic-context")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -408,6 +451,18 @@ def main(argv: list[str] | None = None) -> int:
     p_st = sub.add_parser("status")
     p_st.add_argument("--json", action="store_true")
 
+    p_bg = sub.add_parser("budget")
+    p_bg.add_argument("--home", type=Path, help="inspect configs under this folder instead of HOME")
+    p_bg.add_argument("--bench", action="store_true", help="run 3-iteration median hook latency benchmark")
+    p_bg.add_argument("--json", action="store_true")
+
+    p_tl = sub.add_parser("tools")
+    p_tl.add_argument("action", nargs="?", choices=("list", "enable", "disable"), default="list")
+    p_tl.add_argument("name", nargs="?", help="tool/plugin/MCP name for enable/disable")
+    p_tl.add_argument("--agent", choices=("all", "agy", "claude", "codex", "copilot", "cursor"), default="all")
+    p_tl.add_argument("--home", type=Path, help="manage configs under this folder instead of HOME")
+    p_tl.add_argument("--json", action="store_true")
+
     p_comp = sub.add_parser("completion")
     p_comp.add_argument("shell", choices=("zsh", "bash", "pwsh"))
 
@@ -418,6 +473,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_update(args)
     if args.cmd == "status":
         return cmd_status(args)
+    if args.cmd == "budget":
+        return cmd_budget(args)
+    if args.cmd == "tools":
+        return cmd_tools(args)
     if args.cmd == "completion":
         return cmd_completion(args)
     return 0
