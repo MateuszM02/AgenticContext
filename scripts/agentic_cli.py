@@ -43,6 +43,7 @@ Cross-agent setup for Claude Code, Google Antigravity, and Gemini (rules, skills
   sync-prefs [--check|--write]   check or update chat/preferences.md from global.md
   build-plugin [args...]         build and validate Antigravity plugin bundle
   install [args...]              run install.py (--antigravity-plugin, --with-git-hook, --home DIR)
+  uninstall [args...]            run interactive uninstaller (--yes, --keep-tools, --keep-system-deps)
   completion <zsh|bash|pwsh>     print shell tab-completion script
 
 Global flags:
@@ -339,6 +340,36 @@ def main(argv: list[str] | None = None) -> int:
         return _delegate("scripts/sync_chat_prefs.py", rest or ["--check"])
     if subcmd == "install":
         return _delegate("install.py", rest, cwd=REPO)
+    if subcmd == "uninstall":
+        if any(a in ("-h", "--help") for a in rest):
+            print(
+                "Usage: agentic-context uninstall [options]\n"
+                "Removes AgenticContext configs, hooks, rules, skills, subagents, completions, launchers, and caches.\n"
+                "Prompts (Enter = yes) before removing shared CLI tools or tracked Homebrew/winget packages.\n\n"
+                "  -y, --yes               answer yes to every prompt\n"
+                "  --keep-tools            keep shared CLI tools and optional CLIs\n"
+                "  --keep-node-modules     keep repo node_modules/\n"
+                "  --keep-system-deps      keep tracked Homebrew/winget packages\n"
+                "  --home DIR              operate on DIR instead of $HOME (non-interactive)\n\n"
+                "Env: AGENTIC_CONTEXT_AUTO_UNINSTALL=1 answers yes to every prompt automatically."
+            )
+            return 0
+        if "--home" in rest or any(a.startswith("--home=") for a in rest):
+            return _delegate("uninstall.py", rest, cwd=REPO)
+        if os.name == "nt":
+            flag_map = {
+                "-y": "-Yes",
+                "--yes": "-Yes",
+                "--keep-tools": "-KeepTools",
+                "--keep-node-modules": "-KeepNodeModules",
+                "--keep-system-deps": "-KeepSystemDeps",
+            }
+            ps_args = [flag_map.get(a, a) for a in rest]
+            return subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(REPO / "uninstall.ps1"), *ps_args],
+                cwd=REPO,
+            ).returncode
+        return subprocess.run(["bash", str(REPO / "uninstall.sh"), *rest], cwd=REPO).returncode
     if subcmd == "build-plugin":
         if "--out" not in rest and not any(a.startswith("--out=") for a in rest) and "-h" not in rest and "--help" not in rest:
             rest = ["--out", str(Path.home() / ".gemini" / "config" / "plugins" / "agentic-context"), "--validate", *rest]
@@ -348,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"agentic-context v{read_version(REPO)}\n{USAGE_HELP}", end="")
             return 0
         topic = rest[0]
-        if topic in ("memory", "scan", "doctor", "sync-prefs", "build-plugin", "install"):
+        if topic in ("memory", "scan", "doctor", "sync-prefs", "build-plugin", "install", "uninstall"):
             return main([topic, "--help"])
         return main([topic, "--help"]) if topic in ("version", "update", "status", "completion") else main(["-h"])
 

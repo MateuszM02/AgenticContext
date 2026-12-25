@@ -77,6 +77,8 @@ def macos_asset(name: str, tag: str) -> str | None:
         "rtk": "rtk-oss-aarch64-apple-darwin.tar.gz" if arm else "rtk-oss-x86_64-apple-darwin.tar.gz",
         "trivy": f"trivy_{v}_macOS-ARM64.tar.gz" if arm else f"trivy_{v}_macOS-64bit.tar.gz",
         "opengrep": "opengrep_osx_arm64" if arm else "opengrep_osx_x86",
+        "mcpls": "mcpls-aarch64-apple-darwin.tar.gz" if arm else "mcpls-x86_64-apple-darwin.tar.gz",
+        "codebase-memory-mcp": "codebase-memory-mcp-darwin-arm64.tar.gz" if arm else "codebase-memory-mcp-darwin-amd64.tar.gz",
     }.get(name)
 
 
@@ -118,7 +120,10 @@ def ensure_tool(name: str, bin_dir: Path) -> str | None:
                 sys.exit(f"{name}: checksum mismatch for {path.name}")
             if path.suffix == ".zip":
                 with zipfile.ZipFile(path) as z:
-                    (bin_dir / f"{name}.exe").write_bytes(z.read(f"{name}.exe"))
+                    match = next((n for n in z.namelist() if Path(n).name == f"{name}.exe"), None)
+                    if not match:
+                        sys.exit(f"{name}: {name}.exe not found in {path.name}")
+                    (bin_dir / f"{name}.exe").write_bytes(z.read(match))
             else:
                 shutil.copyfile(path, bin_dir / f"{name}.exe")
         print(f"installed {name} {tool['tag']} to {bin_dir}")

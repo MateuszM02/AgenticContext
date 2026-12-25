@@ -13,6 +13,7 @@ _agentic_context_comp() {
     'sync-prefs:check or update chat/preferences.md from global.md'
     'build-plugin:build and validate Antigravity plugin bundle'
     'install:run install.py with optional flags'
+    'uninstall:remove AgenticContext configs, tools, and completions'
     'completion:print zsh, bash, or pwsh completion script'
   )
 
@@ -116,6 +117,21 @@ _agentic_context_comp() {
         _files -/; return
       fi
       _describe -t flags 'install flag' ('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook')
+      ;;
+    uninstall)
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      _describe -t flags 'uninstall flag' (
+        '-y:answer yes to every prompt'
+        '--yes:answer yes to every prompt'
+        '--keep-tools:keep shared CLI tools and optional CLIs'
+        '--keep-node-modules:keep repo node_modules/'
+        '--keep-system-deps:keep tracked Homebrew packages'
+        '--home:custom home dir (non-interactive)'
+        '-h:show help'
+        '--help:show help'
+      )
       ;;
     completion)
       if (( CURRENT == 3 )); then

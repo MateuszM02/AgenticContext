@@ -17,14 +17,20 @@ SERVERS = {
     "pyright-langserver": "pyright",
 }
 ENV_KEYS = ("AGENTIC_CONTEXT_DIR", "CLAUDE_GLOBAL_DIR", "APPFORGE_MEMORY_DIR")
-TOOL_NAMES = ("rtk", "trivy", "opengrep")
-LAUNCHER_NAMES = (*SERVERS.keys(), "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect")
+TOOL_NAMES = ("rtk", "trivy", "opengrep", "mcpls", "codebase-memory-mcp")
+LAUNCHER_NAMES = (*SERVERS.keys(), "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect", "web-research")
+MANAGED_MCP_NAMES = ("agensi", "mcpls", "context7", "chrome-devtools")
 MANAGED_HOOK_MARKERS = (
     "pretool.py",
+    "commit_guard.py",
+    "agy_guard.py",
     "memory_commit.py",
     "precompact.py",
     "session_start.py",
     "session_end.py",
+    "verify_stop.py",
+    "drift_notify.py",
+    "hook_adapter.py",
     "rtk hook claude",
 )
 STATUSLINE_MARKERS = ("scripts/statusline.py", "scripts\\statusline.py")

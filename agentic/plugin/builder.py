@@ -77,49 +77,50 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
             write_lf(out_dir / "agents" / af.name, build_agent_markdown(af))
 
     raw_hooks = read_json(REPO / ".rulesync" / "hooks.jsonc").get("antigravity-ide", {}).get("hooks", {})
+    plugin_hook_specs = (
+        ("pretool.py", '{"decision":"allow"}', ()),
+        ("commit_guard.py", '{"decision":"allow"}', ()),
+        ("agy_guard.py", '{"decision":"allow"}', ()),
+        ("memory_commit.py", "{}", ()),
+        ("session_start.py", "{}", ("--format", "agy")),
+        ("session_end.py", "{}", ("--format", "agy", "--event", "stop")),
+        ("verify_stop.py", "{}", ("--format", "agy")),
+    )
+
+    def _rewrite_plugin_handler(entry: dict, default_timeout: int) -> dict | None:
+        cmd = str(entry.get("command", ""))
+        for script_name, fallback, extra in plugin_hook_specs:
+            if script_name in cmd:
+                return {
+                    "type": "command",
+                    "command": hook_command(script_name, fallback, extra_args=extra),
+                    "timeout": entry.get("timeout", default_timeout),
+                }
+        return None
+
+    def _grouped(raw_list: list, default_timeout: int) -> list[dict]:
+        out: list[dict] = []
+        for e in raw_list:
+            handler = _rewrite_plugin_handler(e, default_timeout)
+            if handler:
+                out.append({"matcher": e["matcher"], "hooks": [handler]})
+        return out
+
+    def _flat(raw_list: list, default_timeout: int) -> list[dict]:
+        return [h for e in raw_list if (h := _rewrite_plugin_handler(e, default_timeout))]
+
     plugin_hooks = {
-        "PreToolUse": [
-            {
-                "matcher": e["matcher"],
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": hook_command("pretool.py", '{"decision":"allow"}'),
-                        "timeout": e.get("timeout", 15),
-                    }
-                ],
-            }
-            for e in raw_hooks.get("preToolUse", [])
-        ],
-        "PostToolUse": [
-            {
-                "matcher": e["matcher"],
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": hook_command("memory_commit.py", "{}"),
-                        "timeout": e.get("timeout", 30),
-                    }
-                ],
-            }
-            for e in raw_hooks.get("postToolUse", [])
-        ],
-        "SessionStart": [
+        "PreToolUse": _grouped(raw_hooks.get("preToolUse", []), 15),
+        "PostToolUse": _grouped(raw_hooks.get("postToolUse", []), 30),
+        "SessionStart": _flat(raw_hooks.get("sessionStart", []), 10),
+        "PostInvocation": [
             {
                 "type": "command",
-                "command": hook_command("session_start.py", "{}", extra_args=("--format", "agy")),
-                "timeout": e.get("timeout", 10),
+                "command": hook_command("drift_notify.py", "{}"),
+                "timeout": 5,
             }
-            for e in raw_hooks.get("sessionStart", [])
         ],
-        "Stop": [
-            {
-                "type": "command",
-                "command": hook_command("session_end.py", "{}", extra_args=("--format", "agy", "--event", "stop")),
-                "timeout": e.get("timeout", 15),
-            }
-            for e in raw_hooks.get("stop", [])
-        ],
+        "Stop": _flat(raw_hooks.get("stop", []), 15),
     }
     plugin_hooks = {k: v for k, v in plugin_hooks.items() if v}
     write_json(out_dir / "hooks.json", {"agentic-context": plugin_hooks})

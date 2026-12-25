@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+- Expanded `rulesync` and installer/uninstaller support to 5 coding agents: **Claude Code**, **Google Antigravity (IDE & CLI)**, **GPT Codex**, **GitHub Copilot**, and **Cursor** (via `hooks/hook_adapter.py`).
+- Added project-independent lifecycle hooks: `commit_guard.py` (manifest version sync, opt-in version bump, cross-OS shell lint), `agy_guard.py` (`agy` flag/slug checks + LLM eval confirmation), `verify_stop.py` (change-gated offline test runner), and `drift_notify.py` (zero-token `PostInvocation` drift notice).
+- Added 7 specialized subagents: `cross-os-installer-auditor`, `repro-fixture-engineer`, `eval-regression-analyst`, `web-ui-verifier`, `skill-plugin-packager`, `web-researcher`, and `repo-optimizer`.
+- Added `repo-architect` orchestrator skill (`scripts/audit_layout.py`, greenfield/brownfield guides) and local non-LLM `web-research` CLI (`trafilatura` + `ddgs`).
+- Packaged ecosystem MCPs and tools in `install.py` / `deps.json` (`mcpls`, `codebase-memory-mcp`/`cbm`, `fast-anything`, `skillspector`, `egm` disabled by default; `context7` and `chrome-devtools` configured for non-Antigravity agents) plus compact 1-line `SessionStart` pointer for on-demand tools.
+- Upgraded `uninstall.sh`, `uninstall.ps1`, and `uninstall.py` to JobFinder-style interactive confirmation (`Enter` = yes, `-y`/`--yes`, `AGENTIC_CONTEXT_AUTO_UNINSTALL=1`, never blocks non-interactively) and added `agentic-context uninstall` + completions.
+
 ## 1.1.0
 - Added unified `agentic-context` CLI (`help`, `version`, `update`, `status`, `doctor`, `memory`, `scan`, `sync-prefs`, `build-plugin`, `install`, `completion`).
 - Added `update` (`--dry-run`, `--force`) and `version` commands with install-manifest mismatch detection and delta release notes.

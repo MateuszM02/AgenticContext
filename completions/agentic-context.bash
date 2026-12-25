@@ -34,7 +34,7 @@ _agentic_context_complete() {
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
-  local cmds="help version update status doctor memory scan sync-prefs build-plugin install completion"
+  local cmds="help version update status doctor memory scan sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
     COMPREPLY=( $(compgen -W "$cmds -h --help --version" -- "$cur") )
@@ -57,6 +57,9 @@ _agentic_context_complete() {
       ;;
     install)
       if [ "$prev" = "--home" ]; then COMPREPLY=( $(compgen -d -- "$cur") ); else COMPREPLY=( $(compgen -W "--home --antigravity-plugin --with-git-hook" -- "$cur") ); fi
+      ;;
+    uninstall)
+      if [ "$prev" = "--home" ]; then COMPREPLY=( $(compgen -d -- "$cur") ); else COMPREPLY=( $(compgen -W "-y --yes --keep-tools --keep-node-modules --keep-system-deps --home -h --help" -- "$cur") ); fi
       ;;
     completion) COMPREPLY=( $(compgen -W "zsh bash pwsh" -- "$cur") ) ;;
   esac

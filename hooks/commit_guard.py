@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""PreToolUse hook on `git commit`: version-bump/manifest-sync gate and cross-OS shell lint."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+_COMMIT_RE = re.compile(r"\bgit\b(?:\s+-[cC]\s+\S+)*\s+commit\b")
+_GIT_C_RE = re.compile(r'\bgit\b\s+-C\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
+_RULE_RE = re.compile(
+    r"(?i)every\s+commit.*bumps?\s+(?:its\s+)?(?:__)?version|bump\s+(?:its\s+|the\s+)?(?:__)?version.*every\s+commit"
+)
+_PYPROJECT_VER_RE = re.compile(r'(?ms)^\[project\]\s.*?\nversion\s*=\s*["\']([^"\']+)["\']')
+_CARGO_VER_RE = re.compile(r'(?ms)^\[package\]\s.*?\nversion\s*=\s*["\']([^"\']+)["\']')
+_INIT_VER_RE = re.compile(r'(?m)^__version__\s*=\s*["\']([^"\']+)["\']')
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+
+_PLUGIN_MANIFESTS = (
+    "plugin.json",
+    ".antigravity-plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+    ".gemini-plugin/plugin.json",
+)
+_NON_APP_PREFIXES = (".github/", "docs/", "tests/", "evals/", "reports/", "research_notes/")
+_NON_APP_NAMES = {".gitignore", ".gitattributes", ".aiignore", "license", "changelog", "changelog.md"}
+_NON_APP_EXTS = {".md", ".txt", ".rst"}
+
+
+def _emit(decision: str, reason: str, is_agy: bool) -> None:
+    if is_agy:
+        out = {"decision": decision}
+        if reason:
+            out["reason"] = f"commit-guard: {reason}"
+        print(json.dumps(out))
+    elif decision == "deny":
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": f"commit-guard: {reason}",
+            }
+        }))
+    else:
+        print("{}")
+    sys.exit(0)
+
+
+def _git(repo: Path, *args: str, text: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=text,
+        encoding="utf-8" if text else None,
+        errors="replace" if text else None,
+        timeout=8,
+    )
+
+
+def _git_cwd(part: str, default_cwd: str) -> Path:
+    m = _GIT_C_RE.search(part)
+    if not m:
+        return Path(default_cwd)
+    target = os.path.expanduser(m.group(1) or m.group(2) or m.group(3))
+    p = Path(target)
+    return p if p.is_absolute() else (Path(default_cwd) / p)
+
+
+def _read_staged_or_wt(repo: Path, rel: str, staged: set[str]) -> bytes | None:
+    if rel in staged:
+        r = _git(repo, "show", f":{rel}", text=False)
+        if r.returncode == 0:
+            return r.stdout
+    fp = repo / rel
+    if fp.is_file():
+        try:
+            return fp.read_bytes()
+        except OSError:
+            return None
+    return None
+
+
+def _parse_version(rel: str, raw: bytes) -> str | None:
+    txt = raw.decode("utf-8", errors="replace").strip()
+    name = Path(rel).name
+    if rel == "VERSION":
+        line = txt.splitlines()[0].strip() if txt else ""
+        return line if _SEMVER_RE.match(line) else None
+    if name in ("package.json", "plugin.json"):
+        try:
+            val = json.loads(txt).get("version")
+            return str(val).strip() if isinstance(val, str) and val.strip() else None
+        except ValueError:
+            return None
+    if rel == "pyproject.toml":
+        m = _PYPROJECT_VER_RE.search(txt)
+        return m.group(1).strip() if m else None
+    if rel == "Cargo.toml":
+        m = _CARGO_VER_RE.search(txt)
+        return m.group(1).strip() if m else None
+    if name == "__init__.py":
+        m = _INIT_VER_RE.search(txt)
+        return m.group(1).strip() if m else None
+    return None
+
+
+def _discover_manifests(repo: Path, staged: set[str]) -> dict[str, str]:
+    candidates = ["VERSION", "package.json", *_PLUGIN_MANIFESTS, "pyproject.toml", "Cargo.toml"]
+    src_dir = repo / "src"
+    if src_dir.is_dir():
+        for init_py in sorted(src_dir.glob("*/__init__.py")):
+            candidates.append(init_py.relative_to(repo).as_posix())
+    versions: dict[str, str] = {}
+    for rel in candidates:
+        if rel not in staged and not (repo / rel).is_file():
+            continue
+        raw = _read_staged_or_wt(repo, rel, staged)
+        if raw is not None:
+            ver = _parse_version(rel, raw)
+            if ver:
+                versions[rel] = ver
+    return versions
+
+
+def _is_app_file(rel: str, version_files: set[str]) -> bool:
+    if rel in version_files:
+        return False
+    low = rel.lower()
+    if any(low.startswith(p) for p in _NON_APP_PREFIXES):
+        return False
+    name = Path(low).name
+    if name in _NON_APP_NAMES or name.startswith("changelog"):
+        return False
+    return Path(low).suffix not in _NON_APP_EXTS
+
+
+def _version_rule_active(repo: Path) -> bool:
+    if os.environ.get("AGENTIC_REQUIRE_VERSION_BUMP") == "1":
+        return True
+    if (repo / ".agentic-version-gate").is_file():
+        return True
+    for doc in ("CLAUDE.md", "AGENTS.md", "GEMINI.md"):
+        p = repo / doc
+        if p.is_file():
+            try:
+                if _RULE_RE.search(p.read_text(encoding="utf-8", errors="replace")):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def _check_versions(repo: Path, staged: set[str]) -> str | None:
+    if os.environ.get("AGENTIC_SKIP_VERSION_GATE") == "1":
+        return None
+    versions = _discover_manifests(repo, staged)
+    if not versions:
+        return None
+
+    # Check parity across mirrored manifest pairs when at least one member is staged.
+    groups: list[list[str]] = []
+    pkg_plug = [k for k in ("package.json", *_PLUGIN_MANIFESTS) if k in versions]
+    if len(pkg_plug) >= 2:
+        groups.append(pkg_plug)
+    ver_py = [k for k in ("VERSION", "pyproject.toml") if k in versions]
+    if len(ver_py) >= 2:
+        groups.append(ver_py)
+    for grp in groups:
+        if any(k in staged for k in grp):
+            distinct = {versions[k] for k in grp}
+            if len(distinct) > 1:
+                summary = ", ".join(f"{k}={versions[k]}" for k in grp)
+                return f"manifest versions out of sync ({summary}). Align them before committing."
+
+    if _version_rule_active(repo):
+        ver_set = set(versions.keys())
+        app_staged = sorted(f for f in staged if _is_app_file(f, ver_set))
+        if app_staged and not (staged & ver_set):
+            targets = ", ".join(sorted(ver_set))
+            sample = ", ".join(app_staged[:3])
+            return (
+                f"app code changed ({sample}) without bumping version ({targets}). "
+                "Bump the version or set AGENTIC_SKIP_VERSION_GATE=1."
+            )
+    return None
+
+
+def _check_shell_lint(repo: Path, staged: set[str]) -> str | None:
+    if os.environ.get("AGENTIC_SKIP_SHELL_LINT") == "1":
+        return None
+    targets = sorted(
+        f for f in staged
+        if Path(f).suffix.lower() in (".sh", ".bash", ".zsh", ".ps1")
+        or f.startswith("completions/")
+    )
+    if not targets:
+        return None
+
+    bash_bin = shutil.which("bash")
+    zsh_bin = shutil.which("zsh")
+    sc_bin = shutil.which("shellcheck")
+    pwsh_bin = shutil.which("pwsh")
+
+    for rel in targets:
+        r = _git(repo, "show", f":{rel}", text=False)
+        if r.returncode != 0:
+            continue
+        raw = r.stdout
+        ext = Path(rel).suffix.lower()
+        is_zsh_comp = rel.startswith("completions/") and raw.startswith(b"#compdef")
+        is_unix_sh = ext in (".sh", ".bash", ".zsh") or is_zsh_comp or (
+            rel.startswith("completions/") and raw.startswith(b"#!") and b"sh" in raw.splitlines()[0]
+        )
+
+        if is_unix_sh:
+            if raw.startswith(b"\xef\xbb\xbf"):
+                return f"{rel}: UTF-8 BOM found in Unix shell script."
+            if b"\r\n" in raw:
+                return f"{rel}: CRLF line endings found in Unix shell script."
+            with tempfile.NamedTemporaryFile(suffix=ext or ".sh", delete=False) as tf:
+                tf.write(raw)
+                tmp_path = tf.name
+            try:
+                if ext == ".zsh" or is_zsh_comp:
+                    if zsh_bin:
+                        chk = subprocess.run([zsh_bin, "-n", tmp_path], capture_output=True, text=True, timeout=5)
+                        if chk.returncode != 0:
+                            err = (chk.stderr or chk.stdout).strip().splitlines()[:3]
+                            return f"{rel}: zsh syntax error: {' | '.join(err)}"
+                else:
+                    if bash_bin:
+                        chk = subprocess.run([bash_bin, "-n", tmp_path], capture_output=True, text=True, timeout=5)
+                        if chk.returncode != 0:
+                            err = (chk.stderr or chk.stdout).strip().splitlines()[:3]
+                            return f"{rel}: bash syntax error: {' | '.join(err)}"
+                    if sc_bin:
+                        chk = subprocess.run([sc_bin, "-S", "error", tmp_path], capture_output=True, text=True, timeout=8)
+                        if chk.returncode != 0:
+                            err = (chk.stdout or chk.stderr).strip().splitlines()[:3]
+                            return f"{rel}: shellcheck error: {' | '.join(err)}"
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        elif ext == ".ps1" and pwsh_bin:
+            with tempfile.NamedTemporaryFile(suffix=".ps1", delete=False) as tf:
+                tf.write(raw)
+                tmp_path = tf.name
+            try:
+                ps_cmd = (
+                    "$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile("
+                    f"'{tmp_path.replace(chr(39), chr(39)*2)}',[ref]$null,[ref]$e); "
+                    "if ($e) { $e | ForEach-Object { $_.Message }; exit 1 }"
+                )
+                chk = subprocess.run([pwsh_bin, "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=8)
+                if chk.returncode != 0:
+                    err = (chk.stdout or chk.stderr).strip().splitlines()[:3]
+                    return f"{rel}: PowerShell syntax error: {' | '.join(err)}"
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    return None
+
+
+def main() -> None:
+    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
+    d = json.loads(raw) if raw else {}
+    is_agy = "toolCall" in d
+    if is_agy:
+        tc = d.get("toolCall") or {}
+        tool, ti = tc.get("name", ""), tc.get("args") or {}
+        cwd = ti.get("Cwd") or d.get("cwd") or "."
+    else:
+        tool, ti, cwd = d.get("tool_name", ""), d.get("tool_input") or {}, d.get("cwd") or "."
+
+    if tool not in ("run_command", "Bash", "PowerShell"):
+        _emit("allow", "", is_agy)
+
+    cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
+    if not _COMMIT_RE.search(cmd):
+        _emit("allow", "", is_agy)
+
+    for part in re.split(r"[;&|\n]+", cmd):
+        if not _COMMIT_RE.search(part):
+            continue
+        repo = _git_cwd(part, cwd)
+        if not repo.is_dir():
+            continue
+        top = _git(repo, "rev-parse", "--show-toplevel")
+        if top.returncode != 0:
+            continue
+        root = Path(top.stdout.strip())
+        st = _git(root, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=ACMR")
+        if st.returncode != 0:
+            continue
+        staged = {ln.strip().replace("\\", "/") for ln in st.stdout.splitlines() if ln.strip()}
+        if not staged:
+            continue
+        for check in (_check_versions, _check_shell_lint):
+            err = check(root, staged)
+            if err:
+                _emit("deny", err, is_agy)
+
+    _emit("allow", "", is_agy)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        # Non-security lint hook fails open so unexpected errors never wedge commits.
+        print("{}")
+        sys.exit(0)

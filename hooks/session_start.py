@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -12,10 +13,18 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from agentic.common import strip_jsonc  # noqa: E402
 from agentic.memory.paths import resolve_store  # noqa: E402
 from agentic.memory.store import load_entries  # noqa: E402
 from agentic.security import has_secret  # noqa: E402
 from agentic.yaml_frontmatter import split_frontmatter  # noqa: E402
+
+_OPTIONAL_CLIS = (
+    ("codebase-memory-mcp", "code graph"),
+    ("fast-anything", "profiler"),
+    ("skillspector", "skill audit"),
+    ("web-research", "clean web text"),
+)
 
 
 def read_handoff(cwd: str) -> str:
@@ -109,7 +118,18 @@ def discover_agents(is_agy: bool) -> list[tuple[str, str]]:
             dirs = [home / ".gemini" / "config" / "agents"]
             plugins_dir = home / ".gemini" / "config" / "plugins"
             if plugins_dir.is_dir():
-                dirs.extend(sorted(p for p in plugins_dir.glob("*/agents") if p.is_dir()))
+                for p in sorted(plugins_dir.glob("*/agents")):
+                    if not p.is_dir():
+                        continue
+                    pj = p.parent / "plugin.json"
+                    if pj.is_file():
+                        try:
+                            pmeta = json.loads(strip_jsonc(pj.read_text(encoding="utf-8", errors="replace")))
+                            if isinstance(pmeta, dict) and pmeta.get("disabled") is True:
+                                continue
+                        except Exception:
+                            pass
+                    dirs.append(p)
         else:
             dirs = [home / ".claude" / "agents"]
 
@@ -154,6 +174,58 @@ def agents_context_block(is_agy: bool) -> str:
     return "\n".join(lines)
 
 
+def _is_real_user_home(home: Path) -> bool:
+    try:
+        if os.name == "posix":
+            import pwd
+
+            real = pwd.getpwuid(os.getuid()).pw_dir
+            return os.path.normcase(os.path.realpath(str(home))) == os.path.normcase(os.path.realpath(real))
+        return not str(home).lower().startswith(os.path.realpath(os.environ.get("TEMP") or "").lower() or "\0")
+    except Exception:
+        return False
+
+
+def discover_optional_tools(is_agy: bool) -> tuple[list[tuple[str, str]], list[str]]:
+    """Finds installed on-demand CLIs and disabled Antigravity plugins (0 startup tokens)."""
+    if os.environ.get("AGENTIC_DISABLE_TOOLS_HINT") == "1":
+        return ([], [])
+    home = Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
+    is_real_home = _is_real_user_home(home)
+    local_bin = home / ".local" / "bin"
+    clis: list[tuple[str, str]] = []
+    for name, role in _OPTIONAL_CLIS:
+        local_hit = (local_bin / name).is_file() or (local_bin / f"{name}.exe").is_file() or (local_bin / f"{name}.cmd").is_file()
+        if local_hit or (is_real_home and shutil.which(name)):
+            clis.append((name, role))
+
+    disabled_plugins: list[str] = []
+    if is_agy:
+        plugins_dir = home / ".gemini" / "config" / "plugins"
+        if plugins_dir.is_dir():
+            for pj in sorted(plugins_dir.glob("*/plugin.json")):
+                try:
+                    meta = json.loads(strip_jsonc(pj.read_text(encoding="utf-8", errors="replace")))
+                except Exception:
+                    continue
+                if isinstance(meta, dict) and meta.get("disabled") is True:
+                    disabled_plugins.append(pj.parent.name)
+    return (clis, disabled_plugins)
+
+
+def optional_tools_block(is_agy: bool) -> str:
+    """Formats installed on-demand CLIs and disabled plugins as a single compact line."""
+    clis, disabled_plugins = discover_optional_tools(is_agy)
+    segs: list[str] = []
+    if clis:
+        segs.append("CLIs " + ", ".join(f"`{n}` ({r})" for n, r in clis))
+    if disabled_plugins:
+        segs.append("off plugins (toggle via customization://<dir>): " + ", ".join(disabled_plugins))
+    if not segs:
+        return ""
+    return "On-demand tools (0-token until used): " + "; ".join(segs) + "."
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--format", choices=("auto", "claude", "agy"), default="auto")
@@ -180,7 +252,11 @@ def main() -> None:
         agents_block = agents_context_block(is_agy)
     except Exception:
         agents_block = ""
-    parts = [p for p in (read_handoff(cwd), mem_block, agents_block) if p]
+    try:
+        tools_block = optional_tools_block(is_agy)
+    except Exception:
+        tools_block = ""
+    parts = [p for p in (read_handoff(cwd), mem_block, agents_block, tools_block) if p]
     msg = "\n\n".join(parts)
 
     if is_agy:

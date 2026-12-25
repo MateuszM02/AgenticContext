@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Regression tests for commit_guard.py, agy_guard.py, verify_stop.py, and drift_notify.py.
+
+Run: python3 -I hooks/test_new_hooks.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def _run_hook(script: str, payload: dict, env_extra: dict[str, str] | None = None, args: tuple[str, ...] = ()) -> dict:
+    env = dict(os.environ)
+    if env_extra:
+        env.update(env_extra)
+    r = subprocess.run(
+        [sys.executable, "-I", str(HERE / script), *args],
+        input=json.dumps(payload).encode("utf-8"),
+        capture_output=True,
+        env=env,
+        timeout=15,
+    )
+    assert r.returncode == 0, f"{script} exited {r.returncode}: {r.stderr.decode(errors='replace')}"
+    out = r.stdout.decode("utf-8", errors="replace").strip()
+    return json.loads(out) if out else {}
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def _init_repo(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q")
+    _git(path, "config", "user.email", "96058912+MateuszM02@users.noreply.github.com")
+    _git(path, "config", "user.name", "t")
+    return path
+
+
+def _agy_pre(tool: str, args: dict, cwd: Path) -> dict:
+    return {"hookEventName": "PreToolUse", "toolCall": {"name": tool, "args": args}, "cwd": str(cwd)}
+
+
+def _claude_pre(tool: str, ti: dict, cwd: Path) -> dict:
+    return {"tool_name": tool, "tool_input": ti, "cwd": str(cwd)}
+
+
+def test_commit_guard() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+
+        # 1. Non-commit command fast-allow
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git status"}, tmp))
+        assert r["decision"] == "allow", r
+
+        # 2. Manifest parity mismatch (package.json vs plugin.json)
+        repo = _init_repo(tmp / "parity")
+        (repo / "package.json").write_text(json.dumps({"name": "x", "version": "1.2.0"}), encoding="utf-8")
+        (repo / "plugin.json").write_text(json.dumps({"name": "x", "version": "1.1.0"}), encoding="utf-8")
+        _git(repo, "add", "package.json", "plugin.json")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m x"}, repo))
+        assert r["decision"] == "deny" and "out of sync" in r["reason"], r
+        rc = _run_hook("commit_guard.py", _claude_pre("Bash", {"command": "git commit -m x"}, repo))
+        assert rc["hookSpecificOutput"]["permissionDecision"] == "deny", rc
+
+        # Align versions -> allow
+        (repo / "plugin.json").write_text(json.dumps({"name": "x", "version": "1.2.0"}), encoding="utf-8")
+        _git(repo, "add", "plugin.json")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m x"}, repo))
+        assert r["decision"] == "allow", r
+
+        # 3. Opt-in version bump rule via CLAUDE.md
+        vrepo = _init_repo(tmp / "vbump")
+        (vrepo / "src" / "app").mkdir(parents=True)
+        (vrepo / "CLAUDE.md").write_text("Every commit that touches the app bumps its version.\n", encoding="utf-8")
+        (vrepo / "src" / "app" / "__init__.py").write_text('__version__ = "0.1.0"\n', encoding="utf-8")
+        (vrepo / "src" / "app" / "main.py").write_text("x = 1\n", encoding="utf-8")
+        _git(vrepo, "add", ".")
+        _git(vrepo, "commit", "-q", "-m", "init")
+
+        # App edit without version bump -> deny
+        (vrepo / "src" / "app" / "main.py").write_text("x = 2\n", encoding="utf-8")
+        _git(vrepo, "add", "src/app/main.py")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m change"}, vrepo))
+        assert r["decision"] == "deny" and "without bumping version" in r["reason"], r
+
+        # Skip override -> allow
+        r = _run_hook(
+            "commit_guard.py",
+            _agy_pre("run_command", {"CommandLine": "git commit -m change"}, vrepo),
+            env_extra={"AGENTIC_SKIP_VERSION_GATE": "1"},
+        )
+        assert r["decision"] == "allow", r
+
+        # Bump version -> allow
+        (vrepo / "src" / "app" / "__init__.py").write_text('__version__ = "0.2.0"\n', encoding="utf-8")
+        _git(vrepo, "add", "src/app/__init__.py")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m change"}, vrepo))
+        assert r["decision"] == "allow", r
+        _git(vrepo, "commit", "-q", "-m", "bump")
+
+        # Docs-only edit without version bump -> allow
+        (vrepo / "README.md").write_text("# hi\n", encoding="utf-8")
+        _git(vrepo, "add", "README.md")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m docs"}, vrepo))
+        assert r["decision"] == "allow", r
+
+        # 4. Cross-OS shell lint: BOM, CRLF, syntax error, clean script
+        srepo = _init_repo(tmp / "shlint")
+        (srepo / "bad_bom.sh").write_bytes(b"\xef\xbb\xbf#!/bin/sh\necho ok\n")
+        _git(srepo, "add", "bad_bom.sh")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m bom"}, srepo))
+        assert r["decision"] == "deny" and "BOM" in r["reason"], r
+        _git(srepo, "rm", "--cached", "-f", "bad_bom.sh")
+
+        (srepo / "bad_crlf.sh").write_bytes(b"#!/bin/sh\r\necho ok\r\n")
+        _git(srepo, "add", "bad_crlf.sh")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m crlf"}, srepo))
+        assert r["decision"] == "deny" and "CRLF" in r["reason"], r
+        _git(srepo, "rm", "--cached", "-f", "bad_crlf.sh")
+
+        (srepo / "bad_syn.sh").write_bytes(b"#!/bin/bash\nif true; then\n  echo unclosed\n")
+        _git(srepo, "add", "bad_syn.sh")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m syn"}, srepo))
+        assert r["decision"] == "deny" and "syntax error" in r["reason"], r
+        _git(srepo, "rm", "--cached", "-f", "bad_syn.sh")
+
+        (srepo / "ok.sh").write_bytes(b"#!/bin/bash\necho ok\n")
+        _git(srepo, "add", "ok.sh")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": "git commit -m ok"}, srepo))
+        assert r["decision"] == "allow", r
+
+        # git -C support
+        (srepo / "bad_syn.sh").write_bytes(b"#!/bin/bash\nif true; then\n")
+        _git(srepo, "add", "bad_syn.sh")
+        r = _run_hook("commit_guard.py", _agy_pre("run_command", {"CommandLine": f"git -C {srepo} commit -m c"}, tmp))
+        assert r["decision"] == "deny" and "syntax error" in r["reason"], r
+
+
+def test_agy_guard() -> None:
+    tmp = Path(tempfile.gettempdir())
+
+    # Broken agy --mode default
+    r = _run_hook("agy_guard.py", _agy_pre("run_command", {"CommandLine": "agy -p hi --mode default"}, tmp))
+    assert r["decision"] == "deny" and "--mode default" in r["reason"], r
+    rc = _run_hook("agy_guard.py", _claude_pre("Bash", {"command": "agy --mode=default"}, tmp))
+    assert rc["hookSpecificOutput"]["permissionDecision"] == "deny", rc
+
+    # agentMode default in write_file
+    r = _run_hook("agy_guard.py", _agy_pre("write_file", {"Path": "/p/cfg.json", "Content": '{"agentMode": "default"}'}, tmp))
+    assert r["decision"] == "deny", r
+    # Allowed in test file
+    r = _run_hook("agy_guard.py", _agy_pre("write_file", {"Path": "/p/tests/test_cfg.py", "Content": '{"agentMode": "default"}'}, tmp))
+    assert r["decision"] == "allow", r
+
+    # Legacy Gemini <=3 slug in agy CLI
+    r = _run_hook("agy_guard.py", _agy_pre("run_command", {"CommandLine": "agy --model gemini-3-pro -p hi"}, tmp))
+    assert r["decision"] == "deny" and "legacy Gemini" in r["reason"], r
+    r = _run_hook("agy_guard.py", _agy_pre("run_command", {"CommandLine": "agy --model gemini-4-hydrogen-low -p hi"}, tmp))
+    assert r["decision"] == "allow", r
+
+    # Legacy slug in Antigravity provider code vs upgrade table
+    r = _run_hook(
+        "agy_guard.py",
+        _agy_pre("write_file", {"Path": "/p/providers/antigravity.py", "Content": 'MODEL = "gemini-flash-latest"\n'}, tmp),
+    )
+    assert r["decision"] == "deny", r
+    r = _run_hook(
+        "agy_guard.py",
+        _agy_pre(
+            "write_file",
+            {"Path": "/p/providers/antigravity.py", "Content": 'LEGACY_MAP = {"gemini-flash-latest": "gemini-4-hydrogen-low"}\n'},
+            tmp,
+        ),
+    )
+    assert r["decision"] == "allow", r
+    r = _run_hook(
+        "agy_guard.py",
+        _agy_pre(
+            "write_file",
+            {"Path": "/p/providers/antigravity.py", "Content": 'OLD = "gemini-3-flash"  # legacy-slug-ok\n'},
+            tmp,
+        ),
+    )
+    assert r["decision"] == "allow", r
+
+    # LLM eval ask gate + env override
+    r = _run_hook("agy_guard.py", _agy_pre("run_command", {"CommandLine": "python evals/run_eval.py"}, tmp))
+    assert r["decision"] == "ask", r
+    rc = _run_hook("agy_guard.py", _claude_pre("Bash", {"command": "pytest -m llm"}, tmp))
+    assert rc["hookSpecificOutput"]["permissionDecision"] == "ask", rc
+    r = _run_hook(
+        "agy_guard.py",
+        _agy_pre("run_command", {"CommandLine": "python evals/run_eval.py"}, tmp),
+        env_extra={"AGENTIC_ALLOW_LLM_EVAL": "1"},
+    )
+    assert r["decision"] == "allow", r
+
+
+def test_verify_stop() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        sentinel = tmp / "sentinel.json"
+        env = {"AGENTIC_VERIFY_SENTINEL_FILE": str(sentinel), "AGENTIC_VERIFY_ALLOW_TEMP": "1"}
+
+        repo = _init_repo(tmp / "proj")
+        (repo / "hooks").mkdir()
+        (repo / "hooks" / "test_hooks.py").write_text("import sys; sys.exit(1)\n", encoding="utf-8")
+        (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-q", "-m", "init")
+
+        base = {"cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "fullyIdle": True}
+
+        # Clean tree -> allow ({})
+        r = _run_hook("verify_stop.py", base, env, args=("--format", "agy"))
+        assert r == {}, r
+
+        # Skip guards: fullyIdle=False, continuationActive, agentId, non-NO_TOOL_CALL
+        (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+        for patch in (
+            {"fullyIdle": False},
+            {"continuationActive": True},
+            {"agentId": "sub-1"},
+            {"terminationReason": "ERROR"},
+        ):
+            r = _run_hook("verify_stop.py", {**base, **patch}, env, args=("--format", "agy"))
+            assert r == {}, (patch, r)
+
+        # Docs-only edit -> skip
+        (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+        (repo / "README.md").write_text("doc\n", encoding="utf-8")
+        r = _run_hook("verify_stop.py", base, env, args=("--format", "agy"))
+        assert r == {}, r
+
+        # Dirty .py with failing test -> continue (agy) / block (claude), capped at 2 blocks in 60s
+        (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+        r1 = _run_hook("verify_stop.py", base, env, args=("--format", "agy"))
+        assert r1.get("decision") == "continue" and "failed" in r1.get("reason", ""), r1
+        r2 = _run_hook("verify_stop.py", {"cwd": str(repo)}, env, args=("--format", "claude"))
+        assert r2.get("decision") == "block", r2
+        r3 = _run_hook("verify_stop.py", base, env, args=("--format", "agy"))
+        assert r3 == {}, f"expected sentinel cap to stop 3rd block: {r3}"
+
+        # Passing test -> {}
+        sentinel.unlink(missing_ok=True)
+        (repo / "hooks" / "test_hooks.py").write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+        r_ok = _run_hook("verify_stop.py", base, env, args=("--format", "agy"))
+        assert r_ok == {}, r_ok
+
+
+def test_drift_notify() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        state = tmp / "drift-state.json"
+        env = {"AGENTIC_DRIFT_STATE_FILE": str(state), "AGENTIC_DRIFT_ALLOW_TEMP": "1", "HOME": str(tmp)}
+
+        ws = _init_repo(tmp / "main_app")
+        (ws / "data.conflict1").write_text("x", encoding="utf-8")
+
+        # Sibling repo + drifted nested dependency clone
+        sib = _init_repo(tmp / "shared_lib")
+        (sib / "a.py").write_text("v1\n", encoding="utf-8")
+        _git(sib, "add", ".")
+        _git(sib, "commit", "-q", "-m", "v1")
+
+        dep = ws / "dependencies" / "shared_lib"
+        subprocess.run(["git", "clone", "-q", str(sib), str(dep)], check=True)
+        (sib / "a.py").write_text("v2\n", encoding="utf-8")
+        _git(sib, "add", ".")
+        _git(sib, "commit", "-q", "-m", "v2")
+
+        # Stale lockfile
+        (ws / "package.json").write_text('{"name":"a"}\n', encoding="utf-8")
+        (ws / "package-lock.json").write_text("{}\n", encoding="utf-8")
+        old_t = time.time() - 120
+        os.utime(ws / "package-lock.json", (old_t, old_t))
+
+        payload = {"hookEventName": "PostInvocation", "conversationId": "conv-1", "cwd": str(ws)}
+        r1 = _run_hook("drift_notify.py", payload, env)
+        steps = r1.get("injectSteps") or []
+        assert len(steps) == 1, r1
+        sm = steps[0]["systemMessage"]
+        assert sm["systemMessage"] == "", sm
+        md = sm["metadata"]["user_markdown"]
+        assert "conflict" in md and "shared_lib" in md and "package-lock.json" in md, md
+
+        # Deduplicated on repeat call in same conversation
+        r2 = _run_hook("drift_notify.py", payload, env)
+        assert r2 == {}, r2
+
+
+def test_session_start_optional_tools() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        (tmp / ".local" / "bin").mkdir(parents=True)
+        (tmp / ".local" / "bin" / "skillspector").write_text("#!/bin/sh\n", encoding="utf-8")
+        plug_off = tmp / ".gemini" / "config" / "plugins" / "egm"
+        plug_off.mkdir(parents=True)
+        (plug_off / "plugin.json").write_text('{"name":"egm","disabled":true}\n', encoding="utf-8")
+        plug_on = tmp / ".gemini" / "config" / "plugins" / "active"
+        plug_on.mkdir(parents=True)
+        (plug_on / "plugin.json").write_text('{"name":"active"}\n', encoding="utf-8")
+
+        env = {"HOME": str(tmp), "USERPROFILE": str(tmp), "AGENTIC_AGENTS_DIR": "", "APPFORGE_MEMORY_DIR": str(tmp / "nomem")}
+        r = _run_hook("session_start.py", {"workspacePath": str(tmp)}, env, args=("--format", "agy"))
+        msg = r["injectSteps"][0]["systemMessage"]["systemMessage"]
+        assert "skillspector" in msg and "egm" in msg and "active" not in msg, msg
+        assert len(msg.splitlines()) == 1, msg
+
+        r_off = _run_hook(
+            "session_start.py",
+            {"workspacePath": str(tmp)},
+            {**env, "AGENTIC_DISABLE_TOOLS_HINT": "1"},
+            args=("--format", "agy"),
+        )
+        assert r_off == {}, r_off
+
+
+if __name__ == "__main__":
+    test_commit_guard()
+    test_agy_guard()
+    test_verify_stop()
+    test_drift_notify()
+    test_session_start_optional_tools()
+    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools)")

@@ -13,7 +13,17 @@
           "timeout": 15,
           "failClosed": true
         },
-        { "matcher": "Bash", "command": "rtk hook claude", "timeout": 10 }
+        { "matcher": "Bash", "command": "rtk hook claude", "timeout": 10 },
+        {
+          "matcher": "Bash|PowerShell",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/commit_guard.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\"",
+          "timeout": 20
+        },
+        {
+          "matcher": "Bash|PowerShell|Edit|Write|MultiEdit",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/agy_guard.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\"",
+          "timeout": 10
+        }
       ],
       "postToolUse": [
         {
@@ -45,6 +55,10 @@
         {
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_end.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --format claude --event stop",
           "timeout": 15
+        },
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/verify_stop.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --format claude",
+          "timeout": 60
         }
       ]
     }
@@ -56,6 +70,16 @@
           "matcher": "run_command|read_file|view_file|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|.*(write|edit|create|push|update|send|post).*",
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/pretool.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{\"decision\":\"allow\"}'; fi",
           "timeout": 15
+        },
+        {
+          "matcher": "run_command",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/commit_guard.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{\"decision\":\"allow\"}'; fi",
+          "timeout": 20
+        },
+        {
+          "matcher": "run_command|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/agy_guard.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{\"decision\":\"allow\"}'; fi",
+          "timeout": 10
         }
       ],
       "postToolUse": [
@@ -75,6 +99,10 @@
         {
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_end.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy --event stop; else echo '{}'; fi",
           "timeout": 15
+        },
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/verify_stop.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
+          "timeout": 60
         }
       ]
     }
@@ -86,6 +114,16 @@
           "matcher": "run_command|read_file|view_file|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|.*(write|edit|create|push|update|send|post).*",
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/pretool.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{\"decision\":\"allow\"}'; fi",
           "timeout": 15
+        },
+        {
+          "matcher": "run_command",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/commit_guard.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{\"decision\":\"allow\"}'; fi",
+          "timeout": 20
+        },
+        {
+          "matcher": "run_command|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/agy_guard.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\"; else echo '{\"decision\":\"allow\"}'; fi",
+          "timeout": 10
         }
       ],
       "postToolUse": [
@@ -105,6 +143,187 @@
         {
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_end.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy --event stop; else echo '{}'; fi",
           "timeout": 15
+        },
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/verify_stop.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
+          "timeout": 60
+        }
+      ]
+    }
+  },
+  "codexcli": {
+    "hooks": {
+      "preToolUse": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script pretool.py --event pre; else echo '{}'; fi",
+          "timeout": 15
+        },
+        {
+          "matcher": "Bash|PowerShell|shell",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script commit_guard.py --event pre; else echo '{}'; fi",
+          "timeout": 20
+        },
+        {
+          "matcher": "Bash|PowerShell|shell|apply_patch|Edit|Write",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script agy_guard.py --event pre; else echo '{}'; fi",
+          "timeout": 10
+        }
+      ],
+      "postToolUse": [
+        {
+          "matcher": ".*memory_(write|update|forget|feedback)|Bash|shell",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script memory_commit.py --event post; else echo '{}'; fi",
+          "timeout": 30
+        }
+      ],
+      "sessionStart": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script session_start.py --event start; else echo '{}'; fi",
+          "timeout": 10
+        }
+      ],
+      "stop": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script session_end.py --event stop; else echo '{}'; fi",
+          "timeout": 15
+        },
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script verify_stop.py --event stop; else echo '{}'; fi",
+          "timeout": 60
+        }
+      ]
+    }
+  },
+  "copilot": {
+    "hooks": {
+      "preToolUse": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script pretool.py --event pre; else echo '{\"permissionDecision\":\"allow\"}'; fi",
+          "timeout": 15
+        },
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script commit_guard.py --event pre; else echo '{\"permissionDecision\":\"allow\"}'; fi",
+          "timeout": 20
+        },
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script agy_guard.py --event pre; else echo '{\"permissionDecision\":\"allow\"}'; fi",
+          "timeout": 10
+        }
+      ],
+      "postToolUse": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script memory_commit.py --event post; else echo '{}'; fi",
+          "timeout": 30
+        }
+      ],
+      "sessionStart": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script session_start.py --event start; else echo '{}'; fi",
+          "timeout": 10
+        }
+      ],
+      "stop": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script session_end.py --event stop; else echo '{}'; fi",
+          "timeout": 15
+        },
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script verify_stop.py --event stop; else echo '{}'; fi",
+          "timeout": 60
+        }
+      ]
+    }
+  },
+  "copilotcli": {
+    "hooks": {
+      "preToolUse": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script pretool.py --event pre; else echo '{\"permissionDecision\":\"allow\"}'; fi",
+          "timeout": 15
+        },
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script commit_guard.py --event pre; else echo '{\"permissionDecision\":\"allow\"}'; fi",
+          "timeout": 20
+        },
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script agy_guard.py --event pre; else echo '{\"permissionDecision\":\"allow\"}'; fi",
+          "timeout": 10
+        }
+      ],
+      "postToolUse": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script memory_commit.py --event post; else echo '{}'; fi",
+          "timeout": 30
+        }
+      ],
+      "sessionStart": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script session_start.py --event start; else echo '{}'; fi",
+          "timeout": 10
+        }
+      ],
+      "stop": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script session_end.py --event stop; else echo '{}'; fi",
+          "timeout": 15
+        },
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script verify_stop.py --event stop; else echo '{}'; fi",
+          "timeout": 60
+        }
+      ]
+    }
+  },
+  "cursor": {
+    "hooks": {
+      "preToolUse": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script pretool.py --event pre; else echo '{\"permission\":\"allow\"}'; fi",
+          "timeout": 15,
+          "failClosed": true
+        },
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script commit_guard.py --event pre; else echo '{\"permission\":\"allow\"}'; fi",
+          "timeout": 20
+        },
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script agy_guard.py --event pre; else echo '{\"permission\":\"allow\"}'; fi",
+          "timeout": 10
+        }
+      ],
+      "postToolUse": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script memory_commit.py --event post; else echo '{}'; fi",
+          "timeout": 30
+        }
+      ],
+      "sessionStart": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script session_start.py --event start; else echo '{}'; fi",
+          "timeout": 10
+        }
+      ],
+      "stop": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script session_end.py --event stop; else echo '{}'; fi",
+          "timeout": 15
+        },
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script verify_stop.py --event stop; else echo '{}'; fi",
+          "timeout": 60
         }
       ]
     }

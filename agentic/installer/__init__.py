@@ -34,6 +34,14 @@ from agentic.installer.deps import (
     load_deps,
     macos_asset,
 )
+from agentic.installer.ecosystem import (
+    ensure_antigravity_disabled_plugins,
+    ensure_mcpls_config,
+    ensure_optional_clis,
+    ensure_web_research,
+    strip_codex_mcp_block,
+    sync_cross_agent_mcps,
+)
 from agentic.installer.env import launcher, link_commands, record_manifest, set_user_env, update_shell_profile, user_bin
 from agentic.installer.uninstall import (
     clean_agy_cli_settings,
@@ -64,9 +72,13 @@ __all__ = [
     "clean_git_hook",
     "clean_mcp_file",
     "clean_rules_and_skills",
+    "ensure_antigravity_disabled_plugins",
+    "ensure_mcpls_config",
     "ensure_node_modules",
+    "ensure_optional_clis",
     "ensure_rules",
     "ensure_tool",
+    "ensure_web_research",
     "extract_rules",
     "extract_tar_binary",
     "fetch_backup",
@@ -90,6 +102,8 @@ __all__ = [
     "snapshot_user_permissions",
     "stage_antigravity_plugin",
     "statusline_command",
+    "strip_codex_mcp_block",
+    "sync_cross_agent_mcps",
     "update_shell_profile",
     "user_bin",
 ]

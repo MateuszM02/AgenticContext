@@ -1,6 +1,6 @@
 # AgenticContext
 
-Personal cross-agent setup for **Claude Code**, **Google Antigravity (IDE & CLI)**, and **Gemini** models: shared rules, skills, MCP servers, hooks, tools, and long-term memory kept in open formats and installed per user.
+Personal cross-agent setup for **Claude Code**, **Google Antigravity (IDE & CLI)**, **GPT Codex**, **GitHub Copilot**, **Cursor**, and **Gemini** models: shared rules, skills, MCP servers, hooks, tools, and long-term memory kept in open formats and installed per user.
 
 ## Install on macOS
 
@@ -28,8 +28,9 @@ winget install -e --id Git.Git; winget install -e --id GitHub.cli; $env:Path = [
 - installs the pinned npm tools (`rulesync`, language servers) into `node_modules/`;
 - sets `AGENTIC_CONTEXT_DIR` (this folder), `CLAUDE_GLOBAL_DIR` (backward-compatible alias), and `APPFORGE_MEMORY_DIR` (the memory store) — via Windows user environment variables on Windows or a managed block in `~/.zshrc` / `~/.bashrc` on macOS/Linux — and adds `~/.local/bin` to `PATH`;
 - installs pinned `RTK` (Apache-2.0 edition), `Trivy`, and `Opengrep` binaries into `~/.local/bin` (Windows & macOS arm64/x86_64, SHA-256 verified), Opengrep's rules into `~/.cache/agentic-context/opengrep-rules`, zsh/bash/PowerShell tab autocompletion scripts into `~/.local/share/agentic-context/completions/`, and launchers in `~/.local/bin` for the two language servers, `agentic-context` (`scripts/agentic_cli.py`), `security-scan` (`scripts/scan.py`), `agent-memory` (`scripts/memory_store.py`), and `agentic-doctor` (`scripts/doctor.py`);
-- runs [rulesync](https://github.com/dyoshikawa/rulesync) to write rules, skills, MCP servers, and hooks for `claudecode`, `antigravity-ide`, and `antigravity-cli`;
-- preserves existing user-configured `mcpServers` (JSON/JSONC-safe) and non-`rulesync` Antigravity hooks, merges `claude/settings.json` into `~/.claude/settings.json`, and installs the Claude Code plugins it enables.
+- runs [rulesync](https://github.com/dyoshikawa/rulesync) to write rules, skills, subagents, MCP servers, and hooks for `claudecode`, `antigravity-ide`, `antigravity-cli`, `codexcli`, `copilot`, `copilotcli`, and `cursor`;
+- configures `mcpls` (using local `pyright-langserver`/`typescript-language-server`), installs `web-research` (`trafilatura` + `ddgs`), `codebase-memory-mcp`, `fast-anything`, `skillspector`, and `egm` (Antigravity plugins `cbm`, `fast-anything`, `egm` ship disabled by default for 0 startup tokens); wires `context7` and `chrome-devtools` MCPs for non-Antigravity agents (avoiding double-loading with Antigravity Marketplace plugins);
+- preserves existing user-configured `mcpServers` (JSON/JSONC-safe) and non-`rulesync` hooks across all 5 agents, merges `claude/settings.json` into `~/.claude/settings.json`, and installs the Claude Code plugins it enables.
 
 Afterwards: restart Claude Code and Antigravity (IDE/CLI) — or `source ~/.zshrc` in open macOS terminals — sign in to `agensi` via `/mcp` in Claude Code or MCP settings in Antigravity, and paste `chat/preferences.md` into claude.ai profile preferences.
 
@@ -37,9 +38,12 @@ To update a machine, run `agentic-context update` (`--dry-run` previews, `--forc
 
 ## Uninstall
 
-- **macOS / Linux**: `bash uninstall.sh` (reverts managed configs, shell profile block, `~/.local/bin` tools/launchers, caches, `node_modules/`, and any Homebrew formulae recorded as newly installed in `~/.local/state/agentic-context/install-manifest.json`). Pass `--keep-system-deps` to keep Homebrew packages.
-- **Windows**: `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` (reverts configs, User env vars/`Path`, tools/launchers, caches, `node_modules/`, and winget packages recorded in the install manifest; pass `-KeepSystemDeps` to keep winget packages).
-- **Python only**: `python3 uninstall.py` (`--keep-tools`, `--keep-node-modules`, `--home DIR`). User-owned MCP servers, unrelated hooks, skills, settings keys, and shell profile lines are preserved.
+Always removes AgenticContext configs, rules, skills, subagents, hooks, completions, launchers, and caches. Asks first (`Enter` = yes) before removing shared CLI tools (`rtk`, `trivy`, `opengrep`, `mcpls`, `codebase-memory-mcp`, `web-research`, optional CLIs) and tracked Homebrew/winget packages. Never deletes user-owned MCP servers/hooks, shared memory store, Antigravity Marketplace plugins, or the repo folder.
+
+- **From any folder**: `agentic-context uninstall` (or `agentic-context uninstall --yes` / `AGENTIC_CONTEXT_AUTO_UNINSTALL=1` to skip prompts).
+- **macOS / Linux**: `bash uninstall.sh` (`--yes`, `--keep-tools`, `--keep-node-modules`, `--keep-system-deps`).
+- **Windows**: `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` (`-Yes`, `-KeepTools`, `-KeepNodeModules`, `-KeepSystemDeps`).
+- **Python only**: `python3 uninstall.py` (`--keep-tools`, `--keep-node-modules`, `--home DIR`).
 
 ## Layout
 
@@ -51,7 +55,7 @@ To update a machine, run `agentic-context update` (`--dry-run` previews, `--forc
 | `.rulesync/rules/global.md` | Always-on rules, written as facts ("The user prefers…"), under 6,000 characters | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` |
 | `.rulesync/rules/machine.md` | OS-specific shell and PATH facts generated during `install.py` (15 lines at most) | `~/.claude/rules/machine.md`, `~/.gemini/config/rules/machine.md` |
 | `.rulesync/skills/` | Agent Skills (`SKILL.md` folders); descriptions under 300 characters | `~/.claude/skills/`, `~/.gemini/config/skills/`, `~/.gemini/antigravity-cli/skills/` |
-| `.rulesync/subagents/` | Shared cross-agent subagents (`adversarial-verifier`, `security-auditor`, `fast-explorer`, `ai-detector`, `text-humanizer`) | `~/.claude/agents/`, `~/.gemini/config/agents/` |
+| `.rulesync/subagents/` | Shared cross-agent subagents (`adversarial-verifier`, `security-auditor`, `fast-explorer`, `ai-detector`, `text-humanizer`, `cross-os-installer-auditor`, `repro-fixture-engineer`, `eval-regression-analyst`, `web-ui-verifier`, `skill-plugin-packager`, `web-researcher`, `repo-optimizer`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |
 | `.rulesync/permissions.jsonc`, `.aiignore` | Cross-agent secret read/destructive bash deny rules and ignore patterns | `permissions.deny` in Claude / Antigravity CLI, `~/.gemini/.geminiignore` |
 | `.rulesync/mcp.jsonc` | MCP servers for every agent (agensi) | `mcpServers` in `~/.claude.json` and `~/.gemini/config/mcp_config.json` |
 | `.rulesync/hooks.jsonc` | Hook registrations for `claudecode`, `antigravity-ide`, and `antigravity-cli` | `hooks` in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
@@ -59,12 +63,13 @@ To update a machine, run `agentic-context update` (`--dry-run` previews, `--forc
 | `scripts/statusline.py`, `scripts/doctor.py` | Zero-token Claude statusline (`free%`, `5h`/`7d` limits) and `agentic-doctor` (`--fix` auto-repair) | `statusLine` in Claude settings; `~/.local/bin/agentic-doctor` |
 | `scripts/agentic_cli.py`, `completions/` | Unified `agentic-context` CLI (`update`, `version`, `status`, `doctor`, `memory`, `scan`, `sync-prefs`, `build-plugin`, `install`) and zsh/bash/PowerShell tab completions | `~/.local/bin/agentic-context`, `~/.local/share/agentic-context/completions/` |
 | `scripts/sync_chat_prefs.py` | Checks/syncs `chat/preferences.md` against `.rulesync/rules/global.md` | |
-| `hooks/` | Hook scripts (`pretool.py`, `precompact.py`, `session_start.py`, `session_end.py`, `memory_commit.py`, `git_precommit.py`, `quiet.py`) | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
+| `hooks/` | Hook scripts (`pretool.py`, `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `precompact.py`, `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `memory_commit.py`, `git_precommit.py`, `quiet.py`) | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
 | `claude/settings.json` | Claude-only settings rulesync doesn't manage (skill visibility, env, LSP plugins) | merged into `~/.claude/settings.json` |
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
 | `memory-engine/` | Default fallback memory store + engine copy; synced machines auto-use `~/backup321/common/agentic-memory` when present | |
 | `scripts/memory_store.py` | Shared `agent-memory` CLI (`recall`, `read`, `write`, `update`, `feedback`, `forget`, `consolidate`, `sync`, `stats`) with BM25, decay, dedupe, and `backup321` conflict merge | `~/.local/bin/agent-memory` |
 | `scripts/ai_text_detect.py`, `agentic/ai_text.py` | Offline bilingual (EN/PL) stylometric AI-writing detector CLI (`ai-text-detect`) used by `ai-detector` and `text-humanizer` | `~/.local/bin/ai-text-detect` |
+| `scripts/web_research.py` | Keyless web search (`ddgs`) + non-LLM HTML-to-clean-text extraction (`trafilatura`) CLI used by `web-researcher` | `~/.local/bin/web-research` |
 | `package.json`, `package-lock.json`, `deps.json` | Exact versions of the outside tools, and the names and checksums of their backup copies | |
 | `scripts/scan.py` | The `security-scan` command (see Security scan) | |
 | `scripts/update_deps.py` | Moves the pins to newer versions, tests them and publishes the backups (see Dependencies) | |
@@ -82,15 +87,20 @@ Rules, skills and MCP use open formats: rulesync turns them into each agent's ow
 
 ## Hooks
 
-Test after any change: `python -I hooks/test_hooks.py`, `python -I scripts/verify_parity.py`, `python -I scripts/verify_improvements.py`, `python -I scripts/verify_7_9.py`, and `python -I scripts/verify_10_15.py` (or run `agentic-doctor`).
+Test after any change: `python -I hooks/test_hooks.py`, `python -I hooks/test_new_hooks.py`, `python -I scripts/verify_parity.py`, `python -I scripts/verify_improvements.py`, `python -I scripts/verify_7_9.py`, and `python -I scripts/verify_10_15.py` (or run `agentic-doctor`).
 
 - `pretool.py` (PreToolUse, Claude Code & Antigravity): denies secrets in writes, commands, MCP writes and pending commits or pushes; reads of secret files; edits/deletes to `pretool.py` and live agent settings/hooks (`AGENTIC_ALLOW_SELF_EDIT=1` overrides); pipe-to-shell downloads (`curl|sh`, `irm|iex`); recursive deletes of roots, home or variable paths; force push, `reset --hard`, `clean -f`, discarding all changes; commits with `--no-verify`, `--author` or another email; overwriting benchmark `results/*.json`. It fails closed (`exit 2`). On POSIX it routes known noisy commands through `quiet.py`, and on Antigravity bridges remaining shell commands through `rtk rewrite` (`# raw` skips rewriting).
+- `commit_guard.py` (PreToolUse on `git commit`, Claude Code & Antigravity): checks version parity across mirrored manifests (`package.json` + `plugin.json`, `VERSION` + `pyproject.toml`), enforces opt-in app version bumps when declared (`.agentic-version-gate`, `AGENTIC_REQUIRE_VERSION_BUMP=1`, or repo rules doc; `AGENTIC_SKIP_VERSION_GATE=1` skips), and lints staged `.sh`/`.bash`/`.zsh`/`.ps1` and `completions/` scripts for BOM, CRLF, and syntax errors.
+- `agy_guard.py` (PreToolUse, Claude Code & Antigravity): blocks invalid `agy --mode default` / `"agentMode": "default"` and legacy Gemini `<=3` slugs in Antigravity commands/provider code (allowing upgrade maps and `# legacy-slug-ok`), and asks before launching LLM eval harnesses (`AGENTIC_ALLOW_LLM_EVAL=1` bypasses).
 - `git_precommit.py` (optional `--with-git-hook`): enforces `MateuszM02` noreply email, blocks staged secret file paths, and scans staged diffs on manual terminal `git commit` calls.
 - `rtk hook claude` (PreToolUse, Claude Code): [RTK](https://github.com/rtk-ai/rtk) compresses git, grep, cat, ls, `npm run`, tsc, pytest and gh output. `rtk gain` shows the savings. Telemetry stays off unless `rtk telemetry enable` is run.
 - `precompact.py` (PreCompact, Claude Code): reminds compaction summaries to keep active plan/state paths, verification commands, decisions, and dirty git files.
-- `session_start.py` (SessionStart, Claude Code & Antigravity): injects secret-scanned workspace handoff files (`.agentic-handoff.md` / `HANDOFF.md`), a compact memory-index pointer for `agent-memory`, and a dynamically discovered directory of installed subagents (name, description, and when to call).
+- `session_start.py` (SessionStart, Claude Code & Antigravity): injects secret-scanned workspace handoff files (`.agentic-handoff.md` / `HANDOFF.md`), a compact memory-index pointer for `agent-memory`, a dynamically discovered directory of installed subagents (name, description, and when to call), and a 1-line pointer to installed on-demand CLIs and disabled Antigravity plugins.
 - `memory_commit.py` (PostToolUse, Claude Code & Antigravity): commits a git-tracked memory store after MCP memory writes or `agent-memory` CLI mutations (`write`, `update`, `forget`, `feedback`, `consolidate`, `sync`).
 - `session_end.py` (SessionEnd on Claude Code, Stop on Antigravity): reconciles `backup321` `*.conflict*` files, invalidates stale `hippo.db*`, rebuilds `INDEX.md`, and commits non-index store changes if git-backed.
+- `verify_stop.py` (Stop, Claude Code & Antigravity): change-gated test check that runs only on dirty source files (never subagents, `fullyIdle=false`, or temp dirs; capped at 2 blocks per 60s), auto-detecting `.agentic-verify.json`, `uv`/`.venv` pytest, `hooks/test_hooks.py`, `npm test`, `cargo test`, or `go test`.
+- `hook_adapter.py` (PreToolUse/PostToolUse/SessionStart/Stop, Codex, GitHub Copilot, Cursor): translates native payloads and responses so all three runtimes share the same Python hook scripts without duplicating guard logic.
+- `drift_notify.py` (PostInvocation, Antigravity): zero-token inline user notice (`metadata.user_markdown`) for `*.conflict*` files, drifted `dependencies/` or `vendor/` sibling clones, stale `.rulesync/`/`hooks/` vs `install-manifest.json`, and outdated lockfiles (deduplicated per conversation).
 
 ## Code navigation
 

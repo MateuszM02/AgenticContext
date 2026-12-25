@@ -26,6 +26,20 @@
       "asset": "opengrep_windows_x86.exe",
       "sha256": "132e606e071bdd3928286fddc893198a6106a90820d46e21197e0ace1a23e0c1",
       "backup": "opengrep-v1.33.1-opengrep_windows_x86.exe"
+    },
+    "mcpls": {
+      "repo": "bug-ops/mcpls",
+      "tag": "v0.11.0",
+      "asset": "mcpls-x86_64-pc-windows-msvc.zip",
+      "sha256": "ff7e41c9c0eeb0ff7a243c6e770b80c1bb16448c640bbac4258c786b775a9485",
+      "backup": "mcpls-v0.11.0-mcpls-x86_64-pc-windows-msvc.zip"
+    },
+    "codebase-memory-mcp": {
+      "repo": "DeusData/codebase-memory-mcp",
+      "tag": "v0.13.0",
+      "asset": "codebase-memory-mcp-windows-amd64.zip",
+      "sha256": "8b73424bf60e94f74ab8a87476d69f999c6285400ef9e3e42cf391e7ad5f5f1e",
+      "backup": "codebase-memory-mcp-v0.13.0-codebase-memory-mcp-windows-amd64.zip"
     }
   },
   "opengrep_rules": {

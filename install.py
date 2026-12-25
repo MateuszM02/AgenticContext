@@ -38,9 +38,12 @@ from agentic.common import (  # noqa: E402
 from agentic.installer import (  # noqa: E402
     RULES,
     bin_path,
+    ensure_antigravity_disabled_plugins,
     ensure_node_modules,
+    ensure_optional_clis,
     ensure_rules,
     ensure_tool,
+    ensure_web_research,
     extract_rules,
     extract_tar_binary,
     fetch_backup,
@@ -118,8 +121,15 @@ def main() -> None:
                 installed_bins.append(got)
         ensure_rules()
         link_commands(bin_dir)
+        wr_bin = ensure_web_research(home, bin_dir)
+        if wr_bin:
+            installed_bins.append(wr_bin)
+        installed_optional_clis = ensure_optional_clis()
+        ensure_antigravity_disabled_plugins(home, bin_dir, run_network=True)
         ext = ".cmd" if os.name == "nt" else ""
         installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect")])
+    else:
+        installed_optional_clis = []
 
     install_completions(home)
     rulesync_generate(home)
@@ -147,6 +157,7 @@ def main() -> None:
         prev_manifest = read_json(home / MANIFEST_REL)
         prev_ver = str(prev_manifest.get("version") or "")
         prev_sha = str(prev_manifest.get("commit") or "")
+        merged_opt_clis = sorted(set(prev_manifest.get("optional_clis") or []) | set(installed_optional_clis))
         cur_ver = read_version()
         git_info = read_git_head_info()
         record_manifest(home, {
@@ -156,6 +167,7 @@ def main() -> None:
             "repo_dir": str(REPO),
             "env_vars": env_vars,
             "bin_files": installed_bins,
+            "optional_clis": merged_opt_clis,
             "cache_dirs": [str(RULES)],
             "shell_profile": str(prof) if prof else None,
             "claude_plugins": installed_plugins,

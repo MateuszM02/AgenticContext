@@ -3,7 +3,15 @@
 {
   "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
   "global": true,
-  "targets": ["claudecode", "antigravity-ide", "antigravity-cli"],
+  "targets": [
+    "claudecode",
+    "antigravity-ide",
+    "antigravity-cli",
+    "codexcli",
+    "copilot",
+    "copilotcli",
+    "cursor"
+  ],
   "features": ["rules", "skills", "mcp", "hooks", "permissions", "ignore", "subagents"],
   "delete": false
 }

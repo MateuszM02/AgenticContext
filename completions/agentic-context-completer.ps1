@@ -39,7 +39,7 @@ Register-ArgumentCompleter -Native -CommandName @('agentic-context', 'agentic-co
             $candidates = if ($memFlags.ContainsKey($sub)) { $memFlags[$sub] } else { @('--store') }
         }
     } else {
-        $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'memory', 'scan', 'sync-prefs', 'build-plugin', 'install', 'completion')
+        $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'memory', 'scan', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
         if ($argIdx -le 1) {
             $candidates = if ($wordToComplete -like '-*') { @('-h', '--help', '--version') } else { $topCmds }
         } else {
@@ -53,6 +53,7 @@ Register-ArgumentCompleter -Native -CommandName @('agentic-context', 'agentic-co
                 'sync-prefs'   { $candidates = @('--check', '--write') }
                 'build-plugin' { $candidates = @('--out', '--no-mcp', '--validate') }
                 'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook') }
+                'uninstall'    { $candidates = @('-y', '--yes', '--keep-tools', '--keep-node-modules', '--keep-system-deps', '--home', '-h', '--help') }
                 'completion'   { $candidates = @('zsh', 'bash', 'pwsh') }
                 'memory'       {
                     if ($argIdx -le 2) {

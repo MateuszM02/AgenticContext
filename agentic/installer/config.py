@@ -13,6 +13,7 @@ from pathlib import Path
 from agentic import REPO
 from agentic.common import (
     MANAGED_HOOK_MARKERS,
+    MANAGED_MCP_NAMES,
     STATUSLINE_MARKERS,
     deep_merge,
     mcp_servers_of,
@@ -23,6 +24,7 @@ from agentic.common import (
     write_lf,
 )
 from agentic.installer.deps import bin_path
+from agentic.installer.ecosystem import ensure_mcpls_config, sync_cross_agent_mcps
 from agentic.memory.paths import resolve_default_memory_dir
 from agentic.plugin import build_plugin, validate_plugin
 from agentic.rules_gen import hook_command, render_machine_rules
@@ -98,44 +100,155 @@ def restore_user_permissions(data: dict, snap: dict) -> None:
         perms[key] = [*prev, *[x for x in cur if x not in prev]]
 
 
+def _snapshot_codex_user_mcps(codex_toml: Path) -> str:
+    """Extracts user-owned [mcp_servers.*] tables from ~/.codex/config.toml before rulesync overwrites it."""
+    if not codex_toml.is_file():
+        return ""
+    text = codex_toml.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    text = re.sub(r"# >>> AgenticContext MCP >>>\n.*?\n# <<< AgenticContext MCP <<<", "", text, flags=re.S)
+    kept: list[str] = []
+    keep_cur = False
+    for line in text.splitlines():
+        m = re.match(r"^\s*\[mcp_servers\.([A-Za-z0-9_-]+)(?:\.[^]]+)?\]\s*$", line)
+        if m:
+            keep_cur = m.group(1) not in MANAGED_MCP_NAMES
+            if keep_cur:
+                kept.append(line)
+            continue
+        if re.match(r"^\s*\[", line):
+            keep_cur = False
+            continue
+        if keep_cur:
+            kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def _rewrite_adapter_hooks_file(path: Path, target_name: str) -> None:
+    """Rewrites hook_adapter.py commands inside Codex, Copilot, or Cursor hooks JSON to OS-accurate paths."""
+    if not path.is_file():
+        return
+    data = read_json(path)
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return
+    changed = False
+    for ev_name, entries in hooks.items():
+        if not isinstance(entries, list):
+            continue
+        ev_low = ev_name.lower()
+        ev_kind = (
+            "start" if "start" in ev_low
+            else "stop" if "stop" in ev_low
+            else "post" if "post" in ev_low
+            else "pre"
+        )
+        fallback = (
+            '{"permissionDecision":"allow"}' if target_name == "copilot" and ev_kind == "pre"
+            else '{"permission":"allow"}' if target_name == "cursor" and ev_kind == "pre"
+            else "{}"
+        )
+
+        def _patch_handler(h: dict) -> None:
+            nonlocal changed
+            cmd = str(h.get("command") or "")
+            if "hook_adapter.py" not in cmd:
+                return
+            m = re.search(r"--script\s+(\S+)", cmd)
+            if not m:
+                return
+            script_name = m.group(1)
+            extra = ("--target", target_name, "--script", script_name, "--event", ev_kind)
+            h["command"] = hook_command("hook_adapter.py", fallback, extra_args=extra)
+            changed = True
+
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if isinstance(entry.get("hooks"), list):
+                for h in entry["hooks"]:
+                    if isinstance(h, dict):
+                        _patch_handler(h)
+            elif "command" in entry:
+                _patch_handler(entry)
+    if changed:
+        write_json(path, data)
+
+
 def rulesync_generate(home: Path) -> None:
-    """Runs rulesync generate into home while preserving user MCP servers, hooks, and permissions."""
+    """Runs rulesync generate into home while preserving user MCP servers, hooks, and permissions across 5 agents."""
     claude_mcp_file = home / ".claude.json"
     claude_settings_file = home / ".claude" / "settings.json"
     agy_mcp_file = home / ".gemini" / "config" / "mcp_config.json"
     agy_hooks_file = home / ".gemini" / "config" / "hooks.json"
     agy_cli_settings_file = home / ".gemini" / "antigravity-cli" / "settings.json"
+    copilot_mcp_file = home / ".copilot" / "mcp-config.json"
+    cursor_mcp_file = home / ".cursor" / "mcp.json"
+    codex_hooks_file = home / ".codex" / "hooks.json"
+    copilot_hooks_files = (
+        home / ".copilot" / "hooks" / "copilot-hooks.json",
+        home / ".copilot" / "hooks" / "copilot-ide-hooks.json",
+    )
+    cursor_hooks_file = home / ".cursor" / "hooks.json"
 
-    for cfg_path in (claude_mcp_file, claude_settings_file, agy_mcp_file, agy_hooks_file, agy_cli_settings_file):
+    for cfg_path in (
+        claude_mcp_file,
+        claude_settings_file,
+        agy_mcp_file,
+        agy_hooks_file,
+        agy_cli_settings_file,
+        copilot_mcp_file,
+        cursor_mcp_file,
+        codex_hooks_file,
+        *copilot_hooks_files,
+        cursor_hooks_file,
+    ):
         if cfg_path.is_file() and not cfg_path.read_text(encoding="utf-8", errors="replace").strip():
             write_json(cfg_path, {})
 
-    prev_claude_mcp = mcp_servers_of(read_json(claude_mcp_file), claude_mcp_file)
-    prev_agy_mcp = mcp_servers_of(read_json(agy_mcp_file), agy_mcp_file)
+    mcp_files = (claude_mcp_file, agy_mcp_file, copilot_mcp_file, cursor_mcp_file)
+    prev_mcps = {p: mcp_servers_of(read_json(p), p) for p in mcp_files}
     prev_agy_hooks = {k: v for k, v in read_json(agy_hooks_file).items() if k != "rulesync"}
     claude_data = read_json(claude_settings_file)
     prev_claude_perms = snapshot_user_permissions(claude_data, managed_permission_denies("claudecode"))
     agy_cli_data = read_json(agy_cli_settings_file)
     prev_agy_perms = snapshot_user_permissions(agy_cli_data, managed_permission_denies("antigravity-cli", home=home))
-    prev_claude_hooks = {}
-    raw_claude_hooks = claude_data.get("hooks")
-    if isinstance(raw_claude_hooks, dict):
-        for ev, entries in raw_claude_hooks.items():
-            if isinstance(entries, list):
-                kept = [
-                    e
-                    for e in entries
-                    if not (
-                        isinstance(e, dict)
-                        and any(
-                            any(m in h.get("command", "") for m in MANAGED_HOOK_MARKERS)
-                            for h in (e.get("hooks") or [])
-                            if isinstance(h, dict)
-                        )
+
+    def _snapshot_user_hooks_map(path: Path) -> dict[str, list]:
+        kept_map: dict[str, list] = {}
+        raw_hooks = read_json(path).get("hooks")
+        if not isinstance(raw_hooks, dict):
+            return kept_map
+        for ev, entries in raw_hooks.items():
+            if not isinstance(entries, list):
+                continue
+            kept = []
+            for e in entries:
+                if not isinstance(e, dict):
+                    continue
+                if isinstance(e.get("hooks"), list):
+                    is_managed = any(
+                        any(m in h.get("command", "") for m in MANAGED_HOOK_MARKERS)
+                        for h in e["hooks"]
+                        if isinstance(h, dict)
                     )
-                ]
-                if kept:
-                    prev_claude_hooks[ev] = kept
+                else:
+                    is_managed = any(m in str(e.get("command", "")) for m in MANAGED_HOOK_MARKERS)
+                if not is_managed:
+                    kept.append(e)
+            if kept:
+                kept_map[ev] = kept
+        return kept_map
+
+    prev_claude_hooks = _snapshot_user_hooks_map(claude_settings_file)
+    extra_hook_files = (
+        (codex_hooks_file, "codex"),
+        (copilot_hooks_files[0], "copilot"),
+        (copilot_hooks_files[1], "copilot"),
+        (cursor_hooks_file, "cursor"),
+    )
+    prev_extra_hooks = {p: _snapshot_user_hooks_map(p) for p, _ in extra_hook_files}
+    codex_toml = home / ".codex" / "config.toml"
+    prev_codex_user_mcps = _snapshot_codex_user_mcps(codex_toml)
 
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
     run_cmd("node", str(bin_path("rulesync", "rulesync")), "generate", cwd=REPO, env=env)
@@ -159,35 +272,77 @@ def rulesync_generate(home: Path) -> None:
     if aiignore.is_file():
         upsert_managed_block(home / ".gemini" / ".geminiignore", aiignore.read_text(encoding="utf-8"))
 
-    for path, prev_servers in ((claude_mcp_file, prev_claude_mcp), (agy_mcp_file, prev_agy_mcp)):
+    for path, prev_servers in prev_mcps.items():
         if prev_servers and path.exists():
             data = read_json(path)
             data["mcpServers"] = {**prev_servers, **mcp_servers_of(data, path)}
             write_json(path, data)
 
+    for hf, target_name in extra_hook_files:
+        if hf.is_file():
+            prev_h = prev_extra_hooks.get(hf) or {}
+            if prev_h:
+                hdata = read_json(hf)
+                cur_h = hdata.get("hooks") if isinstance(hdata.get("hooks"), dict) else {}
+                for ev, entries in prev_h.items():
+                    cur_h[ev] = [*entries, *(cur_h.get(ev) or [])]
+                hdata["hooks"] = cur_h
+                write_json(hf, hdata)
+            _rewrite_adapter_hooks_file(hf, target_name)
+
     if agy_hooks_file.exists():
         hooks = read_json(agy_hooks_file)
         if isinstance(hooks.get("rulesync"), dict):
-            for entry in hooks["rulesync"].get("PreToolUse", []):
-                for h in entry.get("hooks", []):
-                    if "pretool.py" in h.get("command", ""):
-                        h["command"] = hook_command("pretool.py", '{"decision":"allow"}')
-            for entry in hooks["rulesync"].get("PostToolUse", []):
-                for h in entry.get("hooks", []):
-                    if "memory_commit.py" in h.get("command", ""):
-                        h["command"] = hook_command("memory_commit.py", "{}")
-            for h in hooks["rulesync"].get("SessionStart", []):
-                if isinstance(h, dict) and "session_start.py" in h.get("command", ""):
-                    h["command"] = hook_command("session_start.py", "{}", extra_args=("--format", "agy"))
-            for h in hooks["rulesync"].get("Stop", []):
-                if isinstance(h, dict) and "session_end.py" in h.get("command", ""):
-                    h["command"] = hook_command("session_end.py", "{}", extra_args=("--format", "agy", "--event", "stop"))
+            agy_rewrites = (
+                ("pretool.py", '{"decision":"allow"}', ()),
+                ("commit_guard.py", '{"decision":"allow"}', ()),
+                ("agy_guard.py", '{"decision":"allow"}', ()),
+                ("memory_commit.py", "{}", ()),
+                ("session_start.py", "{}", ("--format", "agy")),
+                ("session_end.py", "{}", ("--format", "agy", "--event", "stop")),
+                ("verify_stop.py", "{}", ("--format", "agy")),
+            )
+
+            def _rewrite_agy_cmd(h: dict) -> None:
+                cmd = h.get("command", "")
+                for script_name, fallback, extra in agy_rewrites:
+                    if script_name in cmd:
+                        h["command"] = hook_command(script_name, fallback, extra_args=extra)
+                        return
+
+            for ev in ("PreToolUse", "PostToolUse"):
+                for entry in hooks["rulesync"].get(ev, []):
+                    for h in entry.get("hooks", []):
+                        if isinstance(h, dict):
+                            _rewrite_agy_cmd(h)
+            for ev in ("SessionStart", "Stop"):
+                for h in hooks["rulesync"].get(ev, []):
+                    if isinstance(h, dict):
+                        _rewrite_agy_cmd(h)
+            hooks["rulesync"]["PostInvocation"] = [
+                {
+                    "type": "command",
+                    "command": hook_command("drift_notify.py", "{}"),
+                    "timeout": 5,
+                }
+            ]
         merged_hooks = {**prev_agy_hooks, **hooks}
         write_json(agy_hooks_file, merged_hooks)
 
     machine_md = render_machine_rules()
-    for dest in (home / ".claude" / "rules" / "machine.md", home / ".gemini" / "config" / "rules" / "machine.md"):
+    for dest in (
+        home / ".claude" / "rules" / "machine.md",
+        home / ".gemini" / "config" / "rules" / "machine.md",
+        home / ".copilot" / "instructions" / "machine.instructions.md",
+    ):
         write_lf(dest, machine_md)
+
+    bin_dir = home / ".local" / "bin"
+    if prev_codex_user_mcps and codex_toml.is_file():
+        cur_cx = codex_toml.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").rstrip()
+        write_lf(codex_toml, f"{cur_cx}\n\n{prev_codex_user_mcps}\n")
+    ensure_mcpls_config(home, bin_dir)
+    sync_cross_agent_mcps(home, bin_dir)
 
 
 def stage_antigravity_plugin(home: Path) -> Path:

@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Cross-agent hook payload adapter for Codex, GitHub Copilot, and Cursor.
+
+Translates native stdin JSON into the canonical Claude-style payload expected by
+hooks/pretool.py, commit_guard.py, agy_guard.py, memory_commit.py, session_start.py,
+session_end.py, and verify_stop.py, then translates stdout/exit codes back cleanly.
+Does not modify pretool.py or agentic/guard/*.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+_TOOL_MAP = {
+    "bash": "Bash",
+    "shell": "Bash",
+    "powershell": "PowerShell",
+    "run_in_terminal": "Bash",
+    "run_shell_command": "Bash",
+    "run_command": "Bash",
+    "terminal": "Bash",
+    "execute_command": "Bash",
+    "exec_command": "Bash",
+    "apply_patch": "Edit",
+    "edit": "Edit",
+    "edit_file": "Edit",
+    "replace_in_file": "Edit",
+    "str_replace": "Edit",
+    "strreplace": "Edit",
+    "write": "Write",
+    "write_file": "Write",
+    "create_file": "Write",
+    "read": "Read",
+    "read_file": "Read",
+    "view_file": "Read",
+}
+
+
+def _parse_args_obj(raw: object) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            return {"command": raw}
+    return {}
+
+
+def _canonical_tool_name(name: str) -> str:
+    low = (name or "").strip().lower()
+    if low in _TOOL_MAP:
+        return _TOOL_MAP[low]
+    if low.startswith("mcp") or "memory_" in low:
+        return name
+    if re.search(r"shell|bash|terminal|exec", low):
+        return "Bash"
+    if re.search(r"patch|replace|edit", low):
+        return "Edit"
+    if re.search(r"write|create", low):
+        return "Write"
+    if re.search(r"read|view", low):
+        return "Read"
+    return name
+
+
+def _normalize_tool_input(tool: str, args: dict, raw_ev: dict) -> dict:
+    ti = dict(args)
+    if tool == "Bash" and "command" not in ti:
+        for k in ("CommandLine", "cmd", "script"):
+            if k in ti and isinstance(ti[k], str):
+                ti["command"] = ti[k]
+                break
+        if "command" not in ti and isinstance(raw_ev.get("command"), str):
+            ti["command"] = raw_ev["command"]
+    if tool in ("Read", "Write", "Edit") and "file_path" not in ti:
+        for k in ("path", "Path", "filePath", "TargetFile", "AbsolutePath", "file"):
+            if k in ti and isinstance(ti[k], str):
+                ti["file_path"] = ti[k]
+                break
+        if "file_path" not in ti and isinstance(raw_ev.get("file_path"), str):
+            ti["file_path"] = raw_ev["file_path"]
+        # Extract file path from Codex apply_patch unified patch text if absent
+        if "file_path" not in ti:
+            patch_txt = str(ti.get("patch") or ti.get("input") or "")
+            m = re.search(r"\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+)", patch_txt)
+            if m:
+                ti["file_path"] = m.group(1).strip()
+            if "new_string" not in ti and patch_txt:
+                ti["new_string"] = patch_txt
+    if tool == "Write" and "content" not in ti and "Content" in ti:
+        ti["content"] = ti["Content"]
+    if tool == "Edit" and "new_string" not in ti:
+        for k in ("newString", "new_str", "Replacement", "content", "Content"):
+            if k in ti and isinstance(ti[k], str):
+                ti["new_string"] = ti[k]
+                break
+    return ti
+
+
+def translate_input(ev: dict, target: str, event: str) -> dict:
+    cwd = str(ev.get("cwd") or (ev.get("workspace_roots") or [""])[0] or ".")
+    if event in ("start", "stop"):
+        out = dict(ev)
+        out.setdefault("cwd", cwd)
+        return out
+
+    if target == "copilot":
+        raw_name = str(ev.get("toolName") or ev.get("tool_name") or "")
+        raw_args = _parse_args_obj(ev.get("toolArgs") if "toolArgs" in ev else ev.get("tool_input"))
+    elif target == "cursor":
+        raw_name = str(ev.get("tool_name") or ("Bash" if "command" in ev else ""))
+        raw_args = _parse_args_obj(ev.get("tool_input"))
+        if not raw_args and "command" in ev:
+            raw_args = {"command": ev["command"]}
+        elif not raw_args and "file_path" in ev:
+            raw_args = {"file_path": ev["file_path"]}
+    else:  # codex
+        raw_name = str(ev.get("tool_name") or "")
+        raw_args = _parse_args_obj(ev.get("tool_input"))
+
+    tool = _canonical_tool_name(raw_name)
+    ti = _normalize_tool_input(tool, raw_args, ev)
+    out = {
+        "tool_name": tool,
+        "tool_input": ti,
+        "cwd": cwd,
+    }
+    if ev.get("transcript_path"):
+        out["transcript_path"] = ev["transcript_path"]
+    if ev.get("session_id"):
+        out["session_id"] = ev["session_id"]
+    return out
+
+
+def translate_output(target: str, event: str, stdout_text: str) -> str:
+    txt = stdout_text.strip()
+    if event == "start":
+        if not txt:
+            return "{}" if target in ("copilot", "cursor") else ""
+        if target in ("copilot", "cursor"):
+            return json.dumps({"additionalContext": txt})
+        return txt
+
+    if event == "stop":
+        if not txt:
+            return "{}"
+        try:
+            data = json.loads(txt)
+        except ValueError:
+            return "{}"
+        if not isinstance(data, dict):
+            return "{}"
+        if target == "cursor" and data.get("decision") == "block":
+            return json.dumps({"followup_message": str(data.get("reason") or "")})
+        return json.dumps(data)
+
+    if event == "post":
+        return "{}"
+
+    # event == "pre"
+    decision = "allow"
+    reason = ""
+    if txt:
+        try:
+            data = json.loads(txt)
+        except ValueError:
+            data = {}
+        if isinstance(data, dict):
+            hso = data.get("hookSpecificOutput") if isinstance(data.get("hookSpecificOutput"), dict) else data
+            dec = str(hso.get("permissionDecision") or hso.get("decision") or "").lower()
+            if dec in ("deny", "ask", "allow"):
+                decision = dec
+            reason = str(hso.get("permissionDecisionReason") or hso.get("reason") or "")
+
+    if target == "copilot":
+        out: dict[str, str] = {"permissionDecision": decision}
+        if reason:
+            out["permissionDecisionReason"] = reason
+        return json.dumps(out)
+    if target == "cursor":
+        out_c: dict[str, str] = {"permission": decision}
+        if reason:
+            out_c["user_message"] = reason
+            out_c["agent_message"] = reason
+        return json.dumps(out_c)
+    # codex accepts Claude-style PreToolUse JSON
+    if decision in ("deny", "ask"):
+        return json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": decision,
+                "permissionDecisionReason": reason,
+            }
+        })
+    return txt or "{}"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--target", choices=("codex", "copilot", "cursor"), required=True)
+    ap.add_argument("--script", required=True, help="Hook script basename under hooks/")
+    ap.add_argument("--event", choices=("pre", "post", "start", "stop"), default="pre")
+    ap.add_argument("extra", nargs="*", help="Extra args forwarded to the hook script (after --).")
+    args = ap.parse_args()
+
+    script_name = Path(args.script).name
+    script_path = REPO / "hooks" / script_name
+    if not script_path.is_file():
+        print("{}")
+        return
+
+    try:
+        raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
+        ev = json.loads(raw) if raw else {}
+    except Exception:
+        ev = {}
+    if not isinstance(ev, dict):
+        ev = {}
+
+    canonical = translate_input(ev, args.target, args.event)
+    extra = list(args.extra)
+    if script_name == "session_start.py" and "--format" not in extra:
+        extra.extend(["--format", "claude"])
+    elif script_name == "session_end.py" and "--format" not in extra:
+        extra.extend(["--format", "claude", "--event", "stop"])
+    elif script_name == "verify_stop.py" and "--format" not in extra:
+        extra.extend(["--format", "claude"])
+
+    res = subprocess.run(
+        [sys.executable, "-I", str(script_path), *extra],
+        input=json.dumps(canonical).encode("utf-8"),
+        capture_output=True,
+        timeout=58 if args.event == "stop" else 28,
+    )
+    if res.returncode != 0:
+        if res.stderr:
+            sys.stderr.buffer.write(res.stderr)
+        sys.exit(res.returncode)
+
+    out = translate_output(args.target, args.event, res.stdout.decode("utf-8", errors="replace"))
+    if out:
+        print(out)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"hook_adapter error: {e!r}", file=sys.stderr)
+        sys.exit(2)

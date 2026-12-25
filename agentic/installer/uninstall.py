@@ -12,6 +12,7 @@ from agentic.common import (
     ENV_KEYS,
     LAUNCHER_NAMES,
     MANAGED_HOOK_MARKERS,
+    MANAGED_MCP_NAMES,
     MANIFEST_REL,
     STATUSLINE_MARKERS,
     TOOL_NAMES,
@@ -24,6 +25,7 @@ from agentic.common import (
 )
 from agentic.installer.cli_meta import clean_completions
 from agentic.installer.config import managed_permission_denies
+from agentic.installer.ecosystem import strip_codex_mcp_block
 
 
 def clean_claude_settings(home: Path) -> None:
@@ -146,13 +148,55 @@ def clean_agy_cli_settings(home: Path) -> None:
         write_json(path, data)
 
 
+def clean_hooks_file(path: Path) -> None:
+    """Removes AgenticContext-managed hook entries from Codex, Copilot, or Cursor hooks JSON."""
+    if not path.is_file():
+        return
+    data = read_json(path)
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return
+    for event in list(hooks.keys()):
+        entries = hooks[event]
+        if not isinstance(entries, list):
+            continue
+        kept = []
+        for e in entries:
+            if not isinstance(e, dict):
+                continue
+            if isinstance(e.get("hooks"), list):
+                is_managed = any(
+                    any(m in h.get("command", "") for m in MANAGED_HOOK_MARKERS)
+                    for h in e["hooks"]
+                    if isinstance(h, dict)
+                )
+            else:
+                is_managed = any(m in str(e.get("command", "")) for m in MANAGED_HOOK_MARKERS)
+            if not is_managed:
+                kept.append(e)
+        if kept:
+            hooks[event] = kept
+        else:
+            hooks.pop(event, None)
+    if not hooks:
+        data.pop("hooks", None)
+    if not data or set(data.keys()) <= {"version"}:
+        path.unlink()
+        remove_if_empty(path.parent)
+    else:
+        write_json(path, data)
+
+
 def clean_rules_and_skills(home: Path) -> None:
-    """Removes generated rules, skills, subagents, .geminiignore managed block, and Antigravity plugin."""
+    """Removes generated rules, skills, subagents, .geminiignore managed block, and managed Antigravity plugins."""
     for rel in (
         Path(".claude") / "CLAUDE.md",
         Path(".claude") / "rules" / "machine.md",
         Path(".gemini") / "GEMINI.md",
         Path(".gemini") / "config" / "rules" / "machine.md",
+        Path(".codex") / "AGENTS.md",
+        Path(".copilot") / "copilot-instructions.md",
+        Path(".copilot") / "instructions" / "machine.instructions.md",
     ):
         p = home / rel
         if p.is_file() or p.is_symlink():
@@ -171,6 +215,9 @@ def clean_rules_and_skills(home: Path) -> None:
         home / ".claude" / "skills",
         home / ".gemini" / "config" / "skills",
         home / ".gemini" / "antigravity-cli" / "skills",
+        home / ".agents" / "skills",
+        home / ".copilot" / "skills",
+        home / ".cursor" / "skills",
     ):
         for name in skill_names:
             shutil.rmtree(root / name, ignore_errors=True)
@@ -178,17 +225,47 @@ def clean_rules_and_skills(home: Path) -> None:
 
     agent_dir = REPO / ".rulesync" / "subagents"
     agent_names = [p.name for p in agent_dir.glob("*.md")] if agent_dir.is_dir() else []
-    for root in (home / ".claude" / "agents", home / ".gemini" / "config" / "agents"):
+    for root in (
+        home / ".claude" / "agents",
+        home / ".gemini" / "config" / "agents",
+        home / ".copilot" / "agents",
+        home / ".cursor" / "agents",
+    ):
         for name in agent_names:
-            p = root / name
-            if p.is_file() or p.is_symlink():
-                p.unlink()
+            for cand in (root / name, root / name.replace(".md", ".agent.md")):
+                if cand.is_file() or cand.is_symlink():
+                    cand.unlink()
         remove_if_empty(root)
 
-    plug_dir = home / ".gemini" / "config" / "plugins" / "agentic-context"
-    if plug_dir.exists():
-        shutil.rmtree(plug_dir, ignore_errors=True)
-        remove_if_empty(plug_dir.parent)
+    codex_agents = home / ".codex" / "agents"
+    for name in agent_names:
+        p = codex_agents / name.replace(".md", ".toml")
+        if p.is_file() or p.is_symlink():
+            p.unlink()
+    remove_if_empty(codex_agents)
+
+    codex_rules = home / ".codex" / "rules" / "rulesync.rules"
+    if codex_rules.is_file() or codex_rules.is_symlink():
+        codex_rules.unlink()
+        remove_if_empty(codex_rules.parent)
+
+    for managed_plug in ("agentic-context", "cbm", "fast-anything", "egm"):
+        plug_dir = home / ".gemini" / "config" / "plugins" / managed_plug
+        if plug_dir.exists():
+            shutil.rmtree(plug_dir, ignore_errors=True)
+    remove_if_empty(home / ".gemini" / "config" / "plugins")
+
+    mcpls_cfg = home / ".config" / "mcpls" / "mcpls.toml"
+    if mcpls_cfg.is_file():
+        try:
+            import re
+
+            txt = mcpls_cfg.read_text(encoding="utf-8", errors="replace")
+            if not re.search(r"(?m)^#\s*user-managed\s*$", txt):
+                mcpls_cfg.unlink()
+                remove_if_empty(mcpls_cfg.parent)
+        except OSError:
+            pass
 
 
 def clean_env(home: Path, manifest: dict) -> None:
@@ -233,6 +310,11 @@ def clean_bins_and_caches(home: Path, manifest: dict, keep_tools: bool) -> None:
         if p.is_file() or p.is_symlink():
             p.unlink()
 
+    wr_venv = home / ".local" / "share" / "agentic-context" / "web-research-venv"
+    if not keep_tools and wr_venv.exists():
+        shutil.rmtree(wr_venv, ignore_errors=True)
+        remove_if_empty(wr_venv.parent)
+
     cache_dirs = [home / ".cache" / "agentic-context", home / ".cache" / "claude-global"]
     for c in manifest.get("cache_dirs", []):
         p = Path(c).resolve()
@@ -273,11 +355,37 @@ def clean_claude_plugins(manifest: dict) -> None:
             subprocess.run(["claude", "plugin", "uninstall", p], check=False)
 
 
+def clean_optional_clis(manifest: dict, keep_tools: bool) -> None:
+    """Uninstalls npm/uv optional CLIs recorded in install-manifest.json unless keep_tools=True."""
+    if keep_tools:
+        return
+    for name in manifest.get("optional_clis", []):
+        if name == "fast-anything" and shutil.which("npm"):
+            subprocess.run(["npm", "uninstall", "-g", "@el4cteo/fast-anything"], check=False)
+        elif name == "skillspector" and shutil.which("uv"):
+            subprocess.run(["uv", "tool", "uninstall", "skillspector"], check=False)
+
+
+def clean_repo_pycache() -> None:
+    """Removes __pycache__ directories inside AgenticContext source folders."""
+    for sub in ("agentic", "hooks", "scripts"):
+        root = REPO / sub
+        if not root.is_dir():
+            continue
+        for cache in list(root.rglob("__pycache__")):
+            shutil.rmtree(cache, ignore_errors=True)
+
+
 def run_uninstall(home: Path, custom_home: bool, keep_node_modules: bool, keep_tools: bool, keep_manifest: bool) -> None:
     """Orchestrates full AgenticContext uninstallation while preserving user-owned configs."""
     manifest_path = home / MANIFEST_REL
     manifest = read_json(manifest_path) if manifest_path.is_file() else {}
-    managed_mcp = list(mcp_servers_of(read_json(REPO / ".rulesync" / "mcp.jsonc"), REPO / ".rulesync" / "mcp.jsonc").keys())
+    managed_mcp = list(
+        dict.fromkeys([
+            *mcp_servers_of(read_json(REPO / ".rulesync" / "mcp.jsonc"), REPO / ".rulesync" / "mcp.jsonc").keys(),
+            *MANAGED_MCP_NAMES,
+        ])
+    )
 
     if not custom_home:
         clean_claude_plugins(manifest)
@@ -285,13 +393,23 @@ def run_uninstall(home: Path, custom_home: bool, keep_node_modules: bool, keep_t
     clean_agy_cli_settings(home)
     clean_mcp_file(home / ".claude.json", managed_mcp)
     clean_mcp_file(home / ".gemini" / "config" / "mcp_config.json", managed_mcp)
+    clean_mcp_file(home / ".copilot" / "mcp-config.json", managed_mcp)
+    clean_mcp_file(home / ".cursor" / "mcp.json", managed_mcp)
+    strip_codex_mcp_block(home / ".codex" / "config.toml")
     clean_agy_hooks(home)
+    clean_hooks_file(home / ".codex" / "hooks.json")
+    clean_hooks_file(home / ".copilot" / "hooks" / "copilot-hooks.json")
+    clean_hooks_file(home / ".copilot" / "hooks" / "copilot-ide-hooks.json")
+    clean_hooks_file(home / ".cursor" / "hooks.json")
     clean_rules_and_skills(home)
     clean_git_hook(home)
     if os.name != "nt" or not custom_home:
         clean_env(home, manifest)
     clean_completions(home)
     clean_bins_and_caches(home, manifest, keep_tools)
+    if not custom_home:
+        clean_optional_clis(manifest, keep_tools)
+        clean_repo_pycache()
 
     if not custom_home and not keep_node_modules:
         shutil.rmtree(REPO / "node_modules", ignore_errors=True)

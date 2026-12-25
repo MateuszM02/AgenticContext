@@ -1,0 +1,32 @@
+---
+name: repo-architect
+description: >-
+  Orchestrate end-to-end repository creation or structural refactoring: layout
+  planning, reuse checks, cross-OS installers, agent rules, test harnesses, and
+  verification gates.
+---
+# Repo Architect
+
+Use this skill when designing a brand-new repository from scratch or improving the layout, tooling, and engineering hygiene of an existing repository.
+
+## Choose the Workflow
+
+1. **New repository (greenfield):** Read `references/greenfield.md`. Start with the reuse gate (`find-repo` / `check-repo`) before scaffolding anything new.
+2. **Existing repository (brownfield):** Read `references/brownfield.md`. Run the deterministic layout audit first:
+
+```text
+python3 scripts/audit_layout.py <repo_path> [--json]
+```
+
+## Core Principles
+
+- **Mechanical checks before reasoning:** Always run `scripts/audit_layout.py` before proposing structural changes.
+- **Keep repos lean:** Modular folders, one logical change per commit, offline deterministic tests, zero speculative abstractions.
+- **Cross-OS first:** Parallel `.sh` and `.ps1` installers/uninstallers, README starting with a one-command install, and a documented verify command in `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`.
+- **Delegate cleanly:** Pair with `egm` (spec critique), `repro-fixture-engineer` (tests first), `repo-optimizer` (time/tokens/security), `cross-os-installer-auditor` (installer parity), and `adversarial-verifier` (final gate).
+
+## Reference Index
+
+- `scripts/audit_layout.py` — deterministic repo layout & hygiene checker (zero LLM).
+- `references/greenfield.md` — end-to-end workflow and blueprints for new repos.
+- `references/brownfield.md` — safe refactoring workflow for existing repos.

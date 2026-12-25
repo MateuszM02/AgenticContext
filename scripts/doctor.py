@@ -72,6 +72,12 @@ def check_json_configs(home: Path) -> dict:
         Path(".gemini") / "config" / "mcp_config.json",
         Path(".gemini") / "config" / "hooks.json",
         Path(".gemini") / "antigravity-cli" / "settings.json",
+        Path(".codex") / "hooks.json",
+        Path(".copilot") / "mcp-config.json",
+        Path(".copilot") / "hooks" / "copilot-hooks.json",
+        Path(".copilot") / "hooks" / "copilot-ide-hooks.json",
+        Path(".cursor") / "mcp.json",
+        Path(".cursor") / "hooks.json",
     ):
         p = home / rel
         if not p.is_file():
