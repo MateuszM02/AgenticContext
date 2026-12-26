@@ -3,12 +3,15 @@ name: ai-detector
 description: Read-only EN/PL AI-writing detector using local ai-text-detect stylometry and pattern review. Call to check if text reads AI-generated.
 targets: ["*"]
 claudecode:
+  model: haiku
   tools: ["Read", "Grep", "Glob", "Bash"]
   disallowedTools: ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 antigravity-ide:
+  model: flash
   tools: ["read_file", "grep_search", "find_by_name", "run_command"]
   subagent: true
 antigravity-cli:
+  model: flash
   tools: ["read_file", "grep_search", "find_by_name", "run_command"]
   subagent: true
 ---

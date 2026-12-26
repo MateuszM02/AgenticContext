@@ -39,8 +39,8 @@ _agentic_context_comp() {
   scopes=('all:all memories' 'global:global memories' 'project:project memories')
   kinds=('preference' 'lesson' 'decision' 'fact' 'pattern' 'pitfall')
 
-  local cur="${words[CURRENT]}"
-  local prev="${words[CURRENT-1]}"
+  local cur="${words[CURRENT]:-}"
+  local prev="${words[CURRENT-1]:-}"
   local -a flags agents
 
   case "${service}" in
@@ -215,8 +215,8 @@ _agentic_context_comp() {
 
 _agentic_memory_complete() {
   local sub_pos="$1"
-  local cur="${words[CURRENT]}"
-  local prev="${words[CURRENT-1]}"
+  local cur="${words[CURRENT]:-}"
+  local prev="${words[CURRENT-1]:-}"
   local -a flags bools
 
   if (( CURRENT == sub_pos )); then
