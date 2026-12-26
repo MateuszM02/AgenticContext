@@ -12,7 +12,9 @@ import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 warnings.filterwarnings("ignore", message=".*SOCKS support.*")
 
@@ -163,6 +165,47 @@ def _check_public_host(url: str) -> str | None:
     return None
 
 
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _fetch_html_safe(url: str, timeout: int, allow_private: bool = False, max_redirects: int = 5) -> tuple[str | None, str | None]:
+    """Fetches HTML while validating scheme and resolved IPs on every redirect hop."""
+    opener = build_opener(_NoRedirectHandler())
+    current = url
+    for _ in range(max_redirects + 1):
+        parsed = urlparse(current)
+        if parsed.scheme not in ("http", "https"):
+            return None, f"unsupported URL scheme: {parsed.scheme!r}"
+        if not allow_private:
+            err = _check_public_host(current)
+            if err:
+                return None, err
+        req = Request(current, headers={"User-Agent": DEFAULT_UA})
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                raw = resp.read(MAX_HTML_BYTES + 1)
+                if len(raw) > MAX_HTML_BYTES:
+                    return None, f"response exceeds {MAX_HTML_BYTES} byte limit"
+                charset = resp.headers.get_content_charset() or "utf-8"
+                return raw.decode(charset, errors="replace"), None
+        except HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                loc = exc.headers.get("Location")
+                exc.close()
+                if not loc:
+                    return None, f"redirect HTTP {exc.code} missing Location header"
+                current = urljoin(current, loc)
+                continue
+            code = exc.code
+            exc.close()
+            return None, f"HTTP {code} while fetching {current}"
+        except (URLError, OSError) as exc:
+            return None, f"failed to download page ({exc})"
+    return None, f"too many redirects (>{max_redirects})"
+
+
 def _fetch_one(url: str, fmt: str, max_chars: int, timeout: int, use_cache: bool, trafilatura, allow_private: bool = False) -> dict:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -176,18 +219,22 @@ def _fetch_one(url: str, fmt: str, max_chars: int, timeout: int, use_cache: bool
         cached = _cache_get(key)
         if cached:
             return cached
-    try:
-        from trafilatura.settings import use_config  # type: ignore
+    if allow_private:
+        try:
+            from trafilatura.settings import use_config  # type: ignore
 
-        cfg = use_config()
-        cfg.set("DEFAULT", "DOWNLOAD_TIMEOUT", str(timeout))
-        cfg.set("DEFAULT", "USER_AGENTS", DEFAULT_UA)
-        cfg.set("DEFAULT", "MAX_FILE_SIZE", str(MAX_HTML_BYTES))
-        html = trafilatura.fetch_url(url, config=cfg)
-    except Exception:
-        html = trafilatura.fetch_url(url)
-    if not html:
-        return {"url": url, "error": "failed to download page (blocked, timeout, or empty response)"}
+            cfg = use_config()
+            cfg.set("DEFAULT", "DOWNLOAD_TIMEOUT", str(timeout))
+            cfg.set("DEFAULT", "USER_AGENTS", DEFAULT_UA)
+            cfg.set("DEFAULT", "MAX_FILE_SIZE", str(MAX_HTML_BYTES))
+            html = trafilatura.fetch_url(url, config=cfg)
+        except Exception:
+            html = trafilatura.fetch_url(url)
+        fetch_err = None if html else "failed to download page (blocked, timeout, or empty response)"
+    else:
+        html, fetch_err = _fetch_html_safe(url, timeout, allow_private=False)
+    if fetch_err or not html:
+        return {"url": url, "error": fetch_err or "failed to download page (blocked, timeout, or empty response)"}
     if len(html.encode("utf-8", errors="replace")) > MAX_HTML_BYTES:
         return {"url": url, "error": f"response exceeds {MAX_HTML_BYTES} byte limit"}
     rec = _extract_html(html, url, fmt, max_chars, trafilatura)

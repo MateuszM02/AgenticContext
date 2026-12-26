@@ -161,6 +161,27 @@ def test_dispatch_and_session_start_targets() -> None:
                    args=("--target", "agy", "--event", "pre"))
     assert rag.get("decision") == "deny" and "agy-guard:" in rag.get("reason", ""), rag
 
+    # Cursor tool_name-less file events must still pass through Read/Write/Edit guards
+    r_cur_read = run_hook("dispatch.py", {"hook_event_name": "beforeReadFile", "file_path": "/proj/.env.local", "cwd": tmp},
+                          args=("--target", "cursor", "--event", "pre"))
+    assert r_cur_read.get("permission") == "deny", r_cur_read
+    sample_home = "/" + "Users/alice/foo"
+    r_cur_write = run_hook("dispatch.py", {"file_path": str(Path(tmp) / "app.py"), "content": f'p = "{sample_home}"\n', "cwd": tmp},
+                           args=("--target", "cursor", "--event", "pre"))
+    assert r_cur_write.get("permission") == "deny" and "hardcoded user home" in r_cur_write.get("agent_message", ""), r_cur_write
+
+    # --event=stop must fail open even on malformed stdin
+    r_eq = subprocess.run([sys.executable, "-I", str(HERE / "dispatch.py"), "--target", "agy", "--event=stop"],
+                          input="{bad", capture_output=True, text=True, timeout=10)
+    assert r_eq.returncode == 0 and r_eq.stdout.strip() == "{}", (r_eq.returncode, r_eq.stdout, r_eq.stderr)
+
+    # Claude & Antigravity preToolUse matchers must cover upload/delete/submit/remove/reply/set_/review MCP tools
+    hjsonc = (HERE.parent / ".rulesync" / "hooks.jsonc").read_text(encoding="utf-8")
+    for sec in ('"claudecode"', '"antigravity-ide"', '"antigravity-cli"'):
+        idx = hjsonc.index(sec)
+        snippet = hjsonc[idx : idx + 600]
+        assert "upload|submit|delete|remove|reply|set_|review" in snippet, (sec, snippet)
+
     with tempfile.TemporaryDirectory() as d:
         home = Path(d)
         cx_agents = home / ".codex" / "agents"

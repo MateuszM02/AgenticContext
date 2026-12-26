@@ -18,7 +18,6 @@ from agentic.common import (
     STATUSLINE_MARKERS,
     TOOL_NAMES,
     mcp_servers_of,
-    out_cmd,
     read_json,
     remove_if_empty,
     strip_managed_block,
@@ -352,9 +351,11 @@ def clean_claude_plugins(manifest: dict) -> None:
     )
     if not targets:
         return
-    installed = out_cmd("claude", "plugin", "list")
+    installed = subprocess.run(["claude", "plugin", "list"], capture_output=True, text=True, check=False)
+    if installed.returncode != 0:
+        return
     for p in targets:
-        if p in installed:
+        if p in installed.stdout:
             subprocess.run(["claude", "plugin", "uninstall", p], check=False)
 
 
@@ -403,7 +404,7 @@ def run_uninstall(home: Path, custom_home: bool, keep_node_modules: bool, keep_t
     clean_mcp_file(home / ".gemini" / "config" / "mcp_config.json", managed_mcp)
     clean_mcp_file(home / ".copilot" / "mcp-config.json", managed_mcp)
     clean_mcp_file(home / ".cursor" / "mcp.json", managed_mcp)
-    strip_codex_mcp_block(home / ".codex" / "config.toml")
+    strip_codex_mcp_block(home / ".codex" / "config.toml", managed_mcp)
     clean_agy_hooks(home)
     clean_hooks_file(home / ".codex" / "hooks.json")
     clean_hooks_file(home / ".copilot" / "hooks" / "copilot-hooks.json")

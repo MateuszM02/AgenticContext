@@ -27,7 +27,8 @@ if [ "$(uname -s)" = "Darwin" ]; then
   done
 fi
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SRC_PATH="${BASH_SOURCE[0]:-$0}"
+DIR="$(cd "$(dirname "$SRC_PATH")" && pwd)"
 KEEP_SYSTEM_DEPS=0
 EXPLICIT_KEEP_TOOLS=0
 AUTO_YES=0

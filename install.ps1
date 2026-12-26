@@ -49,12 +49,17 @@ Install-Tool node OpenJS.NodeJS.LTS { [version](node --version).TrimStart('v') -
 Install-Tool claude Anthropic.ClaudeCode
 
 gh auth status *> $null
-if ($LASTEXITCODE -ne 0) { gh auth login -w -p https }
+if ($LASTEXITCODE -ne 0) {
+    gh auth login -w -p https
+    if ($LASTEXITCODE -ne 0) { throw "gh auth login failed with exit code $LASTEXITCODE" }
+}
 
 if (Test-Path (Join-Path $Dir '.git')) {
     git -C $Dir pull --ff-only
+    if ($LASTEXITCODE -ne 0) { throw "git pull failed with exit code $LASTEXITCODE" }
 } else {
     gh repo clone MateuszM02/AgenticContext $Dir
+    if ($LASTEXITCODE -ne 0) { throw "gh repo clone failed with exit code $LASTEXITCODE" }
 }
 python -I (Join-Path $Dir 'install.py')
 if ($LASTEXITCODE -ne 0) { throw "install.py failed with exit code $LASTEXITCODE" }

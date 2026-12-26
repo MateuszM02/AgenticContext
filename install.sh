@@ -13,20 +13,28 @@ SRC_PATH="${BASH_SOURCE[0]:-$0}"
 SCRIPT_DIR="$(cd "$(dirname "$SRC_PATH")" 2>/dev/null && pwd || pwd)"
 INSTALL_ARGS=()
 DIR=""
-for arg in "$@"; do
-  case "$arg" in
+while [ $# -gt 0 ]; do
+  case "$1" in
     -h|--help)
       echo "Usage: bash install.sh [DIR] [--antigravity-plugin] [--with-git-hook] [--home DIR]"
       exit 0
       ;;
-    --antigravity-plugin|--with-git-hook)
-      INSTALL_ARGS+=("$arg")
+    --home)
+      [ $# -ge 2 ] || { echo "--home requires a directory" >&2; exit 2; }
+      INSTALL_ARGS+=("$1" "$2")
+      shift 2
       ;;
-    -*)
-      INSTALL_ARGS+=("$arg")
+    --home=*)
+      INSTALL_ARGS+=("$1")
+      shift
+      ;;
+    --antigravity-plugin|--with-git-hook|-*)
+      INSTALL_ARGS+=("$1")
+      shift
       ;;
     *)
-      if [ -z "$DIR" ]; then DIR="$arg"; else INSTALL_ARGS+=("$arg"); fi
+      if [ -z "$DIR" ]; then DIR="$1"; else INSTALL_ARGS+=("$1"); fi
+      shift
       ;;
   esac
 done
@@ -72,7 +80,8 @@ PY
 
 record_system_pkg() {
   local pkg="$1"
-  local py_bin="${BREW_PY:-$(command -v python3)}"
+  local py_bin="${BREW_PY:-$(command -v python3 || true)}"
+  [ -n "$py_bin" ] || return 0
   mkdir -p "$(dirname "$MANIFEST_FILE")"
   "$py_bin" - "$MANIFEST_FILE" "$pkg" <<'PY'
 import json, sys

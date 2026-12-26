@@ -11,7 +11,16 @@ import venv
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import mcp_servers_of, read_json, strip_managed_block, upsert_managed_block, write_json, write_lf
+from agentic.common import (
+    MANAGED_MCP_NAMES,
+    mcp_servers_of,
+    read_json,
+    remove_if_empty,
+    strip_managed_block,
+    upsert_managed_block,
+    write_json,
+    write_lf,
+)
 
 _CODEX_MCP_START = "# >>> AgenticContext MCP >>>"
 _CODEX_MCP_END = "# <<< AgenticContext MCP <<<"
@@ -279,8 +288,41 @@ def _upsert_codex_mcp_block(codex_toml: Path, servers: dict[str, dict]) -> None:
     upsert_managed_block(codex_toml, "\n".join(lines), start=_CODEX_MCP_START, end=_CODEX_MCP_END)
 
 
-def strip_codex_mcp_block(codex_toml: Path) -> bool:
-    return strip_managed_block(codex_toml, start=_CODEX_MCP_START, end=_CODEX_MCP_END)
+def strip_codex_mcp_block(codex_toml: Path, managed_names: tuple[str, ...] | list[str] = MANAGED_MCP_NAMES) -> bool:
+    """Removes the managed Codex MCP block and any top-level managed [mcp_servers.<name>] sections."""
+    changed = strip_managed_block(codex_toml, start=_CODEX_MCP_START, end=_CODEX_MCP_END)
+    if not codex_toml.is_file():
+        return changed
+    managed = set(managed_names)
+    text = codex_toml.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    kept: list[str] = []
+    skip_section = False
+    removed_any = False
+    for line in text.splitlines():
+        m_mcp = re.match(r"^\s*\[mcp_servers\.([A-Za-z0-9_-]+)(?:\.[^]]+)?\]\s*$", line)
+        if m_mcp:
+            skip_section = m_mcp.group(1) in managed
+            if skip_section:
+                removed_any = True
+                continue
+            kept.append(line)
+            continue
+        if re.match(r"^\s*\[[^]]+\]\s*$", line):
+            skip_section = False
+        if not skip_section:
+            kept.append(line)
+    if removed_any:
+        new_text = "\n".join(kept).strip()
+        if new_text:
+            write_lf(codex_toml, new_text + "\n")
+        else:
+            codex_toml.unlink(missing_ok=True)
+            remove_if_empty(codex_toml.parent)
+        return True
+    if not text.strip():
+        codex_toml.unlink(missing_ok=True)
+        remove_if_empty(codex_toml.parent)
+    return changed
 
 
 def sync_cross_agent_mcps(home: Path, bin_dir: Path) -> None:

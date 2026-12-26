@@ -9,7 +9,7 @@ import argparse
 import json
 import re
 import sys
-import xml.etree.ElementTree as ET
+from xml.parsers import expat
 from pathlib import Path
 
 FENCE_RE = re.compile(r"```.*?```", re.S)
@@ -74,20 +74,31 @@ def _collect_heading_anchors(prose: str) -> tuple[list[tuple[int, str]], set[str
 
 def _audit_svg(path: Path) -> list[str]:
     issues: list[str] = []
-    try:
-        root = ET.parse(path).getroot()
-    except ET.ParseError as exc:
-        return [f"invalid SVG XML: {exc}"]
-    if "viewBox" not in root.attrib:
-        issues.append("missing viewBox")
-    title_found = False
-    for node in root.iter():
-        tag = node.tag.rsplit("}", 1)[-1]
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.I):
+        return ["contains disallowed DTD/ENTITY declaration"]
+    state = {"root_seen": False, "title_found": False, "unsafe": []}
+
+    def _start(name: str, attrs: dict[str, str]) -> None:
+        if not state["root_seen"]:
+            state["root_seen"] = True
+            if "viewBox" not in attrs:
+                issues.append("missing viewBox")
+        tag = name.rsplit("}", 1)[-1]
         if tag == "title":
-            title_found = True
+            state["title_found"] = True
         if tag in UNSAFE_SVG_TAGS:
-            issues.append(f"contains unsupported <{tag}>")
-    if not title_found:
+            state["unsafe"].append(tag)
+
+    parser = expat.ParserCreate(namespace_separator="}")
+    parser.StartElementHandler = _start
+    try:
+        parser.Parse(text, True)
+    except expat.ExpatError as exc:
+        return [f"invalid SVG XML: {exc}"]
+    for tag in state["unsafe"]:
+        issues.append(f"contains unsupported <{tag}>")
+    if not state["title_found"]:
         issues.append("missing <title>")
     return issues
 

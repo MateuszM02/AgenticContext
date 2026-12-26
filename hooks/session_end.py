@@ -103,7 +103,35 @@ def _is_temp_dir(path_str: str) -> bool:
     return _is_temp_dir_base(path_str, empty_is_temp=False)
 
 
-def _read_tail_lines(path: Path, chunk_bytes: int = 131072, max_total_bytes: int = 1048576) -> list[dict]:
+def _chunk_has_turn_boundary(candidate: bytes, drop_first_line: bool, is_agy: bool) -> bool:
+    if drop_first_line:
+        nl = candidate.find(b"\n")
+        if nl == -1:
+            return False
+        candidate = candidate[nl + 1 :]
+    for raw_line in candidate.decode("utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if is_agy and obj.get("type") == "USER_INPUT":
+            return True
+        if not is_agy and _is_claude_human_user(obj):
+            return True
+    return False
+
+
+def _read_tail_lines(
+    path: Path,
+    chunk_bytes: int = 131072,
+    max_total_bytes: int = 1048576,
+    is_agy: bool = False,
+) -> list[dict]:
     """Reads transcript tail backwards in chunks until a human turn boundary or cap is reached."""
     try:
         size = path.stat().st_size
@@ -118,9 +146,11 @@ def _read_tail_lines(path: Path, chunk_bytes: int = 131072, max_total_bytes: int
                 chunk = f.read(to_read)
                 raw_chunks.append(chunk)
                 read_total += len(chunk)
-                # Fast boundary check before reading older chunks
-                if b'"USER_INPUT"' in chunk or b'"type": "user"' in chunk or b'"type":"user"' in chunk:
-                    break
+                # Fast pre-filter before parsing complete lines in the accumulated tail
+                if (b'"USER_INPUT"' if is_agy else b'"user"') in chunk:
+                    candidate = b"".join(reversed(raw_chunks))
+                    if _chunk_has_turn_boundary(candidate, drop_first_line=(pos > 0), is_agy=is_agy):
+                        break
         raw_bytes = b"".join(reversed(raw_chunks))
         if pos > 0:
             nl = raw_bytes.find(b"\n")
@@ -201,7 +231,7 @@ def _inspect_turn_transcript(transcript_path: str, is_agy: bool) -> dict[str, ob
     p = Path(transcript_path)
     if not transcript_path or not p.is_file():
         return None
-    entries = _read_tail_lines(p)
+    entries = _read_tail_lines(p, is_agy=is_agy)
     if not entries:
         return None
 

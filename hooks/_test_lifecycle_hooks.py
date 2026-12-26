@@ -177,6 +177,21 @@ def test_memory_recall_and_tracking() -> None:
             rs = run_hook("session_end.py", {"conversationId": f"stop-{fname}", "terminationReason": "NO_TOOL_CALL", "continuationActive": False, "cwd": "/workspace/demo-repo", "transcriptPath": str(tx_p)}, env, args=("--format", "agy", "--event", "stop"))
             assert (rs.get("decision") == "continue") is expect_prompt, (fname, rs)
 
+        # >128 KB Claude transcript with tool_result ("type":"user") must still scan back to real human prompt
+        big_tx = tmp / "claude_big.jsonl"
+        big_lines = [
+            json.dumps({"type": "user", "message": {"content": "Fix the big module"}}),
+            json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": "/workspace/demo-repo/a.py"}}]}}),
+            json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "x" * 160000}]}}),
+        ]
+        big_tx.write_text("\n".join(big_lines) + "\n", encoding="utf-8")
+        spec_se = importlib.util.spec_from_file_location("se_tail_mod", HERE / "session_end.py")
+        assert spec_se and spec_se.loader
+        se_tail = importlib.util.module_from_spec(spec_se)
+        spec_se.loader.exec_module(se_tail)
+        info_big = se_tail._inspect_turn_transcript(str(big_tx), is_agy=False)
+        assert info_big is not None and info_big["mutating_count"] == 1 and "Fix the big module" in str(info_big["user_text"]), info_big
+
 
 def test_dispatch_stop() -> None:
     with tempfile.TemporaryDirectory() as d:

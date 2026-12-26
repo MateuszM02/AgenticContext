@@ -179,6 +179,31 @@ def test_wave_regressions_and_features() -> None:
         assert rs.returncode == 0 and "--skip-db-update" in rs.stdout
 
         assert wr_mod._is_disallowed_ip("127.0.0.1") and wr_mod._is_disallowed_ip("169.254.169.254") and not wr_mod._is_disallowed_ip("93.184.216.34")
+        # Redirect SSRF guard must block 302 to loopback without hitting network
+        from urllib.error import HTTPError
+        import io
+        orig_build_opener = wr_mod.build_opener
+        orig_check_host = wr_mod._check_public_host
+
+        class _StubOpener:
+            def open(self, req, timeout=15):
+                if req.full_url.startswith("http://example.com/start"):
+                    raise HTTPError(req.full_url, 302, "Found", {"Location": "http://127.0.0.1/secret"}, io.BytesIO(b""))
+                raise AssertionError(f"unexpected fetch to {req.full_url}")
+
+        try:
+            wr_mod.build_opener = lambda *_a, **_k: _StubOpener()
+            wr_mod._check_public_host = lambda u: "refusing private" if "127.0.0.1" in u else None
+            html_out, err_out = wr_mod._fetch_html_safe("http://example.com/start", timeout=5, allow_private=False)
+            assert html_out is None and err_out and "refusing private" in err_out, (html_out, err_out)
+        finally:
+            wr_mod.build_opener = orig_build_opener
+            wr_mod._check_public_host = orig_check_host
+
+        assert subprocess.run(["bash", "-n", str(REPO / "install.sh")]).returncode == 0
+        assert subprocess.run(["bash", "-n", str(REPO / "uninstall.sh")]).returncode == 0
+        r_ish = subprocess.run(["bash", str(REPO / "install.sh"), "--home", str(tmp), "--help"], capture_output=True, text=True, timeout=10)
+        assert r_ish.returncode == 0 and "Usage:" in r_ish.stdout, (r_ish.returncode, r_ish.stdout, r_ish.stderr)
         for cf in ("_agentic-context", "agentic-context.bash", "agentic-context-completer.ps1"):
             txt = (REPO / "completions" / cf).read_text(encoding="utf-8")
             assert "gotcha" not in txt and "architecture" not in txt and "pitfall" in txt, cf

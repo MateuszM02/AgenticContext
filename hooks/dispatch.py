@@ -242,7 +242,10 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    is_stop = "--event" in sys.argv and "stop" in sys.argv
+    is_stop = ("--event=stop" in sys.argv) or any(
+        sys.argv[i] == "--event" and i + 1 < len(sys.argv) and sys.argv[i + 1] == "stop"
+        for i in range(len(sys.argv))
+    )
     try:
         main()
     except SystemExit:

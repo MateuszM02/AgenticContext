@@ -136,7 +136,7 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
         assert json.loads((home / ".copilot" / "mcp-config.json").read_text())["mcpServers"] == {"user-copilot": {"command": "echo"}}
         assert json.loads((home / ".cursor" / "mcp.json").read_text())["mcpServers"] == {"user-cursor": {"command": "echo"}}
         cx_after = (home / ".codex" / "config.toml").read_text()
-        assert "AgenticContext MCP" not in cx_after and "user_codex" in cx_after
+        assert "AgenticContext MCP" not in cx_after and "[mcp_servers.agensi]" not in cx_after and "user_codex" in cx_after, cx_after
         for hp, marker in (
             (home / ".copilot" / "hooks" / "copilot-hooks.json", "echo user-cop"),
             (home / ".cursor" / "hooks.json", "echo user-cur"),
@@ -182,3 +182,9 @@ def test_readme_craft_audit() -> None:
 
         r_repo = _run_py(auditor, [str(REPO / "README.md"), "--require-quickstart", "--json"])
         assert r_repo.returncode == 0, r_repo.stdout.decode()
+
+        (tmp / "dtd.svg").write_text('<!DOCTYPE svg [<!ENTITY xxe "bad">]><svg viewBox="0 0 1 1"><title>t</title></svg>', encoding="utf-8")
+        dtd_md = tmp / "DTD.md"
+        dtd_md.write_text("# DTD\n\n![d](dtd.svg)\n", encoding="utf-8")
+        r_dtd = _run_py(auditor, [str(dtd_md), "--json"])
+        assert r_dtd.returncode == 1 and "DTD/ENTITY" in r_dtd.stdout.decode(), r_dtd.stdout.decode()
