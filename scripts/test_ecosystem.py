@@ -234,6 +234,12 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             home / ".agents" / "skills" / "upgrade-loop" / "SKILL.md",
             home / ".copilot" / "skills" / "upgrade-loop" / "SKILL.md",
             home / ".cursor" / "skills" / "upgrade-loop" / "SKILL.md",
+            home / ".agents" / "skills" / "testing-workflow" / "SKILL.md",
+            home / ".copilot" / "skills" / "testing-workflow" / "SKILL.md",
+            home / ".cursor" / "skills" / "testing-workflow" / "SKILL.md",
+            home / ".agents" / "skills" / "frontend-design" / "SKILL.md",
+            home / ".copilot" / "skills" / "frontend-design" / "SKILL.md",
+            home / ".cursor" / "skills" / "frontend-design" / "SKILL.md",
         ):
             assert p.is_file(), f"missing generated file: {p}"
 
@@ -266,6 +272,12 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
         assert not (home / ".config" / "mcpls" / "mcpls.toml").exists()
         assert not (home / ".agents" / "skills" / "repo-architect").exists()
         assert not (home / ".agents" / "skills" / "upgrade-loop").exists()
+        assert not (home / ".agents" / "skills" / "testing-workflow").exists()
+        assert not (home / ".agents" / "skills" / "frontend-design").exists()
+        assert not (home / ".copilot" / "skills" / "testing-workflow").exists()
+        assert not (home / ".copilot" / "skills" / "frontend-design").exists()
+        assert not (home / ".cursor" / "skills" / "testing-workflow").exists()
+        assert not (home / ".cursor" / "skills" / "frontend-design").exists()
 
 
 def test_uninstaller_cli_and_flags() -> None:
