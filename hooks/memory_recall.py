@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Just-In-Time (JIT) memory recall hook for all 5 agents.
+
+- Prompt mode (`--event prompt`): attached to Antigravity PreInvocation and Claude/Codex/Copilot/Cursor
+  UserPromptSubmit / beforeSubmitPrompt / userPromptSubmitted. Injects at most 2 high-precision memories
+  (<=220 chars each), deduplicated per conversation, emitting 0 tokens on non-matching turns.
+- Error mode (`--event error`): attached to PostToolUseFailure (and Antigravity PreInvocation invocationNum > 1
+  when the latest transcript tool step failed). Looks up at most 1 matching `pitfall` memory.
+Always fails open (exit 0) so recall never blocks work.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+HOOKS_DIR = Path(__file__).resolve().parent
+if str(HOOKS_DIR) not in sys.path:
+    sys.path.insert(0, str(HOOKS_DIR))
+
+from _hook_io import atomic_write_json, is_temp_dir, read_stdin_json, state_path  # noqa: E402
+from agentic.memory.paths import resolve_store  # noqa: E402
+from agentic.memory.recall import format_recall_block, jit_recall, record_recall_hits  # noqa: E402
+
+_ERR_SIGNAL_RE = re.compile(
+    r"(?:exited with code [1-9]|exit status [1-9]|Traceback \(most recent call last\)|"
+    r"PermissionError|FileNotFoundError|ModuleNotFoundError|SyntaxError|DNSError|YAMLException|"
+    r"fatal:|ERROR:|command not found|not recognized as)",
+    re.I,
+)
+_MAX_CONVS = 150
+
+
+def _short_hash(text: str) -> str:
+    return hashlib.sha256((text or "").encode("utf-8", errors="replace")).hexdigest()[:16]
+
+
+def _load_dedup() -> tuple[Path, dict]:
+    p = state_path("recall-dedup.json", "AGENTIC_RECALL_DEDUP_FILE", "agentic-recall-dedup.json")
+    try:
+        data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+        return p, (data if isinstance(data, dict) else {})
+    except Exception:
+        return p, {}
+
+
+def _save_dedup(path: Path, data: dict, conv_id: str, entry: dict) -> None:
+    data[conv_id] = entry
+    if len(data) > _MAX_CONVS:
+        keys = list(data.keys())[-_MAX_CONVS:]
+        data = {k: data[k] for k in keys}
+    try:
+        atomic_write_json(path, data, prefix=".rd-")
+    except OSError:
+        pass
+
+
+def _extract_latest_transcript_error(transcript_path: str) -> str:
+    if not transcript_path:
+        return ""
+    p = Path(transcript_path)
+    if not p.is_file():
+        return ""
+    try:
+        size = p.stat().st_size
+        with p.open("rb") as f:
+            if size > 32768:
+                f.seek(size - 32768)
+                f.readline()
+            raw = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    for line in reversed(raw.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        typ = str(obj.get("type") or "")
+        if typ == "USER_INPUT":
+            return ""
+        err = obj.get("error")
+        if isinstance(err, str) and err.strip():
+            return err.strip()[:800]
+        if typ in ("TOOL_RESPONSE", "TOOL_RESULT") or obj.get("tool_response"):
+            blob = json.dumps(obj, ensure_ascii=False)
+            if _ERR_SIGNAL_RE.search(blob):
+                return blob[:1200]
+            return ""
+    return ""
+
+
+def _extract_prompt_text(ev: dict, target: str) -> str:
+    if target == "agy":
+        return str(ev.get("lastUserInput") or ev.get("prompt") or "").strip()
+    return str(ev.get("prompt") or ev.get("lastUserInput") or ev.get("userPrompt") or "").strip()
+
+
+def _extract_error_text(ev: dict) -> str:
+    parts: list[str] = []
+    for k in ("error", "tool_error", "stderr", "message"):
+        v = ev.get(k)
+        if isinstance(v, str) and v.strip():
+            parts.append(v.strip()[:600])
+    resp = ev.get("tool_response")
+    if isinstance(resp, str) and resp.strip():
+        parts.append(resp.strip()[:600])
+    elif isinstance(resp, dict):
+        for rk in ("stderr", "error", "output"):
+            rv = resp.get(rk)
+            if isinstance(rv, str) and rv.strip():
+                parts.append(rv.strip()[:600])
+    ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
+    if not ti and isinstance(ev.get("toolArgs"), str):
+        try:
+            parsed = json.loads(ev["toolArgs"])
+            if isinstance(parsed, dict):
+                ti = parsed
+        except ValueError:
+            pass
+    elif not ti and isinstance(ev.get("toolArgs"), dict):
+        ti = ev["toolArgs"]
+    cmd = str(ti.get("command") or ti.get("CommandLine") or "").strip()
+    if cmd:
+        parts.append(cmd[:300])
+    return "\n".join(parts)
+
+
+def _emit(target: str, event: str, block: str) -> None:
+    if not block:
+        if target in ("agy", "copilot", "cursor"):
+            print("{}")
+        return
+    if target == "agy":
+        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": block}}]}))
+    elif target in ("copilot", "cursor"):
+        print(json.dumps({"additionalContext": block}))
+    else:
+        hook_name = "PostToolUseFailure" if event == "error" else "UserPromptSubmit"
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": hook_name,
+                "additionalContext": block,
+            }
+        }))
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Precision-gated JIT memory recall hook.")
+    ap.add_argument("--target", choices=("auto", "agy", "claude", "codex", "copilot", "cursor"), default="auto")
+    ap.add_argument("--event", choices=("prompt", "error"), default="prompt")
+    args = ap.parse_args(argv)
+
+    ev = read_stdin_json()
+    target = args.target
+    if target == "auto":
+        target = "agy" if any(k in ev for k in ("conversationId", "invocationNum", "lastUserInput")) else "claude"
+
+    if os.environ.get("AGENTIC_DISABLE_JIT_RECALL") == "1":
+        _emit(target, args.event, "")
+        return
+
+    cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
+    explicit_store = bool(os.environ.get("APPFORGE_MEMORY_DIR", "").strip())
+    if is_temp_dir(cwd, empty_is_temp=False) and not explicit_store:
+        _emit(target, args.event, "")
+        return
+
+    store = resolve_store(None)
+    if not store.is_dir():
+        _emit(target, args.event, "")
+        return
+
+    conv_id = str(ev.get("conversationId") or ev.get("session_id") or ev.get("transcriptPath") or ev.get("transcript_path") or "default")
+    dedup_path, dedup_data = _load_dedup()
+    conv_state = dedup_data.get(conv_id) if isinstance(dedup_data.get(conv_id), dict) else {}
+    seen_ids = set(conv_state.get("ids") or [])
+    last_prompt_h = str(conv_state.get("last_prompt") or "")
+    last_err_h = str(conv_state.get("last_err") or "")
+
+    hits: list[dict] = []
+    header = "Relevant memory (JIT):"
+    dirty_state = False
+
+    if args.event == "error":
+        err_text = _extract_error_text(ev)
+        err_h = _short_hash(err_text)
+        if err_text and err_h != last_err_h:
+            hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=1, max_body_chars=220)
+            last_err_h = err_h
+            header = "Known pitfall (JIT):"
+            dirty_state = True
+    else:
+        prompt_text = _extract_prompt_text(ev, target)
+        if prompt_text.startswith("SYSTEM INSTRUCTIONS:"):
+            _emit(target, args.event, "")
+            return
+        prompt_h = _short_hash(prompt_text) if prompt_text else ""
+        if prompt_text and prompt_h != last_prompt_h:
+            hits = jit_recall(store, prompt_text, cwd, exclude_ids=seen_ids, limit=2, max_body_chars=220)
+            last_prompt_h = prompt_h
+            dirty_state = True
+        elif target == "agy" and int(ev.get("invocationNum") or 1) > 1:
+            err_text = _extract_latest_transcript_error(str(ev.get("transcriptPath") or ""))
+            err_h = _short_hash(err_text) if err_text else ""
+            if err_text and err_h != last_err_h:
+                hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=1, max_body_chars=220)
+                last_err_h = err_h
+                header = "Known pitfall (JIT):"
+                dirty_state = True
+
+    if hits:
+        new_ids = [h["id"] for h in hits]
+        seen_ids.update(new_ids)
+        record_recall_hits(store, new_ids)
+        dirty_state = True
+
+    if dirty_state:
+        _save_dedup(
+            dedup_path,
+            dedup_data,
+            conv_id,
+            {"ids": sorted(seen_ids)[-200:], "last_prompt": last_prompt_h, "last_err": last_err_h},
+        )
+
+    _emit(target, args.event, format_recall_block(hits, header=header) if hits else "")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        if any(t in sys.argv for t in ("agy", "copilot", "cursor")):
+            print("{}")
+    sys.exit(0)

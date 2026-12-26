@@ -83,6 +83,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
         ("commit_guard.py", '{"decision":"allow"}', ()),
         ("agy_guard.py", '{"decision":"allow"}', ()),
         ("memory_commit.py", "{}", ()),
+        ("memory_recall.py", "{}", ("--target", "agy", "--event", "prompt")),
         ("session_start.py", "{}", ("--format", "agy")),
         ("session_end.py", "{}", ("--format", "agy", "--event", "stop")),
         ("verify_stop.py", "{}", ("--format", "agy")),
@@ -114,6 +115,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
         "PreToolUse": _grouped(raw_hooks.get("preToolUse", []), 15),
         "PostToolUse": _grouped(raw_hooks.get("postToolUse", []), 30),
         "SessionStart": _flat(raw_hooks.get("sessionStart", []), 10),
+        "PreInvocation": _flat(raw_hooks.get("preModelInvocation", []), 5),
         "PostInvocation": [
             {
                 "type": "command",

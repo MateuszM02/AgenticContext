@@ -26,6 +26,7 @@ MANAGED_HOOK_MARKERS = (
     "commit_guard.py",
     "agy_guard.py",
     "memory_commit.py",
+    "memory_recall.py",
     "precompact.py",
     "session_start.py",
     "session_end.py",

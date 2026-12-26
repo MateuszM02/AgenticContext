@@ -23,6 +23,19 @@
           "async": true
         }
       ],
+      "postToolUseFailure": [
+        {
+          "matcher": "Bash|PowerShell",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --target claude --event error",
+          "timeout": 5
+        }
+      ],
+      "beforeSubmitPrompt": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --target claude --event prompt",
+          "timeout": 5
+        }
+      ],
       "preCompact": [
         {
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/precompact.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\"",
@@ -76,6 +89,12 @@
           "timeout": 10
         }
       ],
+      "preModelInvocation": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target agy --event prompt; else echo '{}'; fi",
+          "timeout": 5
+        }
+      ],
       "stop": [
         {
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_end.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy --event stop; else echo '{}'; fi",
@@ -109,6 +128,12 @@
         {
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
           "timeout": 10
+        }
+      ],
+      "preModelInvocation": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target agy --event prompt; else echo '{}'; fi",
+          "timeout": 5
         }
       ],
       "stop": [
@@ -146,6 +171,12 @@
           "timeout": 10
         }
       ],
+      "beforeSubmitPrompt": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --event prompt; else echo '{}'; fi",
+          "timeout": 5
+        }
+      ],
       "stop": [
         {
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script session_end.py --event stop; else echo '{}'; fi",
@@ -173,6 +204,19 @@
           "matcher": ".*",
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script memory_commit.py --event post; else echo '{}'; fi",
           "timeout": 30
+        }
+      ],
+      "postToolUseFailure": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --event error; else echo '{}'; fi",
+          "timeout": 5
+        }
+      ],
+      "beforeSubmitPrompt": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --event prompt; else echo '{}'; fi",
+          "timeout": 5
         }
       ],
       "sessionStart": [
@@ -210,6 +254,19 @@
           "timeout": 30
         }
       ],
+      "postToolUseFailure": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --event error; else echo '{}'; fi",
+          "timeout": 5
+        }
+      ],
+      "beforeSubmitPrompt": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --event prompt; else echo '{}'; fi",
+          "timeout": 5
+        }
+      ],
       "sessionStart": [
         {
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script session_start.py --event start; else echo '{}'; fi",
@@ -243,6 +300,19 @@
           "matcher": ".*",
           "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script memory_commit.py --event post; else echo '{}'; fi",
           "timeout": 30
+        }
+      ],
+      "postToolUseFailure": [
+        {
+          "matcher": ".*",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --event error; else echo '{}'; fi",
+          "timeout": 5
+        }
+      ],
+      "beforeSubmitPrompt": [
+        {
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/memory_recall.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --event prompt; else echo '{}'; fi",
+          "timeout": 5
         }
       ],
       "sessionStart": [

@@ -134,11 +134,6 @@ def _merge_codex_user_toml(codex_toml: Path, user_toml: str) -> None:
         return
     cur_lines = codex_toml.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").splitlines()
     cur_sections = {ln.strip() for ln in cur_lines if re.match(r"^\s*\[", ln)}
-    cur_root_keys = {
-        ln.split("=", 1)[0].strip()
-        for ln in cur_lines
-        if "=" in ln and not ln.lstrip().startswith("#")
-    }
     # Check root keys only up to the first table header
     cur_root_keys = set()
     for ln in cur_lines:
@@ -193,7 +188,9 @@ def _rewrite_adapter_hooks_file(path: Path, target_name: str) -> None:
             continue
         ev_low = ev_name.lower()
         ev_kind = (
-            "start" if "start" in ev_low
+            "prompt" if ("prompt" in ev_low or "submit" in ev_low)
+            else "error" if "failure" in ev_low
+            else "start" if "start" in ev_low
             else "stop" if "stop" in ev_low
             else "post" if "post" in ev_low
             else "pre"
@@ -207,6 +204,11 @@ def _rewrite_adapter_hooks_file(path: Path, target_name: str) -> None:
         def _patch_handler(h: dict) -> None:
             nonlocal changed
             cmd = str(h.get("command") or "")
+            if "memory_recall.py" in cmd:
+                extra = ("--target", target_name, "--event", "error" if ev_kind == "error" else "prompt")
+                h["command"] = hook_command("memory_recall.py", "{}", extra_args=extra)
+                changed = True
+                return
             if "dispatch.py" in cmd:
                 extra = ("--target", target_name, "--event", ev_kind)
                 h["command"] = hook_command("dispatch.py", fallback, extra_args=extra)
@@ -364,6 +366,7 @@ def rulesync_generate(home: Path) -> None:
                 ("commit_guard.py", '{"decision":"allow"}', ()),
                 ("agy_guard.py", '{"decision":"allow"}', ()),
                 ("memory_commit.py", "{}", ()),
+                ("memory_recall.py", "{}", ("--target", "agy", "--event", "prompt")),
                 ("session_start.py", "{}", ("--format", "agy")),
                 ("session_end.py", "{}", ("--format", "agy", "--event", "stop")),
                 ("verify_stop.py", "{}", ("--format", "agy")),
@@ -381,7 +384,7 @@ def rulesync_generate(home: Path) -> None:
                     for h in entry.get("hooks", []):
                         if isinstance(h, dict):
                             _rewrite_agy_cmd(h)
-            for ev in ("SessionStart", "Stop"):
+            for ev in ("SessionStart", "PreInvocation", "Stop"):
                 for h in hooks["rulesync"].get(ev, []):
                     if isinstance(h, dict):
                         _rewrite_agy_cmd(h)
