@@ -28,7 +28,7 @@ ensure_homebrew_path()
 
 USAGE_HELP = """\
 Usage: agentic-context <command> [options]
-Cross-agent setup for Claude Code, Google Antigravity, and Gemini (rules, skills, hooks, memory, and scanners).
+Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rules, skills, hooks, memory, and scanners).
 
   help [command]                 show this list (also: -h, --help)
   version [--json]               show VERSION, git commit/branch, and install manifest check

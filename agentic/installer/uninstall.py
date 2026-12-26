@@ -182,32 +182,7 @@ def clean_hooks_file(path: Path) -> None:
         write_json(path, data)
 
 
-def clean_rules_and_skills(home: Path) -> None:
-    """Removes generated rules, skills, subagents, .geminiignore managed block, and managed Antigravity plugins."""
-    for rel in (
-        Path(".claude") / "CLAUDE.md",
-        Path(".claude") / "rules" / "machine.md",
-        Path(".gemini") / "GEMINI.md",
-        Path(".gemini") / "config" / "rules" / "machine.md",
-        Path(".codex") / "AGENTS.md",
-        Path(".copilot") / "copilot-instructions.md",
-        Path(".copilot") / "instructions" / "machine.instructions.md",
-        Path(".cursor") / "rules" / "global.mdc",
-        Path(".cursor") / "rules" / "machine.mdc",
-    ):
-        p = home / rel
-        if p.is_file() or p.is_symlink():
-            p.unlink()
-        remove_if_empty(p.parent)
-
-    gem_ignore = home / ".gemini" / ".geminiignore"
-    if gem_ignore.is_file():
-        strip_managed_block(gem_ignore)
-        if not gem_ignore.read_text(encoding="utf-8").strip():
-            gem_ignore.unlink()
-            remove_if_empty(gem_ignore.parent)
-
-    clean_retired_customizations(home)
+def _clean_deployed_agents_and_skills(home: Path) -> None:
     skill_names = [p.name for p in (REPO / ".rulesync" / "skills").iterdir() if p.is_dir()]
     for root in (
         home / ".claude" / "skills",
@@ -241,6 +216,35 @@ def clean_rules_and_skills(home: Path) -> None:
         if p.is_file() or p.is_symlink():
             p.unlink()
     remove_if_empty(codex_agents)
+
+
+def clean_rules_and_skills(home: Path) -> None:
+    """Removes generated rules, skills, subagents, .geminiignore managed block, and managed Antigravity plugins."""
+    for rel in (
+        Path(".claude") / "CLAUDE.md",
+        Path(".claude") / "rules" / "machine.md",
+        Path(".gemini") / "GEMINI.md",
+        Path(".gemini") / "config" / "rules" / "machine.md",
+        Path(".codex") / "AGENTS.md",
+        Path(".copilot") / "copilot-instructions.md",
+        Path(".copilot") / "instructions" / "machine.instructions.md",
+        Path(".cursor") / "rules" / "global.mdc",
+        Path(".cursor") / "rules" / "machine.mdc",
+    ):
+        p = home / rel
+        if p.is_file() or p.is_symlink():
+            p.unlink()
+        remove_if_empty(p.parent)
+
+    gem_ignore = home / ".gemini" / ".geminiignore"
+    if gem_ignore.is_file():
+        strip_managed_block(gem_ignore)
+        if not gem_ignore.read_text(encoding="utf-8").strip():
+            gem_ignore.unlink()
+            remove_if_empty(gem_ignore.parent)
+
+    clean_retired_customizations(home)
+    _clean_deployed_agents_and_skills(home)
 
     codex_rules = home / ".codex" / "rules" / "rulesync.rules"
     if codex_rules.is_file() or codex_rules.is_symlink():

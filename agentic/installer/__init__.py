@@ -13,7 +13,6 @@ from agentic.installer.config import (
     statusline_command,
 )
 from agentic.installer.cli_meta import (
-    COMPLETION_COMMANDS,
     COMPLETION_FILES,
     check_install_mismatch,
     clean_completions,
@@ -34,7 +33,6 @@ from agentic.installer.deps import (
     linux_asset,
     load_deps,
     macos_asset,
-    rules_dir,
 )
 from agentic.installer.ecosystem import (
     ensure_antigravity_disabled_plugins,
@@ -59,7 +57,6 @@ from agentic.installer.uninstall import (
 )
 
 __all__ = [
-    "COMPLETION_COMMANDS",
     "COMPLETION_FILES",
     "RULES",
     "bin_path",
@@ -99,7 +96,6 @@ __all__ = [
     "record_manifest",
     "resolve_install_memory_dir",
     "restore_user_permissions",
-    "rules_dir",
     "rulesync_generate",
     "run_uninstall",
     "set_user_env",

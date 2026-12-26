@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared CLI for reading and writing the AppForge/hippo Markdown memory store across Claude, Antigravity, and Gemini."""
+"""Shared CLI for reading and writing the AppForge/hippo Markdown memory store across Claude Code, Antigravity, Codex, Copilot, and Cursor."""
 from __future__ import annotations
 
 import argparse
@@ -151,7 +151,7 @@ def cmd_sync(store: Path, args) -> None:
 
 MEMORY_HELP = """\
 Usage: agent-memory [--store DIR] <command> [options]
-Shared BM25 + decay Markdown memory store for Claude Code, Antigravity, and Gemini.
+Shared BM25 + decay Markdown memory store for Claude Code, Antigravity, Codex, Copilot, and Cursor.
 
   list [--scope all|global|project] [--project NAME] [--limit N] [--json]
                             list memories sorted by strength

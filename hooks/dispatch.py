@@ -27,8 +27,6 @@ from _dispatch_guards import (  # noqa: E402
     WRITE_TOOLS,
     check_live_personal_data as _check_live_personal_data,
     check_write_hygiene as _check_write_hygiene_impl,
-    extract_target_and_text as _extract_target_and_text,
-    is_protected_live_data as _is_protected_live_data,
 )
 from agentic.guard import (  # noqa: E402
     GuardDeny,
@@ -44,8 +42,6 @@ _MCP_WRITE_RE = re.compile(r"write|edit|create|push|update|send|post|upload|subm
 __all__ = [
     "_check_live_personal_data",
     "_check_write_hygiene",
-    "_extract_target_and_text",
-    "_is_protected_live_data",
     "evaluate_pretool",
     "evaluate_stop",
     "main",

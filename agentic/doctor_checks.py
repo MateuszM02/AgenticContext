@@ -334,7 +334,8 @@ def check_env_and_tools() -> dict:
     if not (shutil.which("python3") or shutil.which("python")):
         core_missing.append("python")
     opt = (
-        "gh", "rtk", "trivy", "opengrep", "claude", "agy",
+        "gh", "rtk", "trivy", "opengrep", "mcpls", "codebase-memory-mcp", "fast-anything",
+        "skillspector", "web-research", "claude", "agy",
         "ruff", "sqlite-utils", "sg", "mcp2cli", "actionlint", "hurl", "agent-browser",
     )
     present = [t for t in opt if shutil.which(t)]

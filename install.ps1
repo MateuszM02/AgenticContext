@@ -1,7 +1,29 @@
 # Windows setup for AgenticContext: installs missing tools with winget, clones or updates the repo, runs install.py.
 # Rerun any time; it pulls the repo and reapplies everything. The one-line command for a new PC is in README.md.
-param([string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'Pulpit\MateuszM02\AgenticContext' }))
+param(
+    [string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
+    [switch]$AntigravityPlugin,
+    [switch]$WithGitHook,
+    [Alias('Home')][string]$TargetHome,
+    [switch]$Help
+)
 $ErrorActionPreference = 'Stop'
+
+if ($Help) {
+    Write-Host @'
+Usage: install.ps1 [options]
+
+Installs missing tools with winget, clones or updates AgenticContext, and runs install.py.
+
+Options:
+  -Dir PATH            clone or update repository at PATH
+  -AntigravityPlugin   install Antigravity bundle as a plugin
+  -WithGitHook         install global git pre-commit hook
+  -Home PATH           pass --home PATH to install.py
+  -Help                show this help message and exit
+'@
+    exit 0
+}
 
 function Update-Path {
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -61,5 +83,9 @@ if (Test-Path (Join-Path $Dir '.git')) {
     gh repo clone MateuszM02/AgenticContext $Dir
     if ($LASTEXITCODE -ne 0) { throw "gh repo clone failed with exit code $LASTEXITCODE" }
 }
-python -I (Join-Path $Dir 'install.py')
+$pyArgs = @('-I', (Join-Path $Dir 'install.py'))
+if ($AntigravityPlugin) { $pyArgs += '--antigravity-plugin' }
+if ($WithGitHook) { $pyArgs += '--with-git-hook' }
+if ($TargetHome) { $pyArgs += @('--home', $TargetHome) }
+& python @pyArgs
 if ($LASTEXITCODE -ne 0) { throw "install.py failed with exit code $LASTEXITCODE" }

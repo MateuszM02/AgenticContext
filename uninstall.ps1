@@ -11,7 +11,7 @@
 # Environment variables:
 #   AGENTIC_CONTEXT_AUTO_UNINSTALL=1   answer yes to every question (remove everything managed)
 param(
-    [string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'Pulpit\MateuszM02\AgenticContext' }),
+    [string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
     [switch]$Yes,
     [switch]$KeepSystemDeps,
     [switch]$KeepNodeModules,

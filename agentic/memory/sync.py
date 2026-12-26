@@ -53,6 +53,39 @@ def quarantine_conflict(store: Path, conflict: Path) -> None:
     conflict.replace(dest)
 
 
+def _merge_overlapping_memory(
+    base: Path,
+    conflict: Path,
+    meta_b: dict,
+    text_b: str,
+    meta_c: dict,
+    text_c: str,
+    title_c: str,
+    body_c: str,
+    root: Path,
+) -> str:
+    lines_b = text_b.splitlines()
+    title_b = lines_b[0].strip() if lines_b else base.stem
+    body_b = "\n".join(lines_b[1:]).strip()
+    lr_b, lr_c = str(meta_b.get("last_retrieved") or ""), str(meta_c.get("last_retrieved") or "")
+    cr_b, cr_c = str(meta_b.get("created") or ""), str(meta_c.get("created") or "")
+    merged_meta = dict(meta_b)
+    merged_meta["pinned"] = bool(meta_b.get("pinned")) or bool(meta_c.get("pinned"))
+    for k in ("retrieval_count", "outcome_positive", "outcome_negative"):
+        merged_meta[k] = max(int(meta_b.get(k) or 0), int(meta_c.get(k) or 0))
+    merged_meta["tags"] = list(dict.fromkeys([*(meta_b.get("tags") or []), *(meta_c.get("tags") or [])]))
+    if lr_c > lr_b:
+        merged_meta["last_retrieved"] = lr_c
+    if cr_c and (not cr_b or cr_c < cr_b):
+        merged_meta["created"] = cr_c
+    merged_meta["strength"] = round(calculate_strength(merged_meta), 2)
+    keep_c = len(text_c) > len(text_b) or (len(text_c) == len(text_b) and lr_c > lr_b)
+    write_lf(base, dump_memory_md(merged_meta, title_c if keep_c else title_b, body_c if keep_c else body_b))
+    conflict.unlink(missing_ok=True)
+    invalidate_db(root)
+    return "merged"
+
+
 def merge_conflict_memory(store: Path, base: Path, conflict: Path) -> str:
     """Reconciles a mem_*.md.conflict* file against its base file without dropping distinct content."""
     try:
@@ -81,29 +114,7 @@ def merge_conflict_memory(store: Path, base: Path, conflict: Path) -> str:
         return "promoted"
 
     if text_overlap(text_b, text_c) >= 0.85:
-        lines_b = text_b.splitlines()
-        title_b = lines_b[0].strip() if lines_b else base.stem
-        body_b = "\n".join(lines_b[1:]).strip()
-        lr_b = str(meta_b.get("last_retrieved") or "")
-        lr_c = str(meta_c.get("last_retrieved") or "")
-        cr_b = str(meta_b.get("created") or "")
-        cr_c = str(meta_c.get("created") or "")
-        merged_meta = dict(meta_b)
-        merged_meta["pinned"] = bool(meta_b.get("pinned")) or bool(meta_c.get("pinned"))
-        merged_meta["retrieval_count"] = max(int(meta_b.get("retrieval_count") or 0), int(meta_c.get("retrieval_count") or 0))
-        merged_meta["outcome_positive"] = max(int(meta_b.get("outcome_positive") or 0), int(meta_c.get("outcome_positive") or 0))
-        merged_meta["outcome_negative"] = max(int(meta_b.get("outcome_negative") or 0), int(meta_c.get("outcome_negative") or 0))
-        merged_meta["tags"] = list(dict.fromkeys([*(meta_b.get("tags") or []), *(meta_c.get("tags") or [])]))
-        if lr_c > lr_b:
-            merged_meta["last_retrieved"] = lr_c
-        if cr_c and (not cr_b or cr_c < cr_b):
-            merged_meta["created"] = cr_c
-        merged_meta["strength"] = round(calculate_strength(merged_meta), 2)
-        keep_c = len(text_c) > len(text_b) or (len(text_c) == len(text_b) and lr_c > lr_b)
-        write_lf(base, dump_memory_md(merged_meta, title_c if keep_c else title_b, body_c if keep_c else body_b))
-        conflict.unlink(missing_ok=True)
-        invalidate_db(root)
-        return "merged"
+        return _merge_overlapping_memory(base, conflict, meta_b, text_b, meta_c, text_c, title_c, body_c, root)
 
     new_id = f"mem_{uuid.uuid4().hex[:12]}"
     meta_c = dict(meta_c)
@@ -156,7 +167,7 @@ def merge_archive_conflict(base: Path, conflict: Path) -> str:
 
 def sync_store(store: Path) -> dict:
     """Reconciles backup321 *.conflict* files without losing distinct edits, invalidates stale DBs, refreshes INDEX.md."""
-    counts = {"reconciled": 0, "merged": 0, "distinct": 0, "promoted": 0, "dropped": 0, "invalidated_dbs": 0, "reindexed": False}
+    counts = {"reconciled": 0, "merged": 0, "distinct": 0, "promoted": 0, "invalidated_dbs": 0, "reindexed": False}
     if not store.is_dir():
         return counts
 

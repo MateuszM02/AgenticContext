@@ -25,9 +25,14 @@ _agentic_memory_complete() {
 
   case "$prev" in
     --store) _ac_comp_files d "$cur"; return 0 ;;
-    --scope) _ac_comp_words "all global project" "$cur"; return 0 ;;
+    --scope)
+      if [ "$sub" = "write" ]; then _ac_comp_words "global project" "$cur"; else _ac_comp_words "all global project" "$cur"; fi
+      return 0
+      ;;
     --kind) _ac_comp_words "preference lesson decision fact pattern pitfall" "$cur"; return 0 ;;
-    --pinned) _ac_comp_words "true false" "$cur"; return 0 ;;
+    --pinned)
+      if [ "$sub" = "update" ]; then _ac_comp_words "true false" "$cur"; return 0; fi
+      ;;
   esac
 
   case "$sub" in
@@ -117,7 +122,10 @@ _security_scan_complete() {
 
 _ai_text_detect_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  if [[ "$cur" == -* ]]; then
+  local prev="${COMP_WORDS[COMP_CWORD-1]}"
+  if [ "$prev" = "--lang" ]; then
+    _ac_comp_words "auto en pl" "$cur"
+  elif [[ "$cur" == -* ]]; then
     _ac_comp_words "--json --lang -h --help" "$cur"
   else
     _ac_comp_files f "$cur"
@@ -134,7 +142,13 @@ _web_research_complete() {
   case "${COMP_WORDS[1]}" in
     search) _ac_comp_words "--max --region --json -h --help" "$cur" ;;
     fetch)
-      if [ "$prev" = "--html-file" ]; then _ac_comp_files f "$cur"; else _ac_comp_words "--max-chars --format --timeout --no-cache --allow-private --html-file --stdin -h --help" "$cur"; fi
+      if [ "$prev" = "--html-file" ]; then
+        _ac_comp_files f "$cur"
+      elif [ "$prev" = "--format" ]; then
+        _ac_comp_words "text markdown json" "$cur"
+      else
+        _ac_comp_words "--max-chars --format --timeout --no-cache --allow-private --html-file --stdin -h --help" "$cur"
+      fi
       ;;
   esac
 }

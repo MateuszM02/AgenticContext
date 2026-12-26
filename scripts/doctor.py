@@ -43,7 +43,7 @@ __all__ = [
 
 DOCTOR_HELP = """\
 Usage: agentic-doctor [options]
-Check AgenticContext rules, Claude/Antigravity JSON & plugin configs, hooks, memory store, and deps.
+Check AgenticContext rules, JSON/TOML & plugin configs across Claude Code, Antigravity, Codex, Copilot, and Cursor.
 
   --home DIR    check configs under DIR instead of real HOME
   --fix         auto-repair safe drift (chat preferences, memory conflicts, missing generated configs)

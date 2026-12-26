@@ -66,7 +66,10 @@ _agentic_context_comp() {
       return
       ;;
     ai-text-detect)
-      if [[ "$cur" == -* ]]; then
+      if [[ "$prev" == "--lang" ]]; then
+        local -a langs=('auto:auto-detect' 'en:English' 'pl:Polish')
+        _describe -t langs 'language' langs
+      elif [[ "$cur" == -* ]]; then
         flags=('--json:emit JSON report' '--lang:force language (auto/en/pl)' '-h:show help' '--help:show help')
         _describe -t flags 'ai-text-detect flag' flags
       else
@@ -90,6 +93,10 @@ _agentic_context_comp() {
       elif [[ "${words[2]}" == "fetch" ]]; then
         if [[ "$prev" == "--html-file" ]]; then
           _files; return
+        fi
+        if [[ "$prev" == "--format" ]]; then
+          local -a fmts=('text:plain readable text' 'markdown:markdown with links' 'json:structured JSON')
+          _describe -t formats 'format' fmts; return
         fi
         flags=('--max-chars:per-page char cap' '--format:text/markdown/json' '--timeout:per-URL timeout' '--no-cache:bypass cache' '--allow-private:allow private/loopback IPs' '--html-file:extract local HTML file' '--stdin:read HTML from stdin' '-h:show help' '--help:show help')
         _describe -t flags 'fetch flag' flags
@@ -121,6 +128,8 @@ _agentic_context_comp() {
         '--force:discard local repo changes and force reinstall'
         '--antigravity-plugin:install Antigravity bundle as plugin'
         '--with-git-hook:install global git pre-commit hook'
+        '-h:show help'
+        '--help:show help'
       )
       _describe -t flags 'update flag' flags
       ;;
@@ -144,7 +153,12 @@ _agentic_context_comp() {
       ;;
     tools)
       if (( CURRENT == 3 )); then
-        _describe -t subcommands 'tools command' tools_cmds
+        if [[ "$cur" == -* ]]; then
+          flags=('-h:show help' '--help:show help')
+          _describe -t flags 'tools flag' flags
+        else
+          _describe -t subcommands 'tools command' tools_cmds
+        fi
         return
       fi
       if [[ "$prev" == "--agent" ]]; then
@@ -229,14 +243,23 @@ _agentic_memory_complete() {
     return
   fi
 
+  local sub="${words[$sub_pos]}"
   case "$prev" in
     --store) _files -/; return ;;
-    --scope) _describe -t scopes 'scope' scopes; return ;;
+    --scope)
+      if [[ "$sub" == "write" ]]; then
+        local -a wscopes=('global:global memories' 'project:project memories')
+        _describe -t scopes 'scope' wscopes; return
+      fi
+      _describe -t scopes 'scope' scopes; return
+      ;;
     --kind) _describe -t kinds 'kind' kinds; return ;;
-    --pinned) bools=('true' 'false'); _describe -t bools 'pinned' bools; return ;;
+    --pinned)
+      if [[ "$sub" == "update" ]]; then
+        bools=('true' 'false'); _describe -t bools 'pinned' bools; return
+      fi
+      ;;
   esac
-
-  local sub="${words[$sub_pos]}"
   case "$sub" in
     list) flags=('--scope:filter scope' '--project:project name' '--limit:max entries' '--json:JSON output' '--store:override store') ;;
     recall) flags=('--scope:filter scope' '--project:project name' '--limit:max results' '--json:JSON output' '--store:override store') ;;

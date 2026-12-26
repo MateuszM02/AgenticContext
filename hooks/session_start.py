@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SessionStart hook for Claude Code and Antigravity: injects active workspace handoff and shared memory index."""
+"""SessionStart hook for Claude Code, Antigravity, Codex, Copilot, and Cursor: injects workspace handoff and shared memory index."""
 from __future__ import annotations
 
 import argparse

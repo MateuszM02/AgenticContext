@@ -160,32 +160,7 @@ def translate_input(ev: dict, target: str, event: str) -> dict:
     return out
 
 
-def translate_output(target: str, event: str, stdout_text: str) -> str:
-    txt = stdout_text.strip()
-    if event == "start":
-        if not txt:
-            return "{}" if target in ("copilot", "cursor") else ""
-        if target in ("copilot", "cursor"):
-            return json.dumps({"additionalContext": txt})
-        return txt
-
-    if event == "stop":
-        if not txt:
-            return "{}"
-        try:
-            data = json.loads(txt)
-        except ValueError:
-            return "{}"
-        if not isinstance(data, dict):
-            return "{}"
-        if target == "cursor" and data.get("decision") == "block":
-            return json.dumps({"followup_message": str(data.get("reason") or "")})
-        return json.dumps(data)
-
-    if event == "post":
-        return "{}"
-
-    # event == "pre"
+def _translate_pre_output(target: str, txt: str) -> str:
     decision = "allow"
     reason = ""
     if txt:
@@ -212,7 +187,6 @@ def translate_output(target: str, event: str, stdout_text: str) -> str:
             out_c["user_message"] = reason
             out_c["agent_message"] = reason
         return json.dumps(out_c)
-    # codex accepts Claude-style PreToolUse JSON
     if decision in ("deny", "ask"):
         return json.dumps({
             "hookSpecificOutput": {
@@ -222,6 +196,29 @@ def translate_output(target: str, event: str, stdout_text: str) -> str:
             }
         })
     return txt or "{}"
+
+
+def translate_output(target: str, event: str, stdout_text: str) -> str:
+    txt = stdout_text.strip()
+    if event == "start":
+        if not txt:
+            return "{}" if target in ("copilot", "cursor") else ""
+        return json.dumps({"additionalContext": txt}) if target in ("copilot", "cursor") else txt
+    if event == "stop":
+        if not txt:
+            return "{}"
+        try:
+            data = json.loads(txt)
+        except ValueError:
+            return "{}"
+        if not isinstance(data, dict):
+            return "{}"
+        if target == "cursor" and data.get("decision") == "block":
+            return json.dumps({"followup_message": str(data.get("reason") or "")})
+        return json.dumps(data)
+    if event == "post":
+        return "{}"
+    return _translate_pre_output(target, txt)
 
 
 def _fast_inprocess_dispatch(script_name: str, event: str, target: str, ev: dict, canonical: dict) -> bool:

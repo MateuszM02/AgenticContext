@@ -16,7 +16,7 @@ Register-ArgumentCompleter -Native -CommandName @(
 
     # Path-valued flags return filesystem completions
     if ($prev -in @('--home', '--out', '--store', '--html-file', '--global-md')) {
-        $dirOnly = $prev -in @('--home', '--out', '--store')
+        $dirOnly = $prev -in @('--home', '--store') -or ($prev -eq '--out' -and $tokens.Count -ge 2 -and $tokens[1] -eq 'build-plugin')
         $items = if ($dirOnly) {
             Get-ChildItem -Directory -Path "$wordToComplete*" -ErrorAction SilentlyContinue
         } else {
@@ -44,17 +44,20 @@ Register-ArgumentCompleter -Native -CommandName @(
     }
     $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'tools', 'memory', 'scan', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
 
+    $memSub = if ($exeName -eq 'agent-memory' -and $tokens.Count -ge 2) { $tokens[1] } elseif ($tokens.Count -ge 3 -and $tokens[1] -eq 'memory') { $tokens[2] } else { '' }
     $candidates = @()
     if ($prev -eq '--scope') {
-        $candidates = @('all', 'global', 'project')
+        $candidates = if ($memSub -eq 'write') { @('global', 'project') } else { @('all', 'global', 'project') }
     } elseif ($prev -eq '--kind') {
         $candidates = @('preference', 'lesson', 'decision', 'fact', 'pattern', 'pitfall')
-    } elseif ($prev -eq '--pinned') {
+    } elseif ($prev -eq '--pinned' -and $memSub -eq 'update') {
         $candidates = @('true', 'false')
     } elseif ($prev -eq '--agent') {
         $candidates = @('all', 'agy', 'claude', 'codex', 'copilot', 'cursor')
     } elseif ($prev -eq '--format') {
         $candidates = @('text', 'markdown', 'json')
+    } elseif ($prev -eq '--lang') {
+        $candidates = @('auto', 'en', 'pl')
     } elseif ($exeName -eq 'agentic-doctor') {
         $candidates = @('--fix', '--home', '--json', '-h', '--help')
     } elseif ($exeName -eq 'security-scan') {

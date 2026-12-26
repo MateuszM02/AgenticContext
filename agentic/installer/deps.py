@@ -18,11 +18,6 @@ from agentic.common import BACKUP_REPO, out_cmd, run_cmd, sha256
 RULES = Path.home() / ".cache" / "agentic-context" / "opengrep-rules"
 
 
-def rules_dir(home: Path | None = None) -> Path:
-    """Returns the Opengrep rules cache directory for the given home (defaults to current HOME)."""
-    return (home or Path.home()) / ".cache" / "agentic-context" / "opengrep-rules"
-
-
 def load_deps() -> dict:
     """Loads pinned tool metadata and checksums from deps.json."""
     return json.loads((REPO / "deps.json").read_text(encoding="utf-8"))

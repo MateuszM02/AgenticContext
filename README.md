@@ -4,7 +4,7 @@ Shared rules, skills, subagents, hooks, MCP configs, and long-term memory for **
 
 ## Install
 
-Requires Git, GitHub CLI (`gh`), Python 3.10+, and Node 22.22+ (`install.sh` installs missing tools via Homebrew on macOS; `install.ps1` installs Git and `gh` via winget on Windows).
+Requires Git, GitHub CLI (`gh`), Python 3.10+, and Node 22.22+ (`install.sh` installs missing tools via Homebrew on macOS; `install.ps1` installs Git, `gh`, Python, Node, and Claude Code via winget on Windows).
 
 **macOS / Linux:**
 
@@ -74,7 +74,7 @@ Uninstall removes managed configs, rules, skills, subagents, hooks, completions,
 | `install.sh`, `install.ps1`, `install.py` | Per-OS bootstrappers and cross-platform installer (writes install manifest) | `~/.local/state/agentic-context/install-manifest.json` |
 | `uninstall.sh`, `uninstall.ps1`, `uninstall.py` | Uninstallers reverting env vars, configs, launchers, caches, `node_modules/`, and tracked system deps | |
 | `agentic/` | Modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `tools_mgr`, `cli_commands`, `doctor_checks`, `guard/`, `memory/`, `plugin/`, `installer/` incl. `hooks_sync.py`) | |
-| `.rulesync/rules/` | Always-on `global.md` (< 6,000 chars) and generated OS `machine.md` (<= 15 lines) | `~/.claude/`, `~/.gemini/`, `~/.codex/AGENTS.md`, `~/.copilot/instructions/` |
+| `.rulesync/rules/` | Always-on `global.md` (< 6,000 chars) and generated OS `machine.md` (<= 15 lines) | `~/.claude/`, `~/.gemini/`, `~/.codex/AGENTS.md`, `~/.copilot/instructions/`, `~/.cursor/rules/` |
 | `.rulesync/skills/` | 12 skills (`check-repo`, `cross-os-cli-kit`, `find-repo`, `frontend-design`, `localhost-web-ui`, `memory-archive`, `readme-craft`, `repo-architect`, `sqlite-sync-safe`, `subscription-cli-llm`, `testing-workflow`, `upgrade-loop`) | `~/.claude/skills/`, `~/.gemini/*/skills/`, `~/.agents/skills/`, `~/.copilot/skills/`, `~/.cursor/skills/` |
 | `.rulesync/subagents/` | 13 shared subagents (`adversarial-verifier`, `ai-detector`, `cross-os-auditor`, `eval-regression-analyst`, `fast-explorer`, `repo-optimizer`, `repro-fixture-engineer`, `security-auditor`, `skill-plugin-packager`, `state-and-sync-auditor`, `text-humanizer`, `web-researcher`, `web-ui-verifier`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |
 | `.rulesync/permissions.jsonc`, `.aiignore` | Cross-agent secret-read and destructive-command deny rules and ignore list | `permissions.deny` in Claude / AGY CLI; `~/.gemini/.geminiignore` |
