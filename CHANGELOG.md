@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1
+- Merged `cross-os-installer-auditor` and `powershell-compat-auditor` into `.rulesync/subagents/cross-os-auditor.md` (read-only `haiku`/`flash` with shell access for `.sh`/`.ps1` parity, 3-shell completions, and live `pwsh` AST/PS 5.1 checks).
+- Folded unique stack checks from `.rulesync/skills/security-triage/` (`--` separator, `302` SSRF redirect hops, PowerShell `& $exe @args`, ZipSlip `GetFullPath` + trailing separator, Trivy offline caveat, license/history checks) into `.rulesync/subagents/security-auditor.md` and removed the duplicate `security-triage` skill.
+- Added `RETIRED_SKILLS`/`RETIRED_AGENTS` cleanup (`clean_retired_customizations`) in `agentic/installer/config.py` and `agentic/installer/uninstall.py` so `install.py` and `uninstall.py` remove retired items despite `rulesync` using `delete: false`.
+- Unified `Stop` hooks through `hooks/dispatch.py --event stop` across all 5 agents (calls `verify_stop.evaluate()` first and skips `session_end.evaluate()` reflection/watermark on failing or timed-out tests; keeps standalone `verify_stop.py` and `session_end.py` CLIs intact).
+- Changed `chrome-devtools` MCP to opt-in by default in `agentic/installer/ecosystem.py` (re-enable anytime with `agentic-context tools enable chrome-devtools`), saving ~700 Turn-1 tokens on Claude, Codex, Copilot, and Cursor.
+
 ## 1.5.0
 - Hardened `hooks/dispatch.py` with in-process write hygiene lint (blocks hardcoded user home paths, unguarded Python 3.10+ syntax in `AgenticContext` 3.9 dirs, and repo-local `.agentic-lint.json` rules), live `backup321` personal-data-dir guard (allowing `common/agentic-memory`), expanded `_MCP_WRITE_RE`, and stderr logging instead of silent `except Exception: pass`.
 - Hardened `hooks/commit_guard.py` to track `cd <dir>` across command segments, read working-tree files on chained `git add && git commit`, check `VERSION`/`pyproject.toml`/`src/*/__init__.py` parity + matching `## X.Y.Z` `CHANGELOG.md` heading, and run check-only `ruff`/`actionlint` when installed.

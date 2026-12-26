@@ -5,7 +5,7 @@ Cross-agent source (`rulesync`, hooks, skills, subagents, MCP, shared memory) in
 ## Layout
 
 - `agentic/` — modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `budget`, `tools_mgr`, `guard/`, `memory/`, `plugin/`, `installer/`)
-- `hooks/` — `dispatch.py` (unified in-process PreToolUse dispatcher + hygiene/live-data guards for all 5 agents), `pretool.py` (self-protected standalone guard), `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py` (JIT prompt/error recall), `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `memory_commit.py`, `precompact.py`, `git_precommit.py`, `quiet.py`
+- `hooks/` — `dispatch.py` (unified in-process `PreToolUse` + `Stop` dispatcher and hygiene/live-data guards for all 5 agents), `pretool.py` (self-protected standalone guard), `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py` (JIT prompt/error recall), `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `memory_commit.py`, `precompact.py`, `git_precommit.py`, `quiet.py`
 - `.rulesync/` — rules (`global.md`, `machine.md`), skills, subagents, `hooks.jsonc`, `mcp.jsonc`, `permissions.jsonc`, `.aiignore`
 - `scripts/` — CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `update_deps.py`, `build_plugin.py`, `build_archive.py`, `sync_chat_prefs.py`) and verification suites
 - `completions/` — zsh, bash, and PowerShell argument completers
