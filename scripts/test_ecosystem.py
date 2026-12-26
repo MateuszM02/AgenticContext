@@ -237,9 +237,13 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             home / ".agents" / "skills" / "testing-workflow" / "SKILL.md",
             home / ".copilot" / "skills" / "testing-workflow" / "SKILL.md",
             home / ".cursor" / "skills" / "testing-workflow" / "SKILL.md",
+            home / ".agents" / "skills" / "testing-workflow" / "references" / "edge-case-matrix.md",
+            home / ".copilot" / "skills" / "testing-workflow" / "references" / "mocking-and-anti-patterns.md",
             home / ".agents" / "skills" / "frontend-design" / "SKILL.md",
             home / ".copilot" / "skills" / "frontend-design" / "SKILL.md",
             home / ".cursor" / "skills" / "frontend-design" / "SKILL.md",
+            home / ".agents" / "skills" / "frontend-design" / "references" / "craft-and-anti-slop.md",
+            home / ".cursor" / "skills" / "frontend-design" / "references" / "hardening-and-a11y.md",
         ):
             assert p.is_file(), f"missing generated file: {p}"
 
