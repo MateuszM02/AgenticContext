@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -251,6 +252,33 @@ def _fast_inprocess_dispatch(script_name: str, event: str, target: str, ev: dict
             pass
         print("{}")
         return True
+    if script_name == "session_start.py" and event == "start":
+        try:
+            import session_start  # noqa: E402
+
+            if ev.get("agentId"):
+                print("{}" if target in ("copilot", "cursor") else "")
+                return True
+            cwd = str(canonical.get("cwd") or os.getcwd())
+            parts: list[str] = []
+            for fn in (
+                lambda: session_start.read_handoff(cwd),
+                lambda: session_start.memory_context_block(cwd),
+                lambda: session_start.agents_context_block(False, target),
+                lambda: session_start.optional_tools_block(False),
+            ):
+                try:
+                    val = fn()
+                    if val:
+                        parts.append(val)
+                except Exception:
+                    pass
+            out = translate_output(target, "start", "\n\n".join(parts))
+            if out:
+                print(out)
+            return True
+        except Exception:
+            return False
     return False
 
 

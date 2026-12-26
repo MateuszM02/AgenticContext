@@ -44,7 +44,7 @@
       ],
       "sessionStart": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --format claude",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --format claude --no-agents-hint",
           "timeout": 10
         }
       ],
@@ -81,7 +81,7 @@
       ],
       "sessionStart": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy --no-agents-hint; else echo '{}'; fi",
           "timeout": 10
         }
       ],
@@ -118,7 +118,7 @@
       ],
       "sessionStart": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_start.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy --no-agents-hint; else echo '{}'; fi",
           "timeout": 10
         }
       ],

@@ -198,9 +198,12 @@ def _session_start_chars(repo: Path, target_flag: str, cwd: Path) -> int:
         return 0
     fmt = "agy" if target_flag == "agy" else "claude"
     ev = json.dumps({"workspacePath": str(cwd)} if fmt == "agy" else {"cwd": str(cwd)}).encode("utf-8")
+    cmd = [sys.executable, "-I", str(ss), "--format", fmt, "--target", target_flag]
+    if target_flag in ("claude", "agy"):
+        cmd.append("--no-agents-hint")
     try:
         r = subprocess.run(
-            [sys.executable, "-I", str(ss), "--format", fmt, "--target", target_flag],
+            cmd,
             input=ev,
             capture_output=True,
             timeout=10,

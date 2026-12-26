@@ -95,9 +95,9 @@ def _extract_html(html: str, url: str, fmt: str, max_chars: int, trafilatura) ->
         except ValueError:
             meta = {}
 
-    if fmt == "json":
+    if fmt in ("json", "text"):
         text = str(meta.get("text") or meta.get("raw_text") or "").strip()
-    elif fmt == "markdown":
+    else:
         text = str(
             trafilatura.extract(
                 html,
@@ -106,18 +106,6 @@ def _extract_html(html: str, url: str, fmt: str, max_chars: int, trafilatura) ->
                 include_tables=True,
                 include_links=True,
                 output_format="markdown",
-            )
-            or meta.get("text")
-            or ""
-        ).strip()
-    else:
-        text = str(
-            trafilatura.extract(
-                html,
-                url=url or None,
-                include_comments=False,
-                include_tables=True,
-                output_format="txt",
             )
             or meta.get("text")
             or ""

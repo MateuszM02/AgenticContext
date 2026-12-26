@@ -202,6 +202,18 @@ def test_dispatch_and_session_start_targets() -> None:
         txt = res.stdout.decode("utf-8", errors="replace")
         assert "helper: Fast Codex helper" in txt and "~/.codex/agents" in txt and "Fast index title" in txt, txt
 
+        # --no-agents-hint omits subagent directory on native runtimes while keeping default ON
+        ag_agents = home / ".gemini" / "config" / "agents"
+        ag_agents.mkdir(parents=True)
+        (ag_agents / "demo_ag.md").write_text("---\nname: demo_ag\ndescription: Demo AGY agent\n---\n", encoding="utf-8")
+        r_with = run_hook("session_start.py", {"workspacePath": str(home)}, env, args=("--format", "agy"))
+        r_skip = run_hook("session_start.py", {"workspacePath": str(home)}, env, args=("--format", "agy", "--no-agents-hint"))
+        assert "demo_ag" in json.dumps(r_with) and "demo_ag" not in json.dumps(r_skip) and "Fast index title" in json.dumps(r_skip), (r_with, r_skip)
+
+        # In-process session_start fast path in hook_adapter.py
+        r_ad = run_hook("hook_adapter.py", {"cwd": str(home)}, env, args=("--target", "copilot", "--script", "session_start.py", "--event", "start"))
+        assert "additionalContext" in r_ad and "Fast index title" in r_ad["additionalContext"], r_ad
+
 
 def test_v150_hardening_and_hooks() -> None:
     env = dict(os.environ, AGENTIC_DRIFT_TTL_S="0")

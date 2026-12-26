@@ -340,6 +340,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--format", choices=("auto", "claude", "agy"), default="auto")
     ap.add_argument("--target", choices=("auto", "claude", "agy", "codex", "copilot", "cursor"), default="auto")
+    ap.add_argument("--no-agents-hint", action="store_true", help="omit subagent directory when runtime injects it natively")
     args = ap.parse_args()
 
     try:
@@ -364,10 +365,13 @@ def main() -> None:
         mem_block = memory_context_block(cwd)
     except Exception:
         mem_block = ""
-    try:
-        agents_block = agents_context_block(is_agy, eff_target)
-    except Exception:
+    if args.no_agents_hint:
         agents_block = ""
+    else:
+        try:
+            agents_block = agents_context_block(is_agy, eff_target)
+        except Exception:
+            agents_block = ""
     try:
         tools_block = optional_tools_block(is_agy)
     except Exception:

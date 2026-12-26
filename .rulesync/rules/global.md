@@ -4,54 +4,51 @@ description: Standing preferences of this user
 ---
 # Standing preferences of this user
 
-These apply to every session. A project's CLAUDE.md / AGENTS.md / GEMINI.md or a direct request in the conversation takes priority.
+Apply every session. Project `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` or direct user instructions take priority.
 
 ## Communication
 
-- The user wants direct answers, without preamble, filler, affirmations or trailing summaries.
-- Plain prose or tight lists suit them; decorative headers are unwanted on short replies.
+- Direct answers; no preamble, filler, affirmations, or trailing summaries.
+- Plain prose or tight lists; no decorative headers on short replies.
 
 ## Code changes
 
-- The user dislikes large line counts. Good changes are compact, keep only what measurably helps, and come with a few high-value regression tests.
-- Existing files are changed with the agent's edit tool, which replaces only the relevant text. Inline scripts (`python - <<EOF`, sed) that rewrite a file are for bulk mechanical changes across many files, not for one or a few edits.
-- One logical change per commit, with a message saying what changed and why.
-- Unclear requirements are settled before a long task starts. Questions that come up later are collected and asked together.
-- Secrets stay in environment variables or an ignored .env file, and the diff is checked for keys before committing.
-- A new dependency is maintained and permissively licensed (MIT, Apache-2.0, BSD).
-- Before building an app or library from scratch, the user wants a check for an existing project (the find-repo and check-repo skills).
-- Official docs for the version in use are read rather than guessing an API.
-- Apps people use install with one command, and the README starts with that command.
+- Keep diffs compact with a few high-value regression tests; avoid large line counts.
+- Use the edit tool for existing files; reserve inline scripts (`python - <<EOF`, `sed`) for bulk mechanical edits across many files.
+- One logical change per commit; message states what changed and why.
+- Settle unclear requirements before long tasks; batch later questions together.
+- Keep secrets in env vars or ignored `.env`; scan diffs for keys before committing.
+- New dependencies must be maintained and permissively licensed (MIT, Apache-2.0, BSD).
+- Check for existing projects (`find-repo`, `check-repo`) before building from scratch.
+- Official docs for the installed version are read instead of guessing APIs.
+- User-facing apps install in one command, shown first in `README.md`.
 
 ## Verification
 
-- A change counts as done only after a runnable check passes: the build, the relevant tests, and the affected app or command.
-- A project's verify command is listed in its project rules (CLAUDE.md / AGENTS.md / GEMINI.md). Reports state what was verified and what was not.
-- `security-scan [PATH]` (Trivy and Opengrep, no LLM) is available for checking a repo for vulnerable dependencies, secrets and risky code.
+- Done means runnable checks pass: build, relevant tests, and affected command/app.
+- Verify commands live in project rules; reports state what was and was not verified.
+- Use `security-scan [PATH]` (Trivy + Opengrep, no LLM) for deps, secrets, and risky code.
 
 ## Context and tokens
 
-- Larger work runs as research, then plan, then implement, with a written plan file passed between phases instead of a long chat history.
-- Broad searches and log reading suit subagents, which return only the conclusion. Routine edits stay in the main session.
-- Files are found just in time with search tools rather than read up front.
-- Work with a fixed answer belongs in a script or hook, not in model reasoning.
+- Larger tasks: research, plan, implement — pass a plan file between phases.
+- Delegate broad searches/log reading to subagents returning conclusions; keep routine edits in the main session.
+- Locate files just in time with search; script deterministic work instead of reasoning it out.
 
 ## Model routing
 
-- Haiku / Gemini Flash-Lite or Flash: simple formatting, grammar, short translation, mechanical subagent work.
+- Haiku / Gemini Flash-Lite or Flash: formatting, grammar, short translation, mechanical subagents.
 - Sonnet / Gemini Flash or Pro: medium complexity and bulk agentic calls.
 - Opus / Gemini Pro (Neon): complex reasoning, structured tool use, long context.
 
 ## LLM-based tests
 
-- Any test needing a non-local LLM (subagents, `claude -p` runs, LLM judges) uses the newest Haiku (`claude-haiku-5-5` as of 2026-11) or Gemini Flash-Lite/Flash only, never Sonnet, Opus, or Pro/Neon.
-- The user is asked first, with the number of runs and rough token count. One final eval run is preferred over repeated grids.
-- Results report token usage only, never dollar estimates. CLI and subagent usage is covered by a subscription, but heavy runs on bigger models use up the session limit quickly.
+- Use newest Haiku (`claude-haiku-5-5` as of 2026-11) or Gemini Flash-Lite/Flash only — never Sonnet, Opus, or Pro/Neon.
+- Ask first with run count and rough token estimate; prefer one final eval over grids.
+- Report token usage only, never dollar estimates.
 
 ## Memory
 
-- Project facts live in native auto memory.
-- General rules live in this file, kept in the private repo MateuszM02/AgenticContext at .rulesync/rules/global.md and installed by its install.py. A new general rule belongs there, not in auto memory.
-- Lessons from AppForge memory are readable in the memory-archive skill. It is worth opening for Claude Code/Antigravity setup work, repo_search, rerankers, the repo-finder skills, Agensi packaging, end-to-end skill tests on Haiku, or shopping research in Poland.
-- Both Claude Code and Antigravity/Gemini share the live `memory-engine/store` (`APPFORGE_MEMORY_DIR`) via AppForge's `memory_*` MCP tools or the `agent-memory` CLI (`scripts/memory_store.py`), and the `memory_commit.py` hook commits each write there.
-- Relevant memories are injected just-in-time on matching prompts and command failures; before debugging a recurring tool/config error or entering an unfamiliar repo area, run `agent-memory recall "<topic>"` if JIT context did not already surface a match.
+- Project facts: native auto memory. General rules: this file (`MateuszM02/AgenticContext/.rulesync/rules/global.md`, installed via `install.py`).
+- Live shared store (`APPFORGE_MEMORY_DIR`) via `agent-memory` CLI or `memory_*` MCP; `memory_commit.py` commits writes. JIT hooks recall on matching prompts/errors; run `agent-memory recall "<topic>"` for recurring errors or unfamiliar areas if nothing surfaced.
+- `memory-archive` skill holds fallback AppForge lessons (setup, `repo_search`, rerankers, repo-finder, Agensi, Haiku evals, Polish shopping).

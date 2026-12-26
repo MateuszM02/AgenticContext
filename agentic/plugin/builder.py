@@ -86,7 +86,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
         ("agy_guard.py", '{"decision":"allow"}', ()),
         ("memory_commit.py", "{}", ()),
         ("memory_recall.py", "{}", ("--target", "agy", "--event", "prompt")),
-        ("session_start.py", "{}", ("--format", "agy")),
+        ("session_start.py", "{}", ("--format", "agy", "--no-agents-hint")),
         ("session_end.py", "{}", ("--format", "agy", "--event", "stop")),
         ("verify_stop.py", "{}", ("--format", "agy")),
     )

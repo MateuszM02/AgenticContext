@@ -179,6 +179,16 @@ def test_wave_regressions_and_features() -> None:
         assert rs.returncode == 0 and "--skip-db-update" in rs.stdout
 
         assert wr_mod._is_disallowed_ip("127.0.0.1") and wr_mod._is_disallowed_ip("169.254.169.254") and not wr_mod._is_disallowed_ip("93.184.216.34")
+        # _extract_html with fmt="text" must call trafilatura.extract exactly once
+        calls = []
+
+        class _StubTraf:
+            def extract(self, _html, **_kw):
+                calls.append(_kw.get("output_format"))
+                return json.dumps({"title": "T", "text": "Clean body text."})
+
+        rec = wr_mod._extract_html("<p>Clean body text.</p>", "https://example.com", "text", 1000, _StubTraf())
+        assert len(calls) == 1 and rec["text"] == "Clean body text.", (calls, rec)
         # Redirect SSRF guard must block 302 to loopback without hitting network
         from urllib.error import HTTPError
         import io
