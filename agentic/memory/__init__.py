@@ -12,6 +12,13 @@ from agentic.memory.paths import (
     resolve_store,
     validate_project_key,
 )
+from agentic.memory.recall import (
+    flush_recall_hits,
+    format_recall_block,
+    jit_recall,
+    matching_project_keys,
+    record_recall_hits,
+)
 from agentic.memory.scoring import bm25_rank, calculate_strength, parse_iso, text_overlap, tokenize
 from agentic.memory.store import (
     DEFAULT_GLOBAL_KINDS,
@@ -61,11 +68,15 @@ __all__ = [
     "enforce_limits",
     "ensure_project",
     "feedback_entry",
+    "flush_recall_hits",
     "forget_entry",
+    "format_recall_block",
     "invalidate_db",
     "iter_roots",
+    "jit_recall",
     "load_entries",
     "locate_id",
+    "matching_project_keys",
     "merge_archive_conflict",
     "merge_conflict_memory",
     "merge_project_conflict",
@@ -75,6 +86,7 @@ __all__ = [
     "project_name",
     "public_item",
     "quarantine_conflict",
+    "record_recall_hits",
     "resolve_default_memory_dir",
     "resolve_store",
     "strengthen_entry",

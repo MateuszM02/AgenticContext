@@ -64,6 +64,13 @@ def cmd_list(store: Path, args) -> None:
 def cmd_recall(store: Path, args) -> None:
     items = load_entries(store, args.scope, args.project)
     top = bm25_rank(items, args.query, limit=args.limit)
+    if top:
+        try:
+            from agentic.memory.recall import record_recall_hits
+
+            record_recall_hits(store, [i["id"] for i in top])
+        except Exception:
+            pass
     if args.json:
         print(json.dumps([public_item(i) for i in top], indent=2))
     else:
@@ -73,6 +80,12 @@ def cmd_recall(store: Path, args) -> None:
 
 def cmd_read(store: Path, args) -> None:
     it = locate_id(store, args.id)
+    try:
+        from agentic.memory.recall import record_recall_hits
+
+        record_recall_hits(store, [it["id"]])
+    except Exception:
+        pass
     if args.json:
         print(json.dumps(public_item(it), indent=2))
     else:
@@ -123,6 +136,12 @@ def cmd_stats(store: Path, args) -> None:
 
 
 def cmd_sync(store: Path, args) -> None:
+    try:
+        from agentic.memory.recall import flush_recall_hits
+
+        flush_recall_hits(store)
+    except Exception:
+        pass
     res = sync_store(store)
     if args.json:
         print(json.dumps(res, indent=2))
