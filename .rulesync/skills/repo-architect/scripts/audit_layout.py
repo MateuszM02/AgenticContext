@@ -66,89 +66,72 @@ def _version_checks(root: Path) -> list[dict]:
     return issues
 
 
-def audit_repo(root: Path, max_loc: int = 500) -> list[dict]:
+def _check_readme_and_installers(root: Path) -> list[dict]:
     checks: list[dict] = []
-
-    # 1. README with one-command install near top
     readme = next((root / n for n in ("README.md", "readme.md") if (root / n).is_file()), None)
     if not readme:
         checks.append({"id": "readme", "status": "fail", "detail": "Missing README.md"})
     else:
-        head = "\n".join(_read_text(readme).splitlines()[:35])
-        has_cmd = bool(_ONE_CMD_RE.search(head))
+        has_cmd = bool(_ONE_CMD_RE.search("\n".join(_read_text(readme).splitlines()[:35])))
         checks.append({
             "id": "readme_install",
             "status": "ok" if has_cmd else "warn",
             "detail": "README starts with install command" if has_cmd else "README top 35 lines lack a one-command install",
         })
-
-    # 2. Cross-OS installer / uninstaller parity
     has_sh = (root / "install.sh").is_file() or (root / "install-macos.sh").is_file()
     has_ps1 = (root / "install.ps1").is_file() or (root / "install-windows.ps1").is_file()
     has_un_sh = (root / "uninstall.sh").is_file() or (root / "uninstall-macos.sh").is_file()
     has_un_ps1 = (root / "uninstall.ps1").is_file() or (root / "uninstall-windows.ps1").is_file()
     if has_sh or has_ps1:
         ok_pair = has_sh and has_ps1 and has_un_sh and has_un_ps1
-        detail = f"install(sh={has_sh}, ps1={has_ps1}) uninstall(sh={has_un_sh}, ps1={has_un_ps1})"
-        checks.append({"id": "installer_parity", "status": "ok" if ok_pair else "warn", "detail": detail})
+        checks.append({"id": "installer_parity", "status": "ok" if ok_pair else "warn", "detail": f"install(sh={has_sh}, ps1={has_ps1}) uninstall(sh={has_un_sh}, ps1={has_un_ps1})"})
     else:
         checks.append({"id": "installer_parity", "status": "ok", "detail": "No shell/ps1 installers present"})
+    return checks
 
-    # 3. Agent instructions with verify/test command
+
+def _check_docs_and_hygiene(root: Path) -> list[dict]:
+    checks: list[dict] = []
     rule_files = [root / n for n in ("AGENTS.md", "CLAUDE.md", "GEMINI.md") if (root / n).is_file()]
     if not rule_files:
         checks.append({"id": "agent_rules", "status": "warn", "detail": "Missing AGENTS.md / CLAUDE.md / GEMINI.md"})
     else:
         has_verify = any(_VERIFY_RE.search(_read_text(rf)) for rf in rule_files)
         names = ", ".join(rf.name for rf in rule_files)
-        checks.append({
-            "id": "agent_rules",
-            "status": "ok" if has_verify else "warn",
-            "detail": f"{names} ({'has' if has_verify else 'missing'} verify/test command)",
-        })
-
-    # 4. Tests presence
-    has_tests = any((root / d).is_dir() for d in ("tests", "test", "__tests__")) or any(
-        root.glob("**/test_*.py")
-    )
-    checks.append({
-        "id": "tests",
-        "status": "ok" if has_tests else "warn",
-        "detail": "Test directory/files detected" if has_tests else "No tests/ directory or test_*.py files found",
-    })
-
-    # 5. .gitignore secret hygiene
+        checks.append({"id": "agent_rules", "status": "ok" if has_verify else "warn", "detail": f"{names} ({'has' if has_verify else 'missing'} verify/test command)"})
+    has_tests = any((root / d).is_dir() for d in ("tests", "test", "__tests__")) or any(root.glob("**/test_*.py"))
+    checks.append({"id": "tests", "status": "ok" if has_tests else "warn", "detail": "Test directory/files detected" if has_tests else "No tests/ directory or test_*.py files found"})
     gi = root / ".gitignore"
     if not gi.is_file():
         checks.append({"id": "gitignore_secrets", "status": "warn", "detail": "Missing .gitignore"})
     else:
-        gi_txt = _read_text(gi)
-        has_env = bool(re.search(r"(?m)^\s*\.env\b", gi_txt))
-        checks.append({
-            "id": "gitignore_secrets",
-            "status": "ok" if has_env else "warn",
-            "detail": ".env ignored" if has_env else ".gitignore does not ignore .env",
-        })
+        has_env = bool(re.search(r"(?m)^\s*\.env\b", _read_text(gi)))
+        checks.append({"id": "gitignore_secrets", "status": "ok" if has_env else "warn", "detail": ".env ignored" if has_env else ".gitignore does not ignore .env"})
+    return checks
 
-    # 6. Oversized code files
+
+def _check_oversized_files(root: Path, max_loc: int) -> dict:
     big_files: list[str] = []
     for p in root.rglob("*"):
-        if any(part in _SKIP_DIRS for part in p.parts) or not p.is_file():
-            continue
-        if p.suffix.lower() not in _CODE_EXTS:
+        if any(part in _SKIP_DIRS for part in p.parts) or not p.is_file() or p.suffix.lower() not in _CODE_EXTS:
             continue
         loc = len(_read_text(p).splitlines())
         if loc > max_loc:
             big_files.append(f"{p.relative_to(root).as_posix()} ({loc} LOC)")
-    checks.append({
+    return {
         "id": "oversized_files",
         "status": "warn" if big_files else "ok",
-        "detail": (", ".join(sorted(big_files)[:5]) if big_files else f"No code files > {max_loc} LOC"),
-    })
+        "detail": ", ".join(sorted(big_files)[:5]) if big_files else f"No code files > {max_loc} LOC",
+    }
 
-    # 7. Version manifest sync
-    checks.extend(_version_checks(root))
-    return checks
+
+def audit_repo(root: Path, max_loc: int = 500) -> list[dict]:
+    return [
+        *_check_readme_and_installers(root),
+        *_check_docs_and_hygiene(root),
+        _check_oversized_files(root, max_loc),
+        *_version_checks(root),
+    ]
 
 
 def main() -> int:

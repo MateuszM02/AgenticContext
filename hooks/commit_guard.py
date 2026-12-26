@@ -199,22 +199,64 @@ def _check_versions(repo: Path, staged: set[str], prefer_wt: set[str] = frozense
     return None
 
 
+def _lint_unix_script(rel: str, raw: bytes, ext: str, is_zsh_comp: bool, bash_bin: str | None, zsh_bin: str | None, sc_bin: str | None) -> str | None:
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return f"{rel}: UTF-8 BOM found in Unix shell script."
+    if b"\r\n" in raw:
+        return f"{rel}: CRLF line endings found in Unix shell script."
+    with tempfile.NamedTemporaryFile(suffix=ext or ".sh", delete=False) as tf:
+        tf.write(raw)
+        tmp_path = tf.name
+    try:
+        if (ext == ".zsh" or is_zsh_comp) and zsh_bin:
+            chk = subprocess.run([zsh_bin, "-n", tmp_path], capture_output=True, text=True, timeout=5)
+            if chk.returncode != 0:
+                return f"{rel}: zsh syntax error: {' | '.join((chk.stderr or chk.stdout).strip().splitlines()[:3])}"
+        elif not (ext == ".zsh" or is_zsh_comp):
+            if bash_bin:
+                chk = subprocess.run([bash_bin, "-n", tmp_path], capture_output=True, text=True, timeout=5)
+                if chk.returncode != 0:
+                    return f"{rel}: bash syntax error: {' | '.join((chk.stderr or chk.stdout).strip().splitlines()[:3])}"
+            if sc_bin:
+                chk = subprocess.run([sc_bin, "-S", "error", tmp_path], capture_output=True, text=True, timeout=8)
+                if chk.returncode != 0:
+                    return f"{rel}: shellcheck error: {' | '.join((chk.stdout or chk.stderr).strip().splitlines()[:3])}"
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+    return None
+
+
+def _lint_ps1_script(rel: str, raw: bytes, pwsh_bin: str) -> str | None:
+    with tempfile.NamedTemporaryFile(suffix=".ps1", delete=False) as tf:
+        tf.write(raw)
+        tmp_path = tf.name
+    try:
+        esc = tmp_path.replace("'", "''")
+        ps_cmd = (
+            f"$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('{esc}',[ref]$null,[ref]$e); "
+            "if ($e) { $e | ForEach-Object { $_.Message }; exit 1 }"
+        )
+        chk = subprocess.run([pwsh_bin, "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=8)
+        if chk.returncode != 0:
+            return f"{rel}: PowerShell syntax error: {' | '.join((chk.stdout or chk.stderr).strip().splitlines()[:3])}"
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+    return None
+
+
 def _check_shell_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozenset()) -> str | None:
     if os.environ.get("AGENTIC_SKIP_SHELL_LINT") == "1":
         return None
-    targets = sorted(
-        f for f in staged
-        if Path(f).suffix.lower() in (".sh", ".bash", ".zsh", ".ps1")
-        or f.startswith("completions/")
-    )
+    targets = sorted(f for f in staged if Path(f).suffix.lower() in (".sh", ".bash", ".zsh", ".ps1") or f.startswith("completions/"))
     if not targets:
         return None
-
-    bash_bin = shutil.which("bash")
-    zsh_bin = shutil.which("zsh")
-    sc_bin = shutil.which("shellcheck")
-    pwsh_bin = shutil.which("pwsh")
-
+    bash_bin, zsh_bin, sc_bin, pwsh_bin = shutil.which("bash"), shutil.which("zsh"), shutil.which("shellcheck"), shutil.which("pwsh")
     for rel in targets:
         raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
         if raw is None:
@@ -224,107 +266,50 @@ def _check_shell_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozen
         is_unix_sh = ext in (".sh", ".bash", ".zsh") or is_zsh_comp or (
             rel.startswith("completions/") and raw.startswith(b"#!") and b"sh" in raw.splitlines()[0]
         )
-
-        if is_unix_sh:
-            if raw.startswith(b"\xef\xbb\xbf"):
-                return f"{rel}: UTF-8 BOM found in Unix shell script."
-            if b"\r\n" in raw:
-                return f"{rel}: CRLF line endings found in Unix shell script."
-            with tempfile.NamedTemporaryFile(suffix=ext or ".sh", delete=False) as tf:
-                tf.write(raw)
-                tmp_path = tf.name
-            try:
-                if ext == ".zsh" or is_zsh_comp:
-                    if zsh_bin:
-                        chk = subprocess.run([zsh_bin, "-n", tmp_path], capture_output=True, text=True, timeout=5)
-                        if chk.returncode != 0:
-                            err = (chk.stderr or chk.stdout).strip().splitlines()[:3]
-                            return f"{rel}: zsh syntax error: {' | '.join(err)}"
-                else:
-                    if bash_bin:
-                        chk = subprocess.run([bash_bin, "-n", tmp_path], capture_output=True, text=True, timeout=5)
-                        if chk.returncode != 0:
-                            err = (chk.stderr or chk.stdout).strip().splitlines()[:3]
-                            return f"{rel}: bash syntax error: {' | '.join(err)}"
-                    if sc_bin:
-                        chk = subprocess.run([sc_bin, "-S", "error", tmp_path], capture_output=True, text=True, timeout=8)
-                        if chk.returncode != 0:
-                            err = (chk.stdout or chk.stderr).strip().splitlines()[:3]
-                            return f"{rel}: shellcheck error: {' | '.join(err)}"
-            finally:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-        elif ext == ".ps1" and pwsh_bin:
-            with tempfile.NamedTemporaryFile(suffix=".ps1", delete=False) as tf:
-                tf.write(raw)
-                tmp_path = tf.name
-            try:
-                ps_cmd = (
-                    "$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile("
-                    f"'{tmp_path.replace(chr(39), chr(39)*2)}',[ref]$null,[ref]$e); "
-                    "if ($e) { $e | ForEach-Object { $_.Message }; exit 1 }"
-                )
-                chk = subprocess.run([pwsh_bin, "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=8)
-                if chk.returncode != 0:
-                    err = (chk.stdout or chk.stderr).strip().splitlines()[:3]
-                    return f"{rel}: PowerShell syntax error: {' | '.join(err)}"
-            finally:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+        err = (
+            _lint_unix_script(rel, raw, ext, is_zsh_comp, bash_bin, zsh_bin, sc_bin) if is_unix_sh
+            else _lint_ps1_script(rel, raw, pwsh_bin) if ext == ".ps1" and pwsh_bin
+            else None
+        )
+        if err:
+            return err
     return None
+
+
+def _stage_temp_files(repo: Path, tmp_root: Path, rels: list[str], staged: set[str], prefer_wt: set[str]) -> list[str]:
+    copied: list[str] = []
+    for rel in rels:
+        raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
+        if raw is None:
+            continue
+        dest = tmp_root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(raw)
+        copied.append(str(dest))
+    return copied
 
 
 def _check_extra_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozenset()) -> str | None:
     if os.environ.get("AGENTIC_SKIP_EXTRA_LINT") == "1" or os.environ.get("AGENTIC_SKIP_SHELL_LINT") == "1":
         return None
     py_targets = sorted(f for f in staged if Path(f).suffix.lower() == ".py")
-    wf_targets = sorted(
-        f for f in staged
-        if f.startswith(".github/workflows/") and Path(f).suffix.lower() in (".yml", ".yaml")
-    )
+    wf_targets = sorted(f for f in staged if f.startswith(".github/workflows/") and Path(f).suffix.lower() in (".yml", ".yaml"))
     ruff_bin = shutil.which("ruff") if py_targets else None
     actionlint_bin = shutil.which("actionlint") if wf_targets else None
     if not ruff_bin and not actionlint_bin:
         return None
-
     with tempfile.TemporaryDirectory() as td:
         tmp_root = Path(td)
-        if ruff_bin:
-            copied_py: list[str] = []
-            for rel in py_targets:
-                raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
-                if raw is None:
-                    continue
-                dest = tmp_root / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(raw)
-                copied_py.append(str(dest))
-            if copied_py:
-                ruff_cfg = next((repo / n for n in ("pyproject.toml", "ruff.toml", ".ruff.toml") if (repo / n).is_file()), None)
-                cfg_args = ["--config", str(ruff_cfg)] if ruff_cfg is not None else ["--select", "E9,F"]
-                chk = subprocess.run([ruff_bin, "check", "--no-fix", "--no-cache", *cfg_args, *copied_py], capture_output=True, text=True, timeout=10)
-                if chk.returncode != 0:
-                    err = (chk.stdout or chk.stderr).strip().splitlines()[:3]
-                    return f"ruff check error: {' | '.join(err)}"
-        if actionlint_bin:
-            copied_wf: list[str] = []
-            for rel in wf_targets:
-                raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
-                if raw is None:
-                    continue
-                dest = tmp_root / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(raw)
-                copied_wf.append(str(dest))
-            if copied_wf:
-                chk = subprocess.run([actionlint_bin, *copied_wf], capture_output=True, text=True, timeout=10)
-                if chk.returncode != 0:
-                    err = (chk.stdout or chk.stderr).strip().splitlines()[:3]
-                    return f"actionlint error: {' | '.join(err)}"
+        if ruff_bin and (copied_py := _stage_temp_files(repo, tmp_root, py_targets, staged, prefer_wt)):
+            ruff_cfg = next((repo / n for n in ("pyproject.toml", "ruff.toml", ".ruff.toml") if (repo / n).is_file()), None)
+            cfg_args = ["--config", str(ruff_cfg)] if ruff_cfg is not None else ["--select", "E9,F"]
+            chk = subprocess.run([ruff_bin, "check", "--no-fix", "--no-cache", *cfg_args, *copied_py], capture_output=True, text=True, timeout=10)
+            if chk.returncode != 0:
+                return f"ruff check error: {' | '.join((chk.stdout or chk.stderr).strip().splitlines()[:3])}"
+        if actionlint_bin and (copied_wf := _stage_temp_files(repo, tmp_root, wf_targets, staged, prefer_wt)):
+            chk = subprocess.run([actionlint_bin, *copied_wf], capture_output=True, text=True, timeout=10)
+            if chk.returncode != 0:
+                return f"actionlint error: {' | '.join((chk.stdout or chk.stderr).strip().splitlines()[:3])}"
     return None
 
 

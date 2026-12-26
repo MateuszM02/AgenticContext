@@ -171,6 +171,32 @@ def _extract_user_text(entry: dict) -> str:
     return ""
 
 
+def _extract_entry_calls(entry: dict, is_agy: bool) -> list[tuple[str, dict]]:
+    calls: list[tuple[str, dict]] = []
+    if is_agy and entry.get("type") == "PLANNER_RESPONSE":
+        for tc in entry.get("tool_calls") or []:
+            if isinstance(tc, dict):
+                calls.append((str(tc.get("name") or ""), tc.get("args") if isinstance(tc.get("args"), dict) else {}))
+    elif not is_agy and entry.get("type") == "assistant":
+        msg = entry.get("message") or {}
+        content = msg.get("content") if isinstance(msg, dict) else []
+        for block in content if isinstance(content, list) else ():
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                calls.append((str(block.get("name") or ""), block.get("input") if isinstance(block.get("input"), dict) else {}))
+    return calls
+
+
+def _is_memory_write_call(name: str, args: dict) -> bool:
+    if any(tok in name for tok in ("memory_write", "memory_update", "memory_forget", "memory_feedback")):
+        return True
+    if name in ("run_command", "Bash", "PowerShell"):
+        cmd_str = str(args.get("CommandLine") or args.get("command") or "")
+        if _MEMORY_WRITE_CLI_RE.search(cmd_str):
+            return True
+    args_path = str(args.get("Path") or args.get("TargetFile") or args.get("file_path") or "")
+    return ".rulesync/rules/global.md" in args_path.replace("\\", "/")
+
+
 def _inspect_turn_transcript(transcript_path: str, is_agy: bool) -> dict[str, object] | None:
     p = Path(transcript_path)
     if not transcript_path or not p.is_file():
@@ -189,42 +215,16 @@ def _inspect_turn_transcript(transcript_path: str, is_agy: bool) -> dict[str, ob
             last_user_step = entry.get("step_index", i)
             last_user_text = _extract_user_text(entry) or last_user_text
 
-    turn_entries = entries[last_user_idx + 1 :] if last_user_idx >= 0 else entries
     wrote_memory = False
     mutating_count = 0
     exec_count = 0
-
-    for entry in turn_entries:
-        calls: list[tuple[str, dict]] = []
-        if is_agy and entry.get("type") == "PLANNER_RESPONSE":
-            for tc in entry.get("tool_calls") or []:
-                if isinstance(tc, dict):
-                    calls.append((str(tc.get("name") or ""), tc.get("args") if isinstance(tc.get("args"), dict) else {}))
-        elif not is_agy and entry.get("type") == "assistant":
-            msg = entry.get("message") or {}
-            content = msg.get("content") if isinstance(msg, dict) else []
-            if isinstance(content, list):
-                for block in content:
-                    if isinstance(block, dict) and block.get("type") == "tool_use":
-                        calls.append(
-                            (str(block.get("name") or ""), block.get("input") if isinstance(block.get("input"), dict) else {})
-                        )
-
-        for name, args in calls:
+    for entry in entries[last_user_idx + 1 :] if last_user_idx >= 0 else entries:
+        for name, args in _extract_entry_calls(entry, is_agy):
             if name in _MUTATING_TOOLS:
                 mutating_count += 1
             elif name in _EXEC_TOOLS:
                 exec_count += 1
-            args_path = str(args.get("Path") or args.get("TargetFile") or args.get("file_path") or "")
-            cmd_str = str(args.get("CommandLine") or args.get("command") or "")
-            if (
-                "memory_write" in name
-                or "memory_update" in name
-                or "memory_forget" in name
-                or "memory_feedback" in name
-                or (name in ("run_command", "Bash", "PowerShell") and _MEMORY_WRITE_CLI_RE.search(cmd_str))
-                or (".rulesync/rules/global.md" in args_path.replace("\\", "/"))
-            ):
+            if _is_memory_write_call(name, args):
                 wrote_memory = True
 
     return {
@@ -236,40 +236,33 @@ def _inspect_turn_transcript(transcript_path: str, is_agy: bool) -> dict[str, ob
     }
 
 
-def should_prompt_memory_reflection(ev: dict, is_agy: bool) -> bool:
+def _is_eligible_stop_event(ev: dict, is_agy: bool) -> bool:
     if os.environ.get("AGENTIC_DISABLE_MEMORY_STOP") == "1":
         return False
-    if ev.get("continuationActive") or ev.get("stop_hook_active"):
-        return False
-    if ev.get("fullyIdle") is False:
-        return False
-    if ev.get("agentId"):
+    if ev.get("continuationActive") or ev.get("stop_hook_active") or ev.get("fullyIdle") is False or ev.get("agentId"):
         return False
     if is_agy and ev.get("terminationReason") != "NO_TOOL_CALL":
         return False
-
     cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
     if _is_temp_dir(cwd):
         return False
+    return not str(ev.get("lastUserInput") or "").strip().startswith("SYSTEM INSTRUCTIONS:")
 
-    last_user = str(ev.get("lastUserInput") or "").strip()
-    if last_user.startswith("SYSTEM INSTRUCTIONS:"):
+
+def should_prompt_memory_reflection(ev: dict, is_agy: bool) -> bool:
+    if not _is_eligible_stop_event(ev, is_agy):
         return False
-
     transcript = str(ev.get("transcriptPath") or ev.get("transcript_path") or "")
     info = _inspect_turn_transcript(transcript, is_agy=is_agy)
     if info is None or info["wrote_memory"]:
         return False
-
-    user_text = last_user or str(info["user_text"] or "")
     # Prompt reflection only after at least one file edit or >=2 command/search calls (skip Q&A and 1-command lookups).
     if int(info["mutating_count"]) == 0 and int(info["exec_count"]) < 2:
         return False
-
+    user_text = str(ev.get("lastUserInput") or "").strip() or str(info["user_text"] or "")
     conv_id = str(ev.get("conversationId") or ev.get("session_id") or transcript)
     raw_key = f"{conv_id}|{info['turn_marker']}|{hashlib.sha256(user_text[:200].encode('utf-8')).hexdigest()[:12]}"
-    turn_key = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:20]
-    return not _already_marked(turn_key)
+    return not _already_marked(hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:20])
 
 
 def evaluate(ev: dict, is_agy: bool, event_kind: str = "stop") -> dict | None:

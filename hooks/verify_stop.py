@@ -76,24 +76,27 @@ def _has_dirty_source_files(root: Path) -> bool:
     return False
 
 
-def _detect_verify_cmd(root: Path) -> tuple[list[str], int] | None:
+def _read_verify_config(root: Path) -> tuple[list[str], int] | None:
     env_cmd = os.environ.get("AGENTIC_VERIFY_CMD", "").strip()
     if env_cmd:
         return (shlex.split(env_cmd), 45)
-
     cfg_file = root / ".agentic-verify.json"
-    if cfg_file.is_file():
-        try:
-            cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-            cmd = cfg.get("command")
-            timeout = int(cfg.get("timeout", 45))
-            if isinstance(cmd, list) and cmd and all(isinstance(x, str) for x in cmd):
-                return (cmd, max(5, min(timeout, 55)))
-            if isinstance(cmd, str) and cmd.strip():
-                return (shlex.split(cmd), max(5, min(timeout, 55)))
-        except Exception:
-            pass
+    if not cfg_file.is_file():
+        return None
+    try:
+        cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+        cmd = cfg.get("command")
+        timeout = max(5, min(int(cfg.get("timeout", 45)), 55))
+        if isinstance(cmd, list) and cmd and all(isinstance(x, str) for x in cmd):
+            return (cmd, timeout)
+        if isinstance(cmd, str) and cmd.strip():
+            return (shlex.split(cmd), timeout)
+    except Exception:
+        pass
+    return None
 
+
+def _detect_stack_verify_cmd(root: Path) -> tuple[list[str], int] | None:
     if (root / "pyproject.toml").is_file() and (root / "tests").is_dir():
         uv_bin = shutil.which("uv")
         if uv_bin and (root / "uv.lock").is_file():
@@ -101,38 +104,34 @@ def _detect_verify_cmd(root: Path) -> tuple[list[str], int] | None:
         for cand in (root / ".venv" / "bin" / "pytest", root / ".venv" / "Scripts" / "pytest.exe"):
             if cand.is_file():
                 return ([str(cand), "-q", "--tb=short"], 45)
-
     if (root / "hooks" / "test_hooks.py").is_file():
         return ([sys.executable, "-I", "hooks/test_hooks.py"], 30)
-
     pkg = root / "package.json"
     if pkg.is_file() and (root / "node_modules").is_dir():
         try:
-            test_script = str((json.loads(pkg.read_text(encoding="utf-8")).get("scripts") or {}).get("test") or "")
-            if test_script and "no test specified" not in test_script.lower():
-                npm_bin = shutil.which("npm")
-                if npm_bin:
-                    return ([npm_bin, "test", "--silent"], 45)
+            script = str((json.loads(pkg.read_text(encoding="utf-8")).get("scripts") or {}).get("test") or "")
+            npm_bin = shutil.which("npm")
+            if script and "no test specified" not in script.lower() and npm_bin:
+                return ([npm_bin, "test", "--silent"], 45)
         except Exception:
             pass
-
-    if (root / "Cargo.toml").is_file() and shutil.which("cargo"):
-        return (["cargo", "test", "--quiet"], 45)
-
-    if (root / "go.mod").is_file() and shutil.which("go"):
-        return (["go", "test", "./..."], 45)
-
-    tests_dir = root / "tests"
-    pwsh_bin = shutil.which("pwsh")
+    for manifest, bin_name, cmd in (
+        ("Cargo.toml", "cargo", ["cargo", "test", "--quiet"]),
+        ("go.mod", "go", ["go", "test", "./..."]),
+    ):
+        if (root / manifest).is_file() and shutil.which(bin_name):
+            return (cmd, 45)
+    tests_dir, pwsh_bin = root / "tests", shutil.which("pwsh")
     if tests_dir.is_dir() and pwsh_bin:
         core_ps = tests_dir / "core.tests.ps1"
-        if core_ps.is_file():
-            return ([pwsh_bin, "-NoProfile", "-File", str(core_ps)], 45)
-        ps_tests = sorted(tests_dir.glob("*.tests.ps1"))
-        if ps_tests:
-            return ([pwsh_bin, "-NoProfile", "-File", str(ps_tests[0])], 45)
-
+        ps_target = core_ps if core_ps.is_file() else next(iter(sorted(tests_dir.glob("*.tests.ps1"))), None)
+        if ps_target is not None:
+            return ([pwsh_bin, "-NoProfile", "-File", str(ps_target)], 45)
     return None
+
+
+def _detect_verify_cmd(root: Path) -> tuple[list[str], int] | None:
+    return _read_verify_config(root) or _detect_stack_verify_cmd(root)
 
 
 def evaluate(ev: dict, is_agy: bool) -> dict | None:

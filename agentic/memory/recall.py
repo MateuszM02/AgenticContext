@@ -107,6 +107,68 @@ def _truncate_body(body: str, max_chars: int) -> str:
     return (cut or flat[: max_chars - 3]) + "..."
 
 
+def _load_filtered_candidates(
+    store: Path,
+    cwd: str,
+    exclude_ids: set[str] | frozenset[str] | tuple[str, ...],
+    kinds: tuple[str, ...] | None,
+) -> list[dict]:
+    excluded = set(exclude_ids)
+    items = load_entries(store, scope="global")
+    for pk in sorted(matching_project_keys(store, cwd)):
+        items.extend(load_entries(store, scope="project", project_key=pk))
+    return [
+        it for it in items
+        if it["id"] not in excluded
+        and it["hippo_id"] not in excluded
+        and (kinds is None or it["kind"] in kinds)
+        and not (has_secret(it["title"]) or has_secret(it["body"]))
+    ]
+
+
+def _score_candidate_bm25(
+    it: dict,
+    doc: list[str],
+    tt_set: set[str],
+    q_tokens: list[str],
+    tech_tokens: set[str],
+    df: dict[str, int],
+    n_docs: int,
+    avg_len: float,
+    rare_cutoff: int,
+) -> float | None:
+    doc_len = len(doc)
+    tf: dict[str, int] = {}
+    for t in doc:
+        tf[t] = tf.get(t, 0) + 1
+    bm25 = 0.0
+    matched_terms: list[str] = []
+    matched_title_terms: list[str] = []
+    for term in q_tokens:
+        f = tf.get(term, 0)
+        if f == 0:
+            continue
+        matched_terms.append(term)
+        if term in tt_set:
+            matched_title_terms.append(term)
+        df_t = df.get(term, 0)
+        idf = math.log((n_docs - df_t + 0.5) / (df_t + 0.5) + 1)
+        denom = f + BM25_K1 * (1 - BM25_B + BM25_B * (doc_len / avg_len))
+        bm25 += idf * ((f * (BM25_K1 + 1)) / denom)
+    if not matched_terms:
+        return None
+    # Precision gate: require >=2 distinct hits OR 1 rare/technical term in title/tags.
+    idf_scale = min(1.0, math.log(n_docs + 1.5) / math.log(20.0))
+    strong_multi = len(matched_terms) >= 2 and bm25 >= 2.0 * idf_scale
+    strong_single = any(
+        t in tech_tokens or (len(t) >= 6 and df.get(t, 999) <= rare_cutoff)
+        for t in matched_title_terms
+    ) and bm25 >= 2.6 * idf_scale
+    if not (strong_multi or strong_single):
+        return None
+    return bm25 * (0.5 + 0.5 * it["strength"]) * (1.25 if it["scope"] == "project" else 1.0)
+
+
 def jit_recall(
     store: Path,
     query: str,
@@ -123,33 +185,14 @@ def jit_recall(
     q_tokens, tech_tokens = _meaningful_query_tokens(query)
     if not q_tokens:
         return []
-
-    excluded = set(exclude_ids)
-    proj_keys = matching_project_keys(store, cwd)
-    items = load_entries(store, scope="global")
-    for pk in sorted(proj_keys):
-        items.extend(load_entries(store, scope="project", project_key=pk))
-    if not items:
-        return []
-
-    candidates: list[dict] = []
-    for it in items:
-        if it["id"] in excluded or it["hippo_id"] in excluded:
-            continue
-        if kinds is not None and it["kind"] not in kinds:
-            continue
-        if has_secret(it["title"]) or has_secret(it["body"]):
-            continue
-        candidates.append(it)
+    candidates = _load_filtered_candidates(store, cwd, exclude_ids, kinds)
     if not candidates:
         return []
 
     docs = [tokenize(" ".join([it["title"], it["body"], *it["all_tags"]])) for it in candidates]
     title_tag_sets = [set(tokenize(" ".join([it["title"], *it["all_tags"]]))) for it in candidates]
     n_docs = len(docs)
-    avg_len = (sum(len(d) for d in docs) / n_docs) if n_docs else 1.0
-    if avg_len <= 0:
-        avg_len = 1.0
+    avg_len = max(1.0, sum(len(d) for d in docs) / n_docs) if n_docs else 1.0
     df: dict[str, int] = {}
     for doc in docs:
         for term in set(doc):
@@ -158,48 +201,12 @@ def jit_recall(
 
     scored: list[tuple[float, dict]] = []
     for it, doc, tt_set in zip(candidates, docs, title_tag_sets):
-        doc_len = len(doc)
-        tf: dict[str, int] = {}
-        for t in doc:
-            tf[t] = tf.get(t, 0) + 1
-        bm25 = 0.0
-        matched_terms: list[str] = []
-        matched_title_terms: list[str] = []
-        for term in q_tokens:
-            f = tf.get(term, 0)
-            if f == 0:
-                continue
-            matched_terms.append(term)
-            if term in tt_set:
-                matched_title_terms.append(term)
-            df_t = df.get(term, 0)
-            idf = math.log((n_docs - df_t + 0.5) / (df_t + 0.5) + 1)
-            denom = f + BM25_K1 * (1 - BM25_B + BM25_B * (doc_len / avg_len))
-            bm25 += idf * ((f * (BM25_K1 + 1)) / denom)
-        if not matched_terms:
-            continue
-
-        # Precision gate: require >=2 distinct hits OR 1 rare/technical term in title/tags
-        # Scale BM25 floor smoothly for tiny corpora (N < 20) where max IDF is naturally smaller.
-        idf_scale = min(1.0, math.log(n_docs + 1.5) / math.log(20.0))
-        min_multi = 2.0 * idf_scale
-        min_single = 2.6 * idf_scale
-        strong_multi = len(matched_terms) >= 2 and bm25 >= min_multi
-        strong_single = any(
-            (t in tech_tokens or (len(t) >= 6 and df.get(t, 999) <= rare_cutoff))
-            for t in matched_title_terms
-        ) and bm25 >= min_single
-        if not (strong_multi or strong_single):
-            continue
-
-        proj_boost = 1.25 if it["scope"] == "project" else 1.0
-        score = bm25 * (0.5 + 0.5 * it["strength"]) * proj_boost
-        scored.append((score, it))
-
+        val = _score_candidate_bm25(it, doc, tt_set, q_tokens, tech_tokens, df, n_docs, avg_len, rare_cutoff)
+        if val is not None:
+            scored.append((val, it))
     scored.sort(key=lambda x: (-x[0], -x[1]["strength"], x[1]["title"]))
-    out: list[dict] = []
-    for score, it in scored[:limit]:
-        out.append({
+    return [
+        {
             "id": it["id"],
             "hippo_id": it["hippo_id"],
             "scope": it["scope"],
@@ -208,8 +215,9 @@ def jit_recall(
             "body": _truncate_body(it["body"], max_body_chars),
             "strength": it["strength"],
             "score": round(score, 2),
-        })
-    return out
+        }
+        for score, it in scored[:limit]
+    ]
 
 
 def format_recall_block(entries: list[dict], header: str = "Relevant memory (JIT):") -> str:

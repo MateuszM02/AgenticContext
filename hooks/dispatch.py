@@ -9,9 +9,7 @@ Leaves hooks/pretool.py, standalone hooks/verify_stop.py, and hooks/session_end.
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -23,205 +21,53 @@ HOOKS_DIR = Path(__file__).resolve().parent
 if str(HOOKS_DIR) not in sys.path:
     sys.path.insert(0, str(HOOKS_DIR))
 
+from _dispatch_guards import (  # noqa: E402
+    CMD_TOOLS,
+    READ_TOOLS,
+    WRITE_TOOLS,
+    check_live_personal_data as _check_live_personal_data,
+    check_write_hygiene as _check_write_hygiene_impl,
+    extract_target_and_text as _extract_target_and_text,
+    is_protected_live_data as _is_protected_live_data,
+)
 from agentic.guard import (  # noqa: E402
     GuardDeny,
     check_bash,
     check_file_access,
-    norm,
     quiet_rewrite_cmd,
     rtk_rewrite_cmd,
     scan_text,
 )
 
-READ_TOOLS = {"Read", "read_file", "view_file"}
-WRITE_TOOLS = {
-    "Edit",
-    "Write",
-    "MultiEdit",
-    "NotebookEdit",
-    "write_file",
-    "write_to_file",
-    "edit_file",
-    "replace_file_content",
-    "multi_replace_file_content",
-}
-CMD_TOOLS = {"Bash", "PowerShell", "Monitor", "run_command"}
 _MCP_WRITE_RE = re.compile(r"write|edit|create|push|update|send|post|upload|submit|delete|remove|reply|set_|review", re.I)
-_HYGIENE_SKIP_EXTS = {".md", ".txt", ".json", ".jsonc", ".toml", ".yaml", ".yml"}
-_HARDCODED_HOME_RE = re.compile(r"(?<![A-Za-z0-9_])(?:/Users/[A-Za-z0-9._-]+/|C:\\Users\\[A-Za-z0-9._-]+\\)")
-_PY310_TOMLLIB_RE = re.compile(r"(?m)^import\s+tomllib\b")
-_PY310_MATCH_RE = re.compile(r"(?m)^[ \t]*match\s+[^:\n]+:\s*$")
-_LIVE_DATA_RE = re.compile(
-    r"(?:/library/application support/backup321(?:/|$)|/appdata/local/backup321(?:/|$)"
-    r"|%localappdata%[/\\]backup321(?:[/\\]|$)|(?:^|/)(?:users/[^/]+|home/[^/]+)/backup321(?:/|$))",
-    re.I,
-)
-_LIVE_DATA_CMD_RE = re.compile(
-    r"(?:(?:^|\s)(?:>>?|tee|cp|mv|rm|remove-item|set-content)\b|\bsed\s+-i)",
-    re.I,
-)
-_LIVE_DATA_PATH_RE = re.compile(
-    r"(?:library[/\\]application support[/\\]backup321|appdata[/\\]local[/\\]backup321"
-    r"|%localappdata%[/\\]backup321|(?:~|\$HOME|\$\{HOME\}|/users/[^/\s'\"]+|/home/[^/\s'\"]+)[/\\]backup321)",
-    re.I,
-)
-_SHARED_MEMORY_SUB = re.compile(r"backup321[/\\]common[/\\]agentic-memory(?:[/\\]|$)", re.I)
 
-
-def _extract_target_and_text(ti: dict) -> tuple[str, str]:
-    raw_p = str(
-        ti.get("file_path")
-        or ti.get("notebook_path")
-        or ti.get("Path")
-        or ti.get("AbsolutePath")
-        or ti.get("TargetFile")
-        or ""
-    )
-    chunks: list[str] = []
-    for k in ("content", "new_string", "Content", "CodeContent", "Replacement", "ReplacementContent"):
-        v = ti.get(k)
-        if isinstance(v, str) and v:
-            chunks.append(v)
-    for k in ("edits", "ReplacementChunks"):
-        v = ti.get(k)
-        if isinstance(v, list):
-            for item in v:
-                if isinstance(item, dict):
-                    for sk in ("new_string", "ReplacementContent", "Replacement"):
-                        sv = item.get(sk)
-                        if isinstance(sv, str) and sv:
-                            chunks.append(sv)
-    return raw_p, "\n".join(chunks)
-
-
-def _find_repo_lint_cfg(target_path: str, cwd: str) -> Path | None:
-    starts: list[Path] = []
-    if target_path:
-        starts.append(Path(norm(target_path, cwd)).parent)
-    if cwd:
-        starts.append(Path(norm(cwd)))
-    seen: set[Path] = set()
-    for start in starts:
-        cur = start
-        for _ in range(6):
-            if cur in seen:
-                break
-            seen.add(cur)
-            cand = cur / ".agentic-lint.json"
-            if cand.is_file():
-                return cand
-            if (cur / ".git").exists():
-                break
-            if cur.parent == cur:
-                break
-            cur = cur.parent
-    return None
+__all__ = [
+    "_check_live_personal_data",
+    "_check_write_hygiene",
+    "_extract_target_and_text",
+    "_is_protected_live_data",
+    "evaluate_pretool",
+    "evaluate_stop",
+    "main",
+]
 
 
 def _check_write_hygiene(ti: dict, cwd: str) -> str | None:
-    raw_p, text = _extract_target_and_text(ti)
-    if not raw_p or not text:
-        return None
-    p = norm(raw_p, cwd)
-    p_low = p.lower()
-    base = os.path.basename(p_low)
-    ext = os.path.splitext(base)[1]
-    is_test = base.startswith(("test_", "verify_")) or base.endswith("_test.py")
-
-    if os.environ.get("AGENTIC_ALLOW_HOME_PATHS") != "1" and ext not in _HYGIENE_SKIP_EXTS and not is_test:
-        if _HARDCODED_HOME_RE.search(text):
-            return f"hardcoded user home path in {base}; use Path.home()/os.path.expanduser (or set AGENTIC_ALLOW_HOME_PATHS=1)."
-
-    if os.environ.get("AGENTIC_ALLOW_PY310") != "1" and ext == ".py":
-        repo_low = norm(str(REPO)).lower().rstrip("/")
-        is_py39_dir = (
-            "/agenticcontext/scripts/" in p_low
-            or ("/agenticcontext/.rulesync/skills/" in p_low and "/scripts/" in p_low)
-            or p_low.startswith(f"{repo_low}/scripts/")
-            or (p_low.startswith(f"{repo_low}/.rulesync/skills/") and "/scripts/" in p_low)
-        )
-        if is_py39_dir:
-            if _PY310_TOMLLIB_RE.search(text) and "try:" not in text:
-                return f"unguarded `import tomllib` in Python 3.9-compatible {base}; guard with try/except (or set AGENTIC_ALLOW_PY310=1)."
-            if _PY310_MATCH_RE.search(text):
-                return f"Python 3.10+ match/case in Python 3.9-compatible {base} (or set AGENTIC_ALLOW_PY310=1)."
-
-    cfg_path = _find_repo_lint_cfg(raw_p, cwd)
-    if cfg_path is not None:
-        try:
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-            rules = cfg.get("rules") if isinstance(cfg, dict) else None
-            if isinstance(rules, list):
-                for rule in rules:
-                    if not isinstance(rule, dict):
-                        continue
-                    glob_pat = str(rule.get("glob") or "*")
-                    pat = str(rule.get("pattern") or "")
-                    if pat and (fnmatch.fnmatch(base, glob_pat.lower()) or fnmatch.fnmatch(p_low, glob_pat.lower())):
-                        if re.search(pat, text):
-                            msg = str(rule.get("message") or f"matched repo lint rule {pat!r}")
-                            return f"{base}: {msg}"
-        except Exception:
-            pass
-    return None
-
-
-def _is_protected_live_data(path_str: str) -> bool:
-    if not path_str or _SHARED_MEMORY_SUB.search(path_str):
-        return False
-    return bool(_LIVE_DATA_RE.search(path_str))
-
-
-def _check_live_personal_data(tool: str, ti: dict, cwd: str) -> str | None:
-    if os.environ.get("AGENTIC_ALLOW_LIVE_DATA") == "1":
-        return None
-    if tool in WRITE_TOOLS:
-        raw_p, _ = _extract_target_and_text(ti)
-        p = norm(raw_p, cwd)
-        if _is_protected_live_data(p):
-            return f"writing to live personal data dir ({p}) is blocked; set AGENTIC_ALLOW_LIVE_DATA=1 if intended."
-        return None
-    if tool in CMD_TOOLS:
-        cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
-        for seg in re.split(r"(?:&&|\|\||[;|\n])+", cmd):
-            if not _LIVE_DATA_CMD_RE.search(seg) or not _LIVE_DATA_PATH_RE.search(seg):
-                continue
-            # Allow mutations targeting the shared agentic-memory store explicitly.
-            cleaned = _SHARED_MEMORY_SUB.sub("", seg)
-            if _LIVE_DATA_PATH_RE.search(cleaned):
-                return "modifying live backup321 personal data dir via shell is blocked; set AGENTIC_ALLOW_LIVE_DATA=1 if intended."
-    return None
+    return _check_write_hygiene_impl(ti, cwd, REPO)
 
 
 def _format_decision(target: str, decision: str, reason: str, updated: tuple[dict, str, str] | None = None) -> str:
     if target == "agy":
         if updated is not None:
-            _, key, rewritten = updated
-            return json.dumps({"decision": "allow", "overwrite": {key: rewritten}})
-        out: dict[str, str] = {"decision": decision}
-        if reason:
-            out["reason"] = reason
-        return json.dumps(out)
+            return json.dumps({"decision": "allow", "overwrite": {updated[1]: updated[2]}})
+        return json.dumps({"decision": decision, **({"reason": reason} if reason else {})})
     if target == "copilot":
-        out_cp: dict[str, str] = {"permissionDecision": decision}
-        if reason:
-            out_cp["permissionDecisionReason"] = reason
-        return json.dumps(out_cp)
+        return json.dumps({"permissionDecision": decision, **({"permissionDecisionReason": reason} if reason else {})})
     if target == "cursor":
-        out_cu: dict[str, str] = {"permission": decision}
-        if reason:
-            out_cu["user_message"] = reason
-            out_cu["agent_message"] = reason
-        return json.dumps(out_cu)
-    # claude / codex
+        return json.dumps({"permission": decision, **({"user_message": reason, "agent_message": reason} if reason else {})})
     if updated is not None:
         ti, key, rewritten = updated
-        return json.dumps({
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "updatedInput": dict(ti, **{key: rewritten}),
-            }
-        })
+        return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": dict(ti, **{key: rewritten})}})
     if decision in ("deny", "ask"):
         return json.dumps({
             "hookSpecificOutput": {
@@ -233,31 +79,23 @@ def _format_decision(target: str, decision: str, reason: str, updated: tuple[dic
     return ""
 
 
-def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
-    """Evaluates PreToolUse guards in-process and returns (effective_target, json_stdout)."""
+def _parse_pretool_event(ev: dict, target: str) -> tuple[str, bool, str, dict, str]:
     if target in ("codex", "copilot", "cursor"):
         import hook_adapter  # noqa: E402
 
         canon = hook_adapter.translate_input(ev, target, "pre")
-        is_agy = False
-        eff_target = target
-        tool = str(canon.get("tool_name") or "")
         ti = canon.get("tool_input") if isinstance(canon.get("tool_input"), dict) else {}
-        cwd = str(canon.get("cwd") or ".")
-    else:
-        is_agy = target == "agy" or (target == "auto" and "toolCall" in ev)
-        eff_target = "agy" if is_agy else "claude"
-        if is_agy:
-            tc = ev.get("toolCall") or {}
-            tool = str(tc.get("name") or "")
-            ti = tc.get("args") if isinstance(tc.get("args"), dict) else {}
-            cwd = str(ti.get("Cwd") or ev.get("cwd") or ".")
-        else:
-            tool = str(ev.get("tool_name") or "")
-            ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
-            cwd = str(ev.get("cwd") or ".")
+        return target, False, str(canon.get("tool_name") or ""), ti, str(canon.get("cwd") or ".")
+    is_agy = target == "agy" or (target == "auto" and "toolCall" in ev)
+    if is_agy:
+        tc = ev.get("toolCall") or {}
+        ti = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+        return "agy", True, str(tc.get("name") or ""), ti, str(ti.get("Cwd") or ev.get("cwd") or ".")
+    ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
+    return "claude", False, str(ev.get("tool_name") or ""), ti, str(ev.get("cwd") or ".")
 
-    # 1. Core security guard (fail-closed on unexpected errors, matching pretool.py)
+
+def _run_core_guard(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd: str) -> tuple[str | None, tuple[dict, str, str] | None]:
     updated: tuple[dict, str, str] | None = None
     try:
         if tool in READ_TOOLS or tool in WRITE_TOOLS:
@@ -273,20 +111,11 @@ def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
         elif (tool.startswith("mcp") or is_agy) and _MCP_WRITE_RE.search(tool):
             scan_text(json.dumps(ti), tool)
     except GuardDeny as e:
-        return eff_target, _format_decision(eff_target, "deny", f"guard: {e}")
+        return f"guard: {e}", None
+    return None, updated
 
-    # 1b. Live personal-data-dir guard (backup321, excluding shared agentic-memory store)
-    live_hit = _check_live_personal_data(tool, ti, cwd)
-    if live_hit:
-        return eff_target, _format_decision(eff_target, "deny", f"guard: {live_hit}")
 
-    # 1c. Deterministic in-process write hygiene lint (hardcoded homes, py3.9 compat, .agentic-lint.json)
-    if tool in WRITE_TOOLS:
-        hyg_hit = _check_write_hygiene(ti, cwd)
-        if hyg_hit:
-            return eff_target, _format_decision(eff_target, "deny", f"hygiene: {hyg_hit}")
-
-    # 2. Commit guard (fast-skip unless tool is a command containing 'commit')
+def _run_secondary_guards(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
     if tool in CMD_TOOLS:
         cmd_s = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
         if "commit" in cmd_s:
@@ -295,24 +124,42 @@ def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
 
                 hit = commit_guard.check_payload(tool, ti, cwd)
                 if hit:
-                    return eff_target, _format_decision(eff_target, hit[0], f"commit-guard: {hit[1]}")
+                    return hit[0], f"commit-guard: {hit[1]}"
             except Exception as e:
                 print(f"commit-guard error: {e!r}", file=sys.stderr)
-
-    # 3. AGY guard (command flags, legacy Gemini <=3 slugs, LLM eval prompt)
     if tool in CMD_TOOLS or tool in WRITE_TOOLS:
         try:
             import agy_guard  # noqa: E402
 
             hit = agy_guard.check_payload(tool, ti, cwd)
             if hit:
-                return eff_target, _format_decision(eff_target, hit[0], f"agy-guard: {hit[1]}")
+                return hit[0], f"agy-guard: {hit[1]}"
         except Exception as e:
             print(f"agy-guard error: {e!r}", file=sys.stderr)
+    return None
 
-    if updated is not None:
-        return eff_target, _format_decision(eff_target, "allow", "", updated=updated)
-    return eff_target, _format_decision(eff_target, "allow", "")
+
+def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
+    """Evaluates PreToolUse guards in-process and returns (effective_target, json_stdout)."""
+    eff_target, is_agy, tool, ti, cwd = _parse_pretool_event(ev, target)
+    guard_err, updated = _run_core_guard(eff_target, is_agy, tool, ti, cwd)
+    if guard_err:
+        return eff_target, _format_decision(eff_target, "deny", guard_err)
+
+    live_hit = _check_live_personal_data(tool, ti, cwd)
+    if live_hit:
+        return eff_target, _format_decision(eff_target, "deny", f"guard: {live_hit}")
+
+    if tool in WRITE_TOOLS:
+        hyg_hit = _check_write_hygiene(ti, cwd)
+        if hyg_hit:
+            return eff_target, _format_decision(eff_target, "deny", f"hygiene: {hyg_hit}")
+
+    sec_hit = _run_secondary_guards(tool, ti, cwd)
+    if sec_hit:
+        return eff_target, _format_decision(eff_target, sec_hit[0], sec_hit[1])
+
+    return eff_target, _format_decision(eff_target, "allow", "", updated=updated)
 
 
 def _format_stop_decision(target: str, payload: dict | None) -> str:

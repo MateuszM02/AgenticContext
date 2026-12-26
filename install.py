@@ -71,7 +71,135 @@ from agentic.installer import (  # noqa: E402
 )
 from agentic.rules_gen import hook_command, render_machine_rules  # noqa: E402
 
+__all__ = [
+    "BACKUP_REPO",
+    "MANIFEST_REL",
+    "RULES",
+    "SERVERS",
+    "bin_path",
+    "deps",
+    "extract_rules",
+    "extract_tar_binary",
+    "fetch_backup",
+    "hook_command",
+    "launcher",
+    "macos_asset",
+    "main",
+    "managed_permission_denies",
+    "mcp_servers_of",
+    "merge",
+    "read_json",
+    "render_machine_rules",
+    "restore_user_permissions",
+    "sha256",
+    "snapshot_user_permissions",
+    "statusline_command",
+    "strip_jsonc",
+    "upsert_managed_block",
+    "write_lf",
+]
+
 ensure_homebrew_path()
+
+
+def _setup_local_env_and_tools(home: Path, memory_dir: Path) -> tuple[dict[str, str], list[str], list[str], Path | None]:
+    seed_store = REPO / "memory-engine" / "store"
+    if memory_dir != seed_store and not memory_dir.exists() and seed_store.is_dir():
+        shutil.copytree(seed_store, memory_dir)
+        print(f"seeded synced memory store: {memory_dir}")
+    env_vars = {
+        "AGENTIC_CONTEXT_DIR": str(REPO),
+        "CLAUDE_GLOBAL_DIR": str(REPO),
+        "APPFORGE_MEMORY_DIR": str(memory_dir),
+    }
+    prof: Path | None = None
+    if os.name == "nt":
+        for k, v in env_vars.items():
+            set_user_env(k, v)
+    else:
+        for k, v in env_vars.items():
+            os.environ[k] = v
+        prof = update_shell_profile(home, env_vars)
+        print(f"updated shell profile: {prof}")
+    bin_dir = user_bin()
+    installed_bins = [got for tool in deps()["tools"] if (got := ensure_tool(tool, bin_dir))]
+    ensure_rules()
+    link_commands(bin_dir)
+    wr_bin = ensure_web_research(home, bin_dir)
+    if wr_bin:
+        installed_bins.append(wr_bin)
+    installed_optional_clis = ensure_optional_clis()
+    ensure_antigravity_disabled_plugins(home, bin_dir, run_network=True)
+    ext = ".cmd" if os.name == "nt" else ""
+    installed_bins.extend(f"{c}{ext}" for c in (*SERVERS, "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect"))
+    return env_vars, installed_bins, installed_optional_clis, prof
+
+
+def _configure_antigravity_plugin_state(home: Path, as_plugin: bool) -> Path | None:
+    if as_plugin:
+        return stage_antigravity_plugin(home)
+    stale_plug = home / ".gemini" / "config" / "plugins" / "agentic-context"
+    if stale_plug.exists():
+        shutil.rmtree(stale_plug, ignore_errors=True)
+        try:
+            stale_plug.parent.rmdir()
+        except OSError:
+            pass
+    return None
+
+
+def _install_claude_plugins(plugins: list[str]) -> list[str]:
+    if not shutil.which("claude"):
+        return []
+    installed = out("claude", "plugin", "list")
+    added: list[str] = []
+    for p in plugins:
+        if p not in installed:
+            run("claude", "plugin", "install", p)
+            added.append(p)
+    return added
+
+
+def _record_and_print_release_notes(
+    home: Path,
+    env_vars: dict[str, str],
+    installed_bins: list[str],
+    installed_optional_clis: list[str],
+    installed_plugins: list[str],
+    prof: Path | None,
+    agy_plugin_dir: Path | None,
+    git_hooks_dir: Path | None,
+    quiet_notes: bool,
+) -> None:
+    prev_manifest = read_json(home / MANIFEST_REL)
+    prev_ver = str(prev_manifest.get("version") or "")
+    prev_sha = str(prev_manifest.get("commit") or "")
+    cur_ver = read_version()
+    git_info = read_git_head_info()
+    record_manifest(home, {
+        "version": cur_ver,
+        "commit": git_info["commit"],
+        "branch": git_info["branch"],
+        "repo_dir": str(REPO),
+        "env_vars": env_vars,
+        "bin_files": installed_bins,
+        "optional_clis": sorted(set(prev_manifest.get("optional_clis") or []) | set(installed_optional_clis)),
+        "cache_dirs": [str(RULES)],
+        "shell_profile": str(prof) if prof else None,
+        "claude_plugins": installed_plugins,
+        "antigravity_plugin": str(agy_plugin_dir) if agy_plugin_dir else None,
+        "git_hooks_dir": str(git_hooks_dir) if git_hooks_dir else None,
+    })
+    if quiet_notes:
+        return
+    notes = parse_release_notes(REPO / "CHANGELOG.md", prev_ver, cur_ver)
+    if not notes and prev_ver == cur_ver and prev_sha and git_info["commit"] and prev_sha != git_info["commit"]:
+        log_txt = out("git", "-C", str(REPO), "log", "--format=%s (%h)", f"{prev_sha}..HEAD")
+        notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
+    if notes:
+        print("\nWhat's new:")
+        for item in notes:
+            print(f"  - {item}")
 
 
 def main() -> None:
@@ -96,95 +224,21 @@ def main() -> None:
 
         build_archive.main()
     ensure_node_modules()
-    installed_bins, installed_plugins, prof = [], [], None
-    env_vars: dict[str, str] = {}
-    if not args.home:
-        seed_store = REPO / "memory-engine" / "store"
-        if memory_dir != seed_store and not memory_dir.exists() and seed_store.is_dir():
-            shutil.copytree(seed_store, memory_dir)
-            print(f"seeded synced memory store: {memory_dir}")
-        env_vars = {
-            "AGENTIC_CONTEXT_DIR": str(REPO),
-            "CLAUDE_GLOBAL_DIR": str(REPO),
-            "APPFORGE_MEMORY_DIR": str(memory_dir),
-        }
-        if os.name == "nt":
-            for k, v in env_vars.items():
-                set_user_env(k, v)
-        else:
-            for k, v in env_vars.items():
-                os.environ[k] = v
-            prof = update_shell_profile(home, env_vars)
-            print(f"updated shell profile: {prof}")
-        bin_dir = user_bin()
-        for tool in deps()["tools"]:
-            got = ensure_tool(tool, bin_dir)
-            if got:
-                installed_bins.append(got)
-        ensure_rules()
-        link_commands(bin_dir)
-        wr_bin = ensure_web_research(home, bin_dir)
-        if wr_bin:
-            installed_bins.append(wr_bin)
-        installed_optional_clis = ensure_optional_clis()
-        ensure_antigravity_disabled_plugins(home, bin_dir, run_network=True)
-        ext = ".cmd" if os.name == "nt" else ""
-        installed_bins.extend([f"{c}{ext}" for c in (*SERVERS, "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect")])
-    else:
-        installed_optional_clis = []
+    env_vars, installed_bins, installed_optional_clis, prof = (
+        ({}, [], [], None) if args.home else _setup_local_env_and_tools(home, memory_dir)
+    )
 
     install_completions(home)
     rulesync_generate(home)
-    if args.antigravity_plugin:
-        agy_plugin_dir = stage_antigravity_plugin(home)
-    else:
-        agy_plugin_dir = None
-        stale_plug = home / ".gemini" / "config" / "plugins" / "agentic-context"
-        if stale_plug.exists():
-            shutil.rmtree(stale_plug, ignore_errors=True)
-            try:
-                stale_plug.parent.rmdir()
-            except OSError:
-                pass
-
+    agy_plugin_dir = _configure_antigravity_plugin_state(home, args.antigravity_plugin)
     plugins = merge_claude_settings(home, memory_dir)
     git_hooks_dir = install_git_precommit(home) if args.with_git_hook else None
-    if not args.home and shutil.which("claude"):
-        installed = out("claude", "plugin", "list")
-        for p in plugins:
-            if p not in installed:
-                run("claude", "plugin", "install", p)
-                installed_plugins.append(p)
+    installed_plugins = [] if args.home else _install_claude_plugins(plugins)
     if not args.home:
-        prev_manifest = read_json(home / MANIFEST_REL)
-        prev_ver = str(prev_manifest.get("version") or "")
-        prev_sha = str(prev_manifest.get("commit") or "")
-        merged_opt_clis = sorted(set(prev_manifest.get("optional_clis") or []) | set(installed_optional_clis))
-        cur_ver = read_version()
-        git_info = read_git_head_info()
-        record_manifest(home, {
-            "version": cur_ver,
-            "commit": git_info["commit"],
-            "branch": git_info["branch"],
-            "repo_dir": str(REPO),
-            "env_vars": env_vars,
-            "bin_files": installed_bins,
-            "optional_clis": merged_opt_clis,
-            "cache_dirs": [str(RULES)],
-            "shell_profile": str(prof) if prof else None,
-            "claude_plugins": installed_plugins,
-            "antigravity_plugin": str(agy_plugin_dir) if agy_plugin_dir else None,
-            "git_hooks_dir": str(git_hooks_dir) if git_hooks_dir else None,
-        })
-        if not args.quiet_notes:
-            notes = parse_release_notes(REPO / "CHANGELOG.md", prev_ver, cur_ver)
-            if not notes and prev_ver == cur_ver and prev_sha and git_info["commit"] and prev_sha != git_info["commit"]:
-                log_txt = out("git", "-C", str(REPO), "log", "--format=%s (%h)", f"{prev_sha}..HEAD")
-                notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
-            if notes:
-                print("\nWhat's new:")
-                for item in notes:
-                    print(f"  - {item}")
+        _record_and_print_release_notes(
+            home, env_vars, installed_bins, installed_optional_clis, installed_plugins,
+            prof, agy_plugin_dir, git_hooks_dir, args.quiet_notes,
+        )
     print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
     print("Run `agentic-context help` or `agentic-doctor` any time to check health and commands.")
     print("First time on this machine: sign in to agensi via /mcp in Claude Code or MCP settings in Antigravity.")

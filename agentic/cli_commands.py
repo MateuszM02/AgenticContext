@@ -1,0 +1,369 @@
+"""Subcommand implementations for scripts/agentic_cli.py."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Callable
+
+from agentic import REPO
+from agentic.common import MANIFEST_REL, read_json
+
+UNINSTALL_HELP = (
+    "Usage: agentic-context uninstall [options]\n"
+    "Removes AgenticContext configs, hooks, rules, skills, subagents, completions, launchers, and caches.\n"
+    "Prompts (Enter = yes) before removing shared CLI tools or tracked Homebrew/winget packages.\n\n"
+    "  -y, --yes               answer yes to every prompt\n"
+    "  --keep-tools            keep shared CLI tools and optional CLIs\n"
+    "  --keep-node-modules     keep repo node_modules/\n"
+    "  --keep-system-deps      keep tracked Homebrew/winget packages\n"
+    "  --home DIR              operate on DIR instead of $HOME (non-interactive)\n\n"
+    "Env: AGENTIC_CONTEXT_AUTO_UNINSTALL=1 answers yes to every prompt automatically."
+)
+_WIN_UNINSTALL_FLAGS = {
+    "-y": "-Yes",
+    "--yes": "-Yes",
+    "--keep-tools": "-KeepTools",
+    "--keep-node-modules": "-KeepNodeModules",
+    "--keep-system-deps": "-KeepSystemDeps",
+}
+
+
+def _git_run(repo: Path, *args: str, timeout: int = 60) -> tuple[bool, str]:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_ASKPASS": "echo"}
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, str(exc)
+    return proc.returncode == 0, ((proc.stdout or "") + (proc.stderr or "")).strip()
+
+
+def _run_install_py(repo: Path, extra_args: list[str] | None = None) -> int:
+    return subprocess.run([sys.executable, "-I", str(repo / "install.py"), *(extra_args or [])], cwd=repo).returncode
+
+
+def _fmt_sha(git_info: dict[str, str]) -> str:
+    if not git_info.get("commit"):
+        return ""
+    br = f", {git_info['branch']}" if git_info.get("branch") else ""
+    return f" ({git_info['commit']}{br})"
+
+
+def cmd_version(args: argparse.Namespace, repo: Path = REPO, home: Path | None = None) -> int:
+    from agentic.installer.cli_meta import check_install_mismatch, read_git_head_info, read_version
+
+    resolved_home = (home or Path.home()).resolve()
+    ver = read_version(repo)
+    git_info = read_git_head_info(repo)
+    manifest = read_json(resolved_home / MANIFEST_REL)
+    mismatch = check_install_mismatch(repo=repo, home=resolved_home)
+    payload = {
+        "version": ver,
+        "commit": git_info["commit"],
+        "branch": git_info["branch"],
+        "repo": str(repo),
+        "installed_version": str(manifest.get("version") or ""),
+        "installed_commit": str(manifest.get("commit") or ""),
+        "mismatch": mismatch,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+        return 0
+    print(f"agentic-context v{ver}{_fmt_sha(git_info)}")
+    print(f"  Repo:      {repo}")
+    if manifest:
+        inst_sha = f" ({manifest.get('commit')})" if manifest.get("commit") else ""
+        print(f"  Installed: v{manifest.get('version') or '?'}{inst_sha}")
+    else:
+        print("  Installed: manifest not recorded yet (run install.py)")
+    print(f"  [MISMATCH] {mismatch}" if mismatch else "  Status:    up to date")
+    return 0
+
+
+def _resolve_upstream(repo: Path, read_git_head_info) -> tuple[str, str]:
+    ok_up, up_out = _git_run(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    if ok_up and "/" in up_out:
+        remote, branch = up_out.split("/", 1)
+        return remote, branch
+    head_info = read_git_head_info(repo)
+    if head_info["branch"] and head_info["branch"] != "detached":
+        return "origin", head_info["branch"]
+    return "origin", "main"
+
+
+def _fetch_repo_state(repo: Path, remote: str, branch: str, emit: Callable[[str], None]) -> dict | None:
+    emit(f"update: checking {remote}/{branch} for updates...")
+    ok_ft, ft_err = _git_run(repo, "fetch", "--quiet", remote, branch)
+    if not ok_ft:
+        emit(f"ERROR: Could not fetch {remote}/{branch}: {ft_err}")
+        return None
+    _, head_sha = _git_run(repo, "rev-parse", "--short", "HEAD")
+    _, remote_sha = _git_run(repo, "rev-parse", "--short", "FETCH_HEAD")
+    ok_cnt, cnt_out = _git_run(repo, "rev-list", "--left-right", "--count", "HEAD...FETCH_HEAD")
+    m = re.match(r"^(\d+)\s+(\d+)$", cnt_out) if ok_cnt else None
+    ahead, behind = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    return {"head_sha": head_sha, "remote_sha": remote_sha, "ahead": ahead, "behind": behind}
+
+
+def _handle_up_to_date(
+    args: argparse.Namespace,
+    repo: Path,
+    resolved_home: Path,
+    remote: str,
+    branch: str,
+    old_ver: str,
+    state: dict,
+    dirty: bool,
+    install_flags: list[str],
+    emit: Callable[[str], None],
+    check_install_mismatch,
+    run_install: Callable[[Path, list[str] | None], int],
+) -> int:
+    head_sha, remote_sha, ahead = state["head_sha"], state["remote_sha"], state["ahead"]
+    if ahead > 0 and not args.force:
+        emit(f"No need to update — already on newest version (v{old_ver}, commit {head_sha}; {ahead} unpushed commit(s)).")
+        return 0
+    if args.force and (ahead > 0 or dirty):
+        if args.dry_run:
+            emit(f"dry-run: would reset {repo} to {remote}/{branch} ({remote_sha}) and re-run install.py.")
+            return 0
+        emit(f"update: resetting {repo} to {remote}/{branch} ({remote_sha}) (--force)...")
+        ok_rs, rs_err = _git_run(repo, "reset", "--hard", "FETCH_HEAD")
+        if not ok_rs:
+            emit(f"ERROR: git reset failed: {rs_err}")
+            return 1
+        return run_install(repo, [*install_flags, "--quiet-notes"])
+    if not args.force and not check_install_mismatch(repo=repo, home=resolved_home):
+        emit(f"No need to update — already on newest version (v{old_ver}, commit {head_sha}).")
+        return 0
+    if args.dry_run:
+        emit(f"dry-run: repo is at v{old_ver} ({head_sha}); would re-run install.py to refresh configs/launchers.")
+        return 0
+    emit(f"update: refreshing install at v{old_ver} ({head_sha})...")
+    return run_install(repo, install_flags)
+
+
+def _print_update_notes(repo: Path, old_ver: str, new_ver: str, head_sha: str, new_sha: str, emit, parse_release_notes) -> None:
+    notes = parse_release_notes(repo / "CHANGELOG.md", old_ver, new_ver)
+    if not notes and head_sha and new_sha and head_sha != new_sha:
+        _, log_txt = _git_run(repo, "log", "--format=%s (%h)", f"{head_sha}..HEAD")
+        notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
+    if notes:
+        emit("What's new:")
+        for item in notes:
+            emit(f"  - {item}")
+
+
+def cmd_update(
+    args: argparse.Namespace,
+    repo: Path = REPO,
+    home: Path | None = None,
+    emit: Callable[[str], None] = print,
+    run_install: Callable[[Path, list[str] | None], int] | None = None,
+) -> int:
+    from agentic.installer.cli_meta import check_install_mismatch, parse_release_notes, read_git_head_info, read_version
+
+    installer_fn = run_install or _run_install_py
+    resolved_home = (home or Path.home()).resolve()
+    if not (repo / ".git").exists() or not shutil.which("git"):
+        emit("ERROR: Repository has no .git folder or git is not installed; pull manually and run install.py.")
+        return 1
+    ok_dirty, dirty_out = _git_run(repo, "status", "--porcelain")
+    dirty = bool(dirty_out) if ok_dirty else False
+    if dirty and not args.force:
+        emit(f"ERROR: Local uncommitted changes found in {repo}. Commit or stash them first, or pass --force to reset.")
+        return 1
+
+    remote, branch = _resolve_upstream(repo, read_git_head_info)
+    state = _fetch_repo_state(repo, remote, branch, emit)
+    if state is None:
+        return 1
+    old_ver = read_version(repo)
+    install_flags = [
+        flag for flag, on in (("--antigravity-plugin", args.antigravity_plugin), ("--with-git-hook", args.with_git_hook)) if on
+    ]
+    if state["behind"] == 0:
+        return _handle_up_to_date(
+            args, repo, resolved_home, remote, branch, old_ver, state, dirty,
+            install_flags, emit, check_install_mismatch, installer_fn,
+        )
+    if state["ahead"] > 0 and not args.force:
+        emit(f"ERROR: Local branch diverged from {remote}/{branch} ({state['ahead']} ahead, {state['behind']} behind). Resolve with git or pass --force.")
+        return 1
+
+    _, incoming = _git_run(repo, "log", "--format=  - %s (%h)", "HEAD..FETCH_HEAD")
+    if args.dry_run:
+        emit(f"dry-run: {state['behind']} update(s) available ({state['head_sha']} -> {state['remote_sha']}):")
+        if incoming:
+            emit(incoming)
+        emit("dry-run: would pull updates and run install.py (no files changed).")
+        return 0
+
+    emit(f"update: pulling {state['behind']} update(s) ({state['head_sha']} -> {state['remote_sha']})...")
+    pull_cmd = ("reset", "--hard", "FETCH_HEAD") if (args.force and (state["ahead"] > 0 or dirty)) else ("merge", "--ff-only", "FETCH_HEAD")
+    ok_pull, pull_err = _git_run(repo, *pull_cmd)
+    if not ok_pull:
+        emit(f"ERROR: Failed to apply git update: {pull_err}")
+        return 1
+
+    new_ver = read_version(repo)
+    _, new_sha = _git_run(repo, "rev-parse", "--short", "HEAD")
+    rc = installer_fn(repo, [*install_flags, "--quiet-notes"])
+    if rc != 0:
+        emit(f"ERROR: Pulled v{new_ver} ({new_sha}), but install.py exited {rc}.")
+        return rc
+    emit(f"Updated AgenticContext from v{old_ver} ({state['head_sha']}) to v{new_ver} ({new_sha}).")
+    _print_update_notes(repo, old_ver, new_ver, state["head_sha"], new_sha, emit, parse_release_notes)
+    return 0
+
+
+def _collect_memory_status(resolved_home: Path, custom_home: bool) -> dict:
+    from agentic.memory import compute_stats, load_entries, resolve_default_memory_dir
+
+    env = (
+        {k: v for k, v in os.environ.items() if k not in ("APPFORGE_MEMORY_DIR", "BACKUP321_COMMON_DIR")}
+        if custom_home
+        else None
+    )
+    store = resolve_default_memory_dir(home=resolved_home, env=env)
+    mem_stats = compute_stats(store) if store.is_dir() else {"entries": 0, "textMB": 0.0}
+    quarantine = (store / "archive" / "unparsed-conflicts").resolve()
+    conflicts = (
+        [p for p in store.rglob("*.conflict*") if p.is_file() and quarantine not in p.resolve().parents]
+        if store.is_dir()
+        else []
+    )
+    active_entries = load_entries(store) if store.is_dir() else []
+    return {
+        "store": str(store),
+        "exists": store.is_dir(),
+        "entries": len(active_entries),
+        "textMB": mem_stats["textMB"],
+        "pendingConflicts": len(conflicts),
+        "sync_tag": "backup321 shared" if "backup321" in store.parts else "local repo store",
+    }
+
+
+def _collect_target_status(resolved_home: Path) -> tuple[dict[str, bool], bool]:
+    targets = {
+        "claude_md": (resolved_home / ".claude" / "CLAUDE.md").is_file(),
+        "claude_settings": (resolved_home / ".claude" / "settings.json").is_file(),
+        "gemini_md": (resolved_home / ".gemini" / "GEMINI.md").is_file(),
+        "gemini_mcp": (resolved_home / ".gemini" / "config" / "mcp_config.json").is_file(),
+        "gemini_hooks": (resolved_home / ".gemini" / "config" / "hooks.json").is_file(),
+        "antigravity_cli_settings": (resolved_home / ".gemini" / "antigravity-cli" / "settings.json").is_file(),
+        "antigravity_plugin": (resolved_home / ".gemini" / "config" / "plugins" / "agentic-context").is_dir(),
+    }
+    git_hook_ok = False
+    gitconfig = resolved_home / ".gitconfig"
+    if gitconfig.is_file() and shutil.which("git"):
+        r_hk = subprocess.run(
+            ["git", "config", "--file", str(gitconfig), "core.hooksPath"],
+            capture_output=True, text=True, check=False,
+        )
+        git_hook_ok = r_hk.returncode == 0 and bool(r_hk.stdout.strip())
+    return targets, git_hook_ok
+
+
+def cmd_status(args: argparse.Namespace, repo: Path = REPO, home: Path | None = None) -> int:
+    from agentic.installer.cli_meta import check_install_mismatch, read_git_head_info, read_version
+
+    resolved_home = (home or Path.home()).resolve()
+    ver = read_version(repo)
+    git_info = read_git_head_info(repo)
+    manifest = read_json(resolved_home / MANIFEST_REL)
+    mismatch = check_install_mismatch(repo=repo, home=resolved_home)
+    mem = _collect_memory_status(resolved_home, custom_home=home is not None)
+    targets, git_hook_ok = _collect_target_status(resolved_home)
+
+    payload = {
+        "version": ver,
+        "commit": git_info["commit"],
+        "branch": git_info["branch"],
+        "repo": str(repo),
+        "installed_manifest": bool(manifest),
+        "mismatch": mismatch,
+        "memory": {k: v for k, v in mem.items() if k != "sync_tag"},
+        "targets": targets,
+        "git_precommit_hook": git_hook_ok,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+        return 0
+    print(f"AgenticContext v{ver}{_fmt_sha(git_info)}  |  {repo}")
+    print(f"Install state:  {'recorded' if manifest else 'not installed yet'}" + (f"  [MISMATCH: {mismatch}]" if mismatch else ""))
+    print(f"Memory store:   {mem['store']} ({mem['sync_tag']})")
+    print(f"  Entries:      {mem['entries']} ({mem['textMB']} MB), pending conflicts: {mem['pendingConflicts']}")
+    installed = [k for k, v in targets.items() if v]
+    print(f"Targets:        {', '.join(installed) if installed else 'none found'}")
+    print(f"Git hook:       {'enabled' if git_hook_ok else 'not enabled'}")
+    return 0
+
+
+def cmd_budget(args: argparse.Namespace, repo: Path = REPO, home: Path | None = None) -> int:
+    from agentic.budget import compute_budget, format_budget
+
+    resolved_home = (Path(args.home) if args.home else (home or Path.home())).resolve()
+    report = compute_budget(resolved_home, repo=repo, run_bench=bool(args.bench))
+    print(json.dumps(report, indent=2) if args.json else format_budget(report))
+    return 0
+
+
+def cmd_tools(args: argparse.Namespace, home: Path | None = None) -> int:
+    from agentic.tools_mgr import format_tools, list_tools, set_tool_state
+
+    resolved_home = (Path(args.home) if args.home else (home or Path.home())).resolve()
+    bin_dir = resolved_home / ".local" / "bin"
+    action = args.action or "list"
+    if action == "list":
+        items = list_tools(resolved_home, bin_dir=bin_dir)
+        print(json.dumps(items, indent=2) if args.json else format_tools(items))
+        return 0
+    if not args.name:
+        print(f"ERROR: `agentic-context tools {action}` requires a tool name.", file=sys.stderr)
+        return 2
+    try:
+        res = set_tool_state(args.name, action == "enable", resolved_home, bin_dir=bin_dir, agent=args.agent)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        where = ", ".join(res["changed"]) if res["changed"] else "no matching config updated"
+        print(f"{res['name']}: {'enabled' if res['enabled'] else 'disabled'} ({where})")
+    return 0
+
+
+def cmd_completion(args: argparse.Namespace, repo: Path = REPO) -> int:
+    from agentic.installer.cli_meta import COMPLETION_FILES
+
+    path = repo / "completions" / COMPLETION_FILES[args.shell]
+    if not path.is_file():
+        print(f"Error: completion script not found at {path}", file=sys.stderr)
+        return 1
+    sys.stdout.write(path.read_text(encoding="utf-8"))
+    return 0
+
+
+def run_uninstall_subcmd(rest: list[str], repo: Path = REPO) -> int:
+    if any(a in ("-h", "--help") for a in rest):
+        print(UNINSTALL_HELP)
+        return 0
+    if "--home" in rest or any(a.startswith("--home=") for a in rest):
+        return subprocess.run([sys.executable, "-I", str(repo / "uninstall.py"), *rest], cwd=repo).returncode
+    if os.name == "nt":
+        ps_args = [_WIN_UNINSTALL_FLAGS.get(a, a) for a in rest]
+        return subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(repo / "uninstall.ps1"), *ps_args],
+            cwd=repo,
+        ).returncode
+    return subprocess.run(["bash", str(repo / "uninstall.sh"), *rest], cwd=repo).returncode

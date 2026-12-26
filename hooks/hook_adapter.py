@@ -71,37 +71,41 @@ def _canonical_tool_name(name: str) -> str:
     return name
 
 
+def _first_str(src: dict, keys: tuple[str, ...]) -> str | None:
+    for k in keys:
+        if k in src and isinstance(src[k], str):
+            return src[k]
+    return None
+
+
+def _extract_patch_file(ti: dict) -> None:
+    if "file_path" in ti:
+        return
+    patch_txt = str(ti.get("patch") or ti.get("input") or "")
+    m = re.search(r"\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+)", patch_txt)
+    if m:
+        ti["file_path"] = m.group(1).strip()
+    if "new_string" not in ti and patch_txt:
+        ti["new_string"] = patch_txt
+
+
 def _normalize_tool_input(tool: str, args: dict, raw_ev: dict) -> dict:
     ti = dict(args)
     if tool == "Bash" and "command" not in ti:
-        for k in ("CommandLine", "cmd", "script"):
-            if k in ti and isinstance(ti[k], str):
-                ti["command"] = ti[k]
-                break
-        if "command" not in ti and isinstance(raw_ev.get("command"), str):
-            ti["command"] = raw_ev["command"]
+        cmd = _first_str(ti, ("CommandLine", "cmd", "script")) or _first_str(raw_ev, ("command",))
+        if cmd is not None:
+            ti["command"] = cmd
     if tool in ("Read", "Write", "Edit") and "file_path" not in ti:
-        for k in ("path", "Path", "filePath", "TargetFile", "AbsolutePath", "file"):
-            if k in ti and isinstance(ti[k], str):
-                ti["file_path"] = ti[k]
-                break
-        if "file_path" not in ti and isinstance(raw_ev.get("file_path"), str):
-            ti["file_path"] = raw_ev["file_path"]
-        # Extract file path from Codex apply_patch unified patch text if absent
-        if "file_path" not in ti:
-            patch_txt = str(ti.get("patch") or ti.get("input") or "")
-            m = re.search(r"\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+)", patch_txt)
-            if m:
-                ti["file_path"] = m.group(1).strip()
-            if "new_string" not in ti and patch_txt:
-                ti["new_string"] = patch_txt
+        fp = _first_str(ti, ("path", "Path", "filePath", "TargetFile", "AbsolutePath", "file")) or _first_str(raw_ev, ("file_path",))
+        if fp is not None:
+            ti["file_path"] = fp
+        _extract_patch_file(ti)
     if tool == "Write" and "content" not in ti and "Content" in ti:
         ti["content"] = ti["Content"]
     if tool == "Edit" and "new_string" not in ti:
-        for k in ("newString", "new_str", "Replacement", "content", "Content"):
-            if k in ti and isinstance(ti[k], str):
-                ti["new_string"] = ti[k]
-                break
+        ns = _first_str(ti, ("newString", "new_str", "Replacement", "content", "Content"))
+        if ns is not None:
+            ti["new_string"] = ns
     return ti
 
 
@@ -204,6 +208,51 @@ def translate_output(target: str, event: str, stdout_text: str) -> str:
     return txt or "{}"
 
 
+def _fast_inprocess_dispatch(script_name: str, event: str, target: str, ev: dict, canonical: dict) -> bool:
+    hooks_dir = str(REPO / "hooks")
+    if hooks_dir not in sys.path:
+        sys.path.insert(0, hooks_dir)
+    if script_name == "pretool.py" and event == "pre":
+        try:
+            import dispatch  # noqa: E402
+
+            _, out = dispatch.evaluate_pretool(ev, target)
+        except Exception as e:
+            print(f"guard error: {e!r}", file=sys.stderr)
+            sys.exit(2)
+        if out:
+            print(out)
+        return True
+    if script_name == "memory_commit.py" and event == "post":
+        ctool = str(canonical.get("tool_name") or "")
+        if ctool not in ("Bash", "PowerShell", "run_command") and "memory_" not in ctool:
+            print("{}")
+            return True
+        try:
+            import memory_commit  # noqa: E402
+
+            memory_commit.handle_event(canonical)
+        except Exception:
+            pass
+        print("{}")
+        return True
+    return False
+
+
+def _default_extra_args(script_name: str, target: str, extra: list[str]) -> list[str]:
+    out = list(extra)
+    if script_name == "session_start.py":
+        if "--format" not in out:
+            out.extend(["--format", "claude"])
+        if "--target" not in out:
+            out.extend(["--target", target])
+    elif script_name == "session_end.py" and "--format" not in out:
+        out.extend(["--format", "claude", "--event", "stop"])
+    elif script_name == "verify_stop.py" and "--format" not in out:
+        out.extend(["--format", "claude"])
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0] if __doc__ else "Hook adapter")
     ap.add_argument("--target", choices=("codex", "copilot", "cursor"), required=True)
@@ -217,7 +266,6 @@ def main() -> None:
     if not script_path.is_file():
         print("{}")
         return
-
     try:
         raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
         ev = json.loads(raw) if raw else {}
@@ -227,51 +275,9 @@ def main() -> None:
         ev = {}
 
     canonical = translate_input(ev, args.target, args.event)
-    extra = list(args.extra)
-    if script_name == "session_start.py":
-        if "--format" not in extra:
-            extra.extend(["--format", "claude"])
-        if "--target" not in extra:
-            extra.extend(["--target", args.target])
-    elif script_name == "session_end.py" and "--format" not in extra:
-        extra.extend(["--format", "claude", "--event", "stop"])
-    elif script_name == "verify_stop.py" and "--format" not in extra:
-        extra.extend(["--format", "claude"])
-
-    # Fast in-process path for pretool.py avoids spawning a second Python interpreter.
-    if script_name == "pretool.py" and args.event == "pre":
-        hooks_dir = str(REPO / "hooks")
-        if hooks_dir not in sys.path:
-            sys.path.insert(0, hooks_dir)
-        try:
-            import dispatch  # noqa: E402
-
-            _, out = dispatch.evaluate_pretool(ev, args.target)
-        except Exception as e:
-            print(f"guard error: {e!r}", file=sys.stderr)
-            sys.exit(2)
-        if out:
-            print(out)
+    if _fast_inprocess_dispatch(script_name, args.event, args.target, ev, canonical):
         return
-
-    # Fast in-process path for PostToolUse memory_commit.py (skip unrelated tools immediately).
-    if script_name == "memory_commit.py" and args.event == "post":
-        ctool = str(canonical.get("tool_name") or "")
-        if ctool not in ("Bash", "PowerShell", "run_command") and "memory_" not in ctool:
-            print("{}")
-            return
-        hooks_dir = str(REPO / "hooks")
-        if hooks_dir not in sys.path:
-            sys.path.insert(0, hooks_dir)
-        try:
-            import memory_commit  # noqa: E402
-
-            memory_commit.handle_event(canonical)
-        except Exception:
-            pass
-        print("{}")
-        return
-
+    extra = _default_extra_args(script_name, args.target, args.extra)
     res = subprocess.run(
         [sys.executable, "-I", str(script_path), *extra],
         input=json.dumps(canonical).encode("utf-8"),
@@ -282,7 +288,6 @@ def main() -> None:
         if res.stderr:
             sys.stderr.buffer.write(res.stderr)
         sys.exit(res.returncode)
-
     out = translate_output(args.target, args.event, res.stdout.decode("utf-8", errors="replace"))
     if out:
         print(out)

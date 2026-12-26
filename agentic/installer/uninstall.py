@@ -29,32 +29,15 @@ from agentic.installer.config import clean_retired_customizations, managed_permi
 from agentic.installer.ecosystem import strip_codex_mcp_block
 
 
-def clean_claude_settings(home: Path) -> None:
-    """Removes AgenticContext-managed env, deny permissions, hooks, plugins, and statusLine from Claude settings."""
-    path = home / ".claude" / "settings.json"
-    if not path.is_file():
-        return
-    data = read_json(path)
-    extra = json.loads((REPO / "claude" / "settings.json").read_text(encoding="utf-8"))
-
+def _clean_claude_env_and_plugins(data: dict, extra: dict) -> None:
     if isinstance(data.get("env"), dict):
         for k in (*ENV_KEYS, *extra.get("env", {}).keys()):
             if k in ENV_KEYS or data["env"].get(k) == extra.get("env", {}).get(k):
                 data["env"].pop(k, None)
         if not data["env"]:
             data.pop("env", None)
-
     if data.get("enableArtifact") is False and extra.get("enableArtifact") is False:
         data.pop("enableArtifact", None)
-
-    if isinstance(data.get("permissions"), dict) and isinstance(data["permissions"].get("deny"), list):
-        managed_deny = set(extra.get("permissions", {}).get("deny", [])) | managed_permission_denies("claudecode")
-        data["permissions"]["deny"] = [x for x in data["permissions"]["deny"] if x not in managed_deny]
-        if not data["permissions"]["deny"]:
-            data["permissions"].pop("deny", None)
-        if not data["permissions"]:
-            data.pop("permissions", None)
-
     for key in ("skillOverrides", "enabledPlugins"):
         if isinstance(data.get(key), dict):
             for k in extra.get(key, {}):
@@ -62,22 +45,25 @@ def clean_claude_settings(home: Path) -> None:
             if not data[key]:
                 data.pop(key, None)
 
+
+def _clean_claude_hooks_and_perms(data: dict, extra: dict) -> None:
+    if isinstance(data.get("permissions"), dict) and isinstance(data["permissions"].get("deny"), list):
+        managed_deny = set(extra.get("permissions", {}).get("deny", [])) | managed_permission_denies("claudecode")
+        data["permissions"]["deny"] = [x for x in data["permissions"]["deny"] if x not in managed_deny]
+        if not data["permissions"]["deny"]:
+            data["permissions"].pop("deny", None)
+        if not data["permissions"]:
+            data.pop("permissions", None)
     if isinstance(data.get("hooks"), dict):
-        for event in list(data["hooks"].keys()):
-            entries = data["hooks"][event]
+        for event, entries in list(data["hooks"].items()):
             if not isinstance(entries, list):
                 continue
             kept = [
-                e
-                for e in entries
-                if not (
-                    isinstance(e, dict)
-                    and any(
-                        any(m in h.get("command", "") for m in MANAGED_HOOK_MARKERS)
-                        for h in (e.get("hooks") or [])
-                        if isinstance(h, dict)
-                    )
-                )
+                e for e in entries
+                if not (isinstance(e, dict) and any(
+                    any(m in h.get("command", "") for m in MANAGED_HOOK_MARKERS)
+                    for h in (e.get("hooks") or []) if isinstance(h, dict)
+                ))
             ]
             if kept:
                 data["hooks"][event] = kept
@@ -85,12 +71,21 @@ def clean_claude_settings(home: Path) -> None:
                 data["hooks"].pop(event, None)
         if not data["hooks"]:
             data.pop("hooks", None)
-
     sl = data.get("statusLine")
     sl_cmd = sl.get("command") if isinstance(sl, dict) else None
     if isinstance(sl_cmd, str) and any(m in sl_cmd for m in STATUSLINE_MARKERS):
         data.pop("statusLine", None)
 
+
+def clean_claude_settings(home: Path) -> None:
+    """Removes AgenticContext-managed env, deny permissions, hooks, plugins, and statusLine from Claude settings."""
+    path = home / ".claude" / "settings.json"
+    if not path.is_file():
+        return
+    data = read_json(path)
+    extra = json.loads((REPO / "claude" / "settings.json").read_text(encoding="utf-8"))
+    _clean_claude_env_and_plugins(data, extra)
+    _clean_claude_hooks_and_perms(data, extra)
     if not data or set(data.keys()) <= {"$schema"}:
         path.unlink()
     else:

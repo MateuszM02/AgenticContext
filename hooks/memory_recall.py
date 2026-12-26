@@ -156,6 +156,40 @@ def _emit(target: str, event: str, block: str) -> None:
         }))
 
 
+def _resolve_recall_hits(
+    store: Path,
+    ev: dict,
+    target: str,
+    event: str,
+    cwd: str,
+    seen_ids: set[str],
+    last_prompt_h: str,
+    last_err_h: str,
+) -> tuple[list[dict], str, str, str, bool]:
+    if event == "error":
+        err_text = _extract_error_text(ev)
+        err_h = _short_hash(err_text)
+        if err_text and err_h != last_err_h:
+            hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=1, max_body_chars=220)
+            return hits, "Known pitfall (JIT):", last_prompt_h, err_h, True
+        return [], "Relevant memory (JIT):", last_prompt_h, last_err_h, False
+
+    prompt_text = _extract_prompt_text(ev, target)
+    if prompt_text.startswith("SYSTEM INSTRUCTIONS:"):
+        return [], "", last_prompt_h, last_err_h, False
+    prompt_h = _short_hash(prompt_text) if prompt_text else ""
+    if prompt_text and prompt_h != last_prompt_h:
+        hits = jit_recall(store, prompt_text, cwd, exclude_ids=seen_ids, limit=2, max_body_chars=220)
+        return hits, "Relevant memory (JIT):", prompt_h, last_err_h, True
+    if target == "agy" and int(ev.get("invocationNum") or 1) > 1:
+        err_text = _extract_latest_transcript_error(str(ev.get("transcriptPath") or ""))
+        err_h = _short_hash(err_text) if err_text else ""
+        if err_text and err_h != last_err_h:
+            hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=1, max_body_chars=220)
+            return hits, "Known pitfall (JIT):", last_prompt_h, err_h, True
+    return [], "Relevant memory (JIT):", last_prompt_h, last_err_h, False
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Precision-gated JIT memory recall hook.")
     ap.add_argument("--target", choices=("auto", "agy", "claude", "codex", "copilot", "cursor"), default="auto")
@@ -166,17 +200,11 @@ def main(argv: list[str] | None = None) -> None:
     target = args.target
     if target == "auto":
         target = "agy" if any(k in ev for k in ("conversationId", "invocationNum", "lastUserInput")) else "claude"
-
-    if os.environ.get("AGENTIC_DISABLE_JIT_RECALL") == "1":
-        _emit(target, args.event, "")
-        return
-
     cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
     explicit_store = bool(os.environ.get("APPFORGE_MEMORY_DIR", "").strip())
-    if is_temp_dir(cwd, empty_is_temp=False) and not explicit_store:
+    if os.environ.get("AGENTIC_DISABLE_JIT_RECALL") == "1" or (is_temp_dir(cwd, empty_is_temp=False) and not explicit_store):
         _emit(target, args.event, "")
         return
-
     store = resolve_store(None)
     if not store.is_dir():
         _emit(target, args.event, "")
@@ -186,54 +214,20 @@ def main(argv: list[str] | None = None) -> None:
     dedup_path, dedup_data = _load_dedup()
     conv_state = dedup_data.get(conv_id) if isinstance(dedup_data.get(conv_id), dict) else {}
     seen_ids = set(conv_state.get("ids") or [])
-    last_prompt_h = str(conv_state.get("last_prompt") or "")
-    last_err_h = str(conv_state.get("last_err") or "")
-
-    hits: list[dict] = []
-    header = "Relevant memory (JIT):"
-    dirty_state = False
-
-    if args.event == "error":
-        err_text = _extract_error_text(ev)
-        err_h = _short_hash(err_text)
-        if err_text and err_h != last_err_h:
-            hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=1, max_body_chars=220)
-            last_err_h = err_h
-            header = "Known pitfall (JIT):"
-            dirty_state = True
-    else:
-        prompt_text = _extract_prompt_text(ev, target)
-        if prompt_text.startswith("SYSTEM INSTRUCTIONS:"):
-            _emit(target, args.event, "")
-            return
-        prompt_h = _short_hash(prompt_text) if prompt_text else ""
-        if prompt_text and prompt_h != last_prompt_h:
-            hits = jit_recall(store, prompt_text, cwd, exclude_ids=seen_ids, limit=2, max_body_chars=220)
-            last_prompt_h = prompt_h
-            dirty_state = True
-        elif target == "agy" and int(ev.get("invocationNum") or 1) > 1:
-            err_text = _extract_latest_transcript_error(str(ev.get("transcriptPath") or ""))
-            err_h = _short_hash(err_text) if err_text else ""
-            if err_text and err_h != last_err_h:
-                hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=1, max_body_chars=220)
-                last_err_h = err_h
-                header = "Known pitfall (JIT):"
-                dirty_state = True
-
+    hits, header, last_prompt_h, last_err_h, dirty = _resolve_recall_hits(
+        store, ev, target, args.event, cwd, seen_ids,
+        str(conv_state.get("last_prompt") or ""), str(conv_state.get("last_err") or ""),
+    )
     if hits:
         new_ids = [h["id"] for h in hits]
         seen_ids.update(new_ids)
         record_recall_hits(store, new_ids)
-        dirty_state = True
-
-    if dirty_state:
+        dirty = True
+    if dirty:
         _save_dedup(
-            dedup_path,
-            dedup_data,
-            conv_id,
+            dedup_path, dedup_data, conv_id,
             {"ids": sorted(seen_ids)[-200:], "last_prompt": last_prompt_h, "last_err": last_err_h},
         )
-
     _emit(target, args.event, format_recall_block(hits, header=header) if hits else "")
 
 

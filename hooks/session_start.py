@@ -55,72 +55,74 @@ def read_handoff(cwd: str) -> str:
     return ""
 
 
+def _index_is_fresh(store: Path, idx_file: Path) -> bool:
+    idx_mtime = idx_file.stat().st_mtime_ns
+    for layer in ("episodic", "buffer", "semantic"):
+        sub = store / "global" / layer
+        if sub.is_dir() and sub.stat().st_mtime_ns > idx_mtime:
+            return False
+    proj_root = store / "projects"
+    if not proj_root.is_dir():
+        return True
+    if proj_root.stat().st_mtime_ns > idx_mtime:
+        return False
+    for p in proj_root.iterdir():
+        if any((p / layer).is_dir() and (p / layer).stat().st_mtime_ns > idx_mtime for layer in ("episodic", "buffer", "semantic")):
+            return False
+    return True
+
+
+def _parse_index_line(line: str, cur_scope: str) -> dict | None:
+    if not line.startswith("- ["):
+        return None
+    parts = [p.strip() for p in line[2:].split("|")]
+    if len(parts) < 4 or "]" not in parts[0]:
+        return None
+    kind, title = parts[0][1:].split("]", 1)
+    mem_id = parts[1]
+    try:
+        strength = float(parts[2])
+    except ValueError:
+        return None
+    pk = None
+    if cur_scope == "project" and mem_id.startswith("project:"):
+        segs = mem_id.split(":", 2)
+        pk = segs[1] if len(segs) == 3 else None
+    return {
+        "id": mem_id,
+        "hippo_id": mem_id.split(":")[-1],
+        "scope": cur_scope or ("global" if mem_id.startswith("global:") else "project"),
+        "project_key": pk,
+        "kind": kind.strip(),
+        "title": title.strip(),
+        "body": "",
+        "file": parts[-1] if parts[-1].endswith(".md") else "",
+        "strength": strength,
+        "pinned": any(p == "pinned" for p in parts[3:]),
+    }
+
+
 def _load_from_index(store: Path) -> list[dict] | None:
     """Fast-paths SessionStart memory summary from pre-built INDEX.md when present and fresh."""
     idx_file = store / "INDEX.md"
     if not idx_file.is_file():
         return None
     try:
-        idx_mtime = idx_file.stat().st_mtime_ns
-        # Verify INDEX.md isn't older than global/projects layer dirs
-        for layer in ("episodic", "buffer", "semantic"):
-            sub = store / "global" / layer
-            if sub.is_dir() and sub.stat().st_mtime_ns > idx_mtime:
-                return None
-        proj_root = store / "projects"
-        if proj_root.is_dir():
-            if proj_root.stat().st_mtime_ns > idx_mtime:
-                return None
-            for p in proj_root.iterdir():
-                for layer in ("episodic", "buffer", "semantic"):
-                    ep = p / layer
-                    if ep.is_dir() and ep.stat().st_mtime_ns > idx_mtime:
-                        return None
+        if not _index_is_fresh(store, idx_file):
+            return None
         raw = idx_file.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-
     items: list[dict] = []
     cur_scope = ""
     for line in raw.splitlines():
         if line.startswith("## "):
-            hdr = line[3:].strip()
-            cur_scope = "global" if hdr == "Global" else "project"
+            cur_scope = "global" if line[3:].strip() == "Global" else "project"
             continue
-        if not line.startswith("- ["):
-            continue
-        parts = [p.strip() for p in line[2:].split("|")]
-        if len(parts) < 4:
-            continue
-        head = parts[0]
-        if "]" not in head:
-            continue
-        kind, title = head[1:].split("]", 1)
-        mem_id = parts[1]
-        try:
-            strength = float(parts[2])
-        except ValueError:
-            continue
-        pinned = any(p == "pinned" for p in parts[3:])
-        rel_file = parts[-1] if parts[-1].endswith(".md") else ""
-        hippo_id = mem_id.split(":")[-1]
-        pk = None
-        if cur_scope == "project" and mem_id.startswith("project:"):
-            segs = mem_id.split(":", 2)
-            pk = segs[1] if len(segs) == 3 else None
-        items.append({
-            "id": mem_id,
-            "hippo_id": hippo_id,
-            "scope": cur_scope or ("global" if mem_id.startswith("global:") else "project"),
-            "project_key": pk,
-            "kind": kind.strip(),
-            "title": title.strip(),
-            "body": "",
-            "file": rel_file,
-            "strength": strength,
-            "pinned": pinned,
-        })
-    return items if items else None
+        parsed = _parse_index_line(line, cur_scope)
+        if parsed is not None:
+            items.append(parsed)
+    return items or None
 
 
 def _entry_snippet(store: Path, item: dict, max_chars: int = 120) -> str:
@@ -194,67 +196,67 @@ def _parse_codex_toml_agent(path: Path) -> tuple[str, str]:
     return (name, desc)
 
 
-def discover_agents(is_agy: bool, target: str = "") -> list[tuple[str, str]]:
-    """Scans installed subagent files for the active runtime and returns sorted (name, description) pairs."""
-    eff = target or ("agy" if is_agy else "claude")
-    pattern = "*.md"
+def _resolve_agent_dirs(eff: str) -> tuple[list[Path], str]:
     if "AGENTIC_AGENTS_DIR" in os.environ:
         raw_dir = os.environ["AGENTIC_AGENTS_DIR"].strip()
-        dirs = [Path(raw_dir)] if raw_dir else []
-    else:
-        home = Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
-        if eff == "agy":
-            dirs = [home / ".gemini" / "config" / "agents"]
-            plugins_dir = home / ".gemini" / "config" / "plugins"
-            if plugins_dir.is_dir():
-                for p in sorted(plugins_dir.glob("*/agents")):
-                    if not p.is_dir():
-                        continue
-                    pj = p.parent / "plugin.json"
-                    if pj.is_file():
-                        try:
-                            pmeta = json.loads(strip_jsonc(pj.read_text(encoding="utf-8", errors="replace")))
-                            if isinstance(pmeta, dict) and pmeta.get("disabled") is True:
-                                continue
-                        except Exception:
-                            pass
-                    dirs.append(p)
-        elif eff == "codex":
-            dirs = [home / ".codex" / "agents"]
-            pattern = "*.toml"
-        elif eff == "copilot":
-            dirs = [home / ".copilot" / "agents"]
-            pattern = "*.agent.md"
-        elif eff == "cursor":
-            dirs = [home / ".cursor" / "agents"]
-        else:
-            dirs = [home / ".claude" / "agents"]
+        return ([Path(raw_dir)] if raw_dir else []), "*.md"
+    home = Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
+    if eff == "codex":
+        return [home / ".codex" / "agents"], "*.toml"
+    if eff == "copilot":
+        return [home / ".copilot" / "agents"], "*.agent.md"
+    if eff == "cursor":
+        return [home / ".cursor" / "agents"], "*.md"
+    if eff != "agy":
+        return [home / ".claude" / "agents"], "*.md"
+    dirs = [home / ".gemini" / "config" / "agents"]
+    plugins_dir = home / ".gemini" / "config" / "plugins"
+    if plugins_dir.is_dir():
+        for p in sorted(plugins_dir.glob("*/agents")):
+            pj = p.parent / "plugin.json"
+            if p.is_dir() and not _is_plugin_disabled(pj):
+                dirs.append(p)
+    return dirs, "*.md"
 
+
+def _is_plugin_disabled(plugin_json: Path) -> bool:
+    if not plugin_json.is_file():
+        return False
+    try:
+        pmeta = json.loads(strip_jsonc(plugin_json.read_text(encoding="utf-8", errors="replace")))
+        return isinstance(pmeta, dict) and pmeta.get("disabled") is True
+    except Exception:
+        return False
+
+
+def _read_agent_summary(fpath: Path, pattern: str) -> tuple[str, str] | None:
+    if pattern == "*.toml":
+        raw_name, raw_desc = _parse_codex_toml_agent(fpath)
+    else:
+        try:
+            fm, _ = split_frontmatter(fpath.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return None
+        raw_name, raw_desc = str(fm.get("name") or ""), str(fm.get("description") or "")
+    name, desc = " ".join(raw_name.split()), " ".join(raw_desc.split())
+    if not name or not desc or has_secret(name) or has_secret(desc):
+        return None
+    return (name, desc[:87].rstrip() + "..." if len(desc) > 90 else desc)
+
+
+def discover_agents(is_agy: bool, target: str = "") -> list[tuple[str, str]]:
+    """Scans installed subagent files for the active runtime and returns sorted (name, description) pairs."""
+    dirs, pattern = _resolve_agent_dirs(target or ("agy" if is_agy else "claude"))
     seen: set[str] = set()
     found: list[tuple[str, str]] = []
     for d in dirs:
         if not d.is_dir():
             continue
         for fpath in sorted(d.glob(pattern)):
-            if pattern == "*.toml":
-                raw_name, raw_desc = _parse_codex_toml_agent(fpath)
-            else:
-                try:
-                    fm, _ = split_frontmatter(fpath.read_text(encoding="utf-8", errors="replace"))
-                except OSError:
-                    continue
-                raw_name = str(fm.get("name") or "")
-                raw_desc = str(fm.get("description") or "")
-            name = " ".join(raw_name.split())
-            desc = " ".join(raw_desc.split())
-            if not name or not desc or name in seen:
-                continue
-            if has_secret(name) or has_secret(desc):
-                continue
-            if len(desc) > 90:
-                desc = desc[:87].rstrip() + "..."
-            seen.add(name)
-            found.append((name, desc))
+            summary = _read_agent_summary(fpath, pattern)
+            if summary and summary[0] not in seen:
+                seen.add(summary[0])
+                found.append(summary)
     found.sort(key=lambda pair: pair[0].lower())
     return found
 
