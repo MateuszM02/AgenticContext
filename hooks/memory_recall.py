@@ -2,10 +2,11 @@
 """Just-In-Time (JIT) memory recall hook for all 5 agents.
 
 - Prompt mode (`--event prompt`): attached to Antigravity PreInvocation and Claude/Codex/Copilot/Cursor
-  UserPromptSubmit / beforeSubmitPrompt / userPromptSubmitted. Injects at most 2 high-precision memories
-  (<=220 chars each), deduplicated per conversation, emitting 0 tokens on non-matching turns.
+  UserPromptSubmit / beforeSubmitPrompt / userPromptSubmitted. Injects 0..10 relevance-gated memories
+  (adaptive compact bodies, deduplicated per conversation; configurable via `AGENTIC_JIT_MAX_MEMORIES`
+  and `AGENTIC_JIT_MIN_SCORE`), emitting 0 tokens on non-matching turns.
 - Error mode (`--event error`): attached to PostToolUseFailure (and Antigravity PreInvocation invocationNum > 1
-  when the latest transcript tool step failed). Looks up at most 1 matching `pitfall` memory.
+  when the latest transcript tool step failed). Looks up up to 3 matching `pitfall` memories.
 Always fails open (exit 0) so recall never blocks work.
 """
 from __future__ import annotations
@@ -27,7 +28,14 @@ if str(HOOKS_DIR) not in sys.path:
 
 from _hook_io import atomic_write_json, is_temp_dir, read_stdin_json, state_path  # noqa: E402
 from agentic.memory.paths import resolve_store  # noqa: E402
-from agentic.memory.recall import format_recall_block, jit_recall, record_recall_hits  # noqa: E402
+from agentic.memory.recall import (  # noqa: E402
+    DEFAULT_ERROR_MIN_SCORE,
+    DEFAULT_JIT_LIMIT,
+    DEFAULT_MIN_SCORE,
+    format_recall_block,
+    jit_recall,
+    record_recall_hits,
+)
 
 _ERR_SIGNAL_RE = re.compile(
     r"(?:exited with code [1-9]|exit status [1-9]|Traceback \(most recent call last\)|"
@@ -156,6 +164,26 @@ def _emit(target: str, event: str, block: str) -> None:
         }))
 
 
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(lo, min(hi, int(raw)))
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float, lo: float, hi: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(lo, min(hi, float(raw)))
+    except ValueError:
+        return default
+
+
 def _resolve_recall_hits(
     store: Path,
     ev: dict,
@@ -166,11 +194,16 @@ def _resolve_recall_hits(
     last_prompt_h: str,
     last_err_h: str,
 ) -> tuple[list[dict], str, str, str, bool]:
+    max_mem = _env_int("AGENTIC_JIT_MAX_MEMORIES", DEFAULT_JIT_LIMIT, 1, DEFAULT_JIT_LIMIT)
+    min_score = _env_float("AGENTIC_JIT_MIN_SCORE", DEFAULT_MIN_SCORE, 1.0, 50.0)
+    err_limit = min(3, max_mem)
+    err_min = min(min_score, DEFAULT_ERROR_MIN_SCORE)
+
     if event == "error":
         err_text = _extract_error_text(ev)
         err_h = _short_hash(err_text)
         if err_text and err_h != last_err_h:
-            hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=1, max_body_chars=220)
+            hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=err_limit, min_score=err_min)
             return hits, "Known pitfall (JIT):", last_prompt_h, err_h, True
         return [], "Relevant memory (JIT):", last_prompt_h, last_err_h, False
 
@@ -179,13 +212,13 @@ def _resolve_recall_hits(
         return [], "", last_prompt_h, last_err_h, False
     prompt_h = _short_hash(prompt_text) if prompt_text else ""
     if prompt_text and prompt_h != last_prompt_h:
-        hits = jit_recall(store, prompt_text, cwd, exclude_ids=seen_ids, limit=2, max_body_chars=220)
+        hits = jit_recall(store, prompt_text, cwd, exclude_ids=seen_ids, limit=max_mem, min_score=min_score)
         return hits, "Relevant memory (JIT):", prompt_h, last_err_h, True
     if target == "agy" and int(ev.get("invocationNum") or 1) > 1:
         err_text = _extract_latest_transcript_error(str(ev.get("transcriptPath") or ""))
         err_h = _short_hash(err_text) if err_text else ""
         if err_text and err_h != last_err_h:
-            hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=1, max_body_chars=220)
+            hits = jit_recall(store, err_text, cwd, exclude_ids=seen_ids, kinds=("pitfall",), limit=err_limit, min_score=err_min)
             return hits, "Known pitfall (JIT):", last_prompt_h, err_h, True
     return [], "Relevant memory (JIT):", last_prompt_h, last_err_h, False
 

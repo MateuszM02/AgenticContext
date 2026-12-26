@@ -150,6 +150,63 @@ def test_memory_recall_and_tracking() -> None:
             assert run_hook("memory_recall.py", ev, t_env, args=("--target", tgt, "--event", "prompt")) == {}
 
         assert run_hook("memory_recall.py", {"conversationId": "c-miss", "lastUserInput": "Please fix the typo and commit and push", "cwd": str(tmp / "demo-repo")}, env, args=("--target", "agy", "--event", "prompt")) == {}
+        assert run_hook(
+            "memory_recall.py",
+            {
+                "conversationId": "c-noisy",
+                "lastUserInput": "Always review carefully, verify minimal static settings, apply clean naming examples, and check threshold relevance without nonsense",
+                "cwd": str(tmp / "demo-repo"),
+            },
+            env,
+            args=("--target", "agy", "--event", "prompt"),
+        ) == {}
+
+        # Dynamic 0..10 recall + strict cap at 10 + adaptive body truncation (<=100 chars when >=7 hits)
+        dyn_store = tmp / "dyn_store"
+        dyn_ep = dyn_store / "global" / "episodic"
+        dyn_ep.mkdir(parents=True)
+        long_body = ("pgvector ivfflat postgresql embeddings tuning detail " * 8).strip()
+        for idx in range(12):
+            (dyn_ep / f"mem_dyn{idx:05d}.md").write_text(
+                f"---\nid: mem_dyn{idx:05d}\ncreated: \"2026-12-20T00:00:00.000Z\"\nlast_retrieved: \"2026-12-20T00:00:00.000Z\"\n"
+                f"retrieval_count: 0\nstrength: 1\nhalf_life_days: 365\nlayer: episodic\ntags: [pattern]\npinned: false\n---\n\n"
+                f"pgvector ivfflat index note {idx}\n\n{long_body}\n",
+                encoding="utf-8",
+            )
+        for idx in range(20):
+            (dyn_ep / f"mem_bg{idx:05d}.md").write_text(
+                f"---\nid: mem_bg{idx:05d}\ncreated: \"2026-12-20T00:00:00.000Z\"\nlast_retrieved: \"2026-12-20T00:00:00.000Z\"\n"
+                f"retrieval_count: 0\nstrength: 1\nhalf_life_days: 365\nlayer: episodic\ntags: [fact]\npinned: false\n---\n\n"
+                f"background topic {idx}\n\nUnrelated corpus filler {idx} zebra mango quartz.\n",
+                encoding="utf-8",
+            )
+        # Stemming check: singular/plural of same non-rare word ("widget"/"widgets") alone must NOT pass multi-term gate
+        (dyn_ep / "mem_stem00001.md").write_text(
+            "---\nid: mem_stem00001\ncreated: \"2026-12-20T00:00:00.000Z\"\nlast_retrieved: \"2026-12-20T00:00:00.000Z\"\n"
+            "retrieval_count: 0\nstrength: 1\nhalf_life_days: 365\nlayer: episodic\ntags: [lesson]\npinned: false\n---\n\n"
+            "widget widgets\n\nCommon alpha beta widget note.\n",
+            encoding="utf-8",
+        )
+        for idx in range(5):
+            (dyn_ep / f"mem_wpad{idx:04d}.md").write_text(
+                f"---\nid: mem_wpad{idx:04d}\ncreated: \"2026-12-20T00:00:00.000Z\"\nlast_retrieved: \"2026-12-20T00:00:00.000Z\"\n"
+                f"retrieval_count: 0\nstrength: 1\nhalf_life_days: 365\nlayer: episodic\ntags: [lesson]\npinned: false\n---\n\n"
+                f"widget pad {idx}\n\nExtra widget filler {idx}.\n",
+                encoding="utf-8",
+            )
+        dyn_env = {**env, "APPFORGE_MEMORY_DIR": str(dyn_store), "AGENTIC_RECALL_DEDUP_FILE": str(tmp / "dedup-dyn.json")}
+        r_dyn = run_hook("memory_recall.py", {"conversationId": "c-dyn1", "lastUserInput": "pgvector ivfflat index tuning", "cwd": str(tmp)}, dyn_env, args=("--target", "agy", "--event", "prompt"))
+        dyn_msg = r_dyn["injectSteps"][0]["systemMessage"]["systemMessage"]
+        dyn_lines = [ln for ln in dyn_msg.splitlines() if ln.startswith("- [")]
+        assert len(dyn_lines) == 10, f"expected cap of 10, got {len(dyn_lines)}:\n{dyn_msg}"
+        assert all(len(ln.split("): ", 1)[1]) <= 100 for ln in dyn_lines), dyn_lines
+        r_cap = run_hook("memory_recall.py", {"conversationId": "c-dyn2", "lastUserInput": "pgvector ivfflat index tuning", "cwd": str(tmp)}, {**dyn_env, "AGENTIC_JIT_MAX_MEMORIES": "4"}, args=("--target", "agy", "--event", "prompt"))
+        cap_lines = [ln for ln in r_cap["injectSteps"][0]["systemMessage"]["systemMessage"].splitlines() if ln.startswith("- [")]
+        assert len(cap_lines) == 4, cap_lines
+        r_hi = run_hook("memory_recall.py", {"conversationId": "c-dyn3", "lastUserInput": "pgvector ivfflat index tuning", "cwd": str(tmp)}, {**dyn_env, "AGENTIC_JIT_MIN_SCORE": "50"}, args=("--target", "agy", "--event", "prompt"))
+        assert r_hi == {}, r_hi
+        r_stem = run_hook("memory_recall.py", {"conversationId": "c-stem", "lastUserInput": "widget widgets", "cwd": str(tmp)}, dyn_env, args=("--target", "agy", "--event", "prompt"))
+        assert r_stem == {}, f"plural/singular double-counted: {r_stem}"
         r_err = run_hook("memory_recall.py", {"session_id": "c-err", "error": "ddgs.exceptions.DNSError: wt-wt failed", "tool_input": {"command": "python3 search.py"}, "cwd": str(tmp / "demo-repo")}, env, args=("--target", "claude", "--event", "error"))
         assert "us-en" in json.dumps(r_err) and "Known pitfall" in json.dumps(r_err), r_err
 

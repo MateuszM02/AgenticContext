@@ -34,6 +34,20 @@ STOPWORDS = frozenset({
     "format", "clean", "cleanly", "json", "string", "dict", "value", "values", "function", "variable",
     "explain", "returns", "return", "button", "color", "background", "typo", "helper", "unused",
     "complexity", "output", "input", "result", "results", "data", "text", "name", "type", "mode",
+    # Generic prompt / meta words that dilute relevance on long requests
+    "always", "never", "every", "sometimes", "instead", "better", "worse", "figure", "level",
+    "limit", "limits", "measure", "example", "examples", "verify", "verified", "apply", "applied",
+    "setting", "settings", "request", "naming", "minimal", "shown", "showing", "certain", "above",
+    "below", "introduce", "relatively", "nonsense", "increase", "decrease", "couple", "cheap",
+    "really", "actually", "seems", "think", "means", "rather", "without", "because", "still",
+    "already", "currently", "default", "static", "dynamic", "amount", "number", "count", "small",
+    "large", "simple", "basic", "works", "readme", "edits", "changes", "checks", "threshold",
+    "relevance", "suboptimal", "yourself", "different", "several", "multiple", "general",
+    "specific", "exact", "exactly", "properly", "correctly", "enough", "possible", "needed",
+    "required", "following", "current", "existing", "recent", "latest", "review", "carefully",
+    "covered", "consistent", "regressions", "cases", "edge", "something", "anything", "nothing",
+    "everything", "however", "therefore", "though", "shouldnt", "those", "these", "know", "low",
+    "high",
     # Polish conversational / coding filler
     "czy", "jak", "nie", "tak", "ale", "oraz", "lub", "dla", "bez", "pod", "nad", "przy", "przez",
     "jest", "są", "być", "był", "była", "było", "może", "można", "zrób", "pokaż", "sprawdź", "dodaj",
@@ -41,8 +55,23 @@ STOPWORDS = frozenset({
     "już", "tylko", "też", "bardzo", "wszystko", "coś", "gdzie", "kiedy", "dlaczego", "ten", "tej", "tym",
 })
 
+DEFAULT_JIT_LIMIT = 10
+DEFAULT_MIN_SCORE = 8.2
+DEFAULT_ERROR_MIN_SCORE = 6.5
+DEFAULT_REL_RATIO = 0.45
+_REF_MAX_IDF = math.log((40 - 0.5) / 1.5 + 1.0)
+
 _TECH_TOKEN_RE = re.compile(r"[-_./\d]")
 _RAW_TOKEN_RE = re.compile(r"[A-Za-z0-9_./:-]+")
+
+
+def _stem(tok: str) -> str:
+    """Lightweight English plural stemmer so hook/hooks never double-count as distinct terms."""
+    if len(tok) >= 5 and tok.endswith("ies"):
+        return tok[:-3] + "y"
+    if len(tok) >= 5 and tok.endswith("s") and not tok.endswith(("ss", "us", "is")):
+        return tok[:-1]
+    return tok
 
 
 def matching_project_keys(store: Path, cwd: str) -> set[str]:
@@ -78,23 +107,25 @@ def matching_project_keys(store: Path, cwd: str) -> set[str]:
 
 
 def _meaningful_query_tokens(query: str) -> tuple[list[str], set[str]]:
-    """Extracts deduplicated non-stopword tokens and tracks which raw tokens look technical."""
+    """Extracts stem-deduplicated non-stopword tokens and tracks which raw tokens look technical."""
     raw_tech: set[str] = set()
     for raw in _RAW_TOKEN_RE.findall(query or ""):
         low = raw.lower().strip("._-:/")
         if len(low) >= 3 and _TECH_TOKEN_RE.search(low):
             for part in tokenize(low):
-                if part not in STOPWORDS:
+                st = _stem(part)
+                if part not in STOPWORDS and st not in STOPWORDS:
                     raw_tech.add(part)
-            if len(low) >= 3:
-                raw_tech.add(low)
+                    raw_tech.add(st)
+            raw_tech.add(low)
 
-    seen: set[str] = set()
+    seen_stems: set[str] = set()
     tokens: list[str] = []
     for tok in tokenize(query):
-        if len(tok) < 3 or tok in STOPWORDS or tok in seen:
+        st = _stem(tok)
+        if len(tok) < 3 or tok in STOPWORDS or st in STOPWORDS or st in seen_stems:
             continue
-        seen.add(tok)
+        seen_stems.add(st)
         tokens.append(tok)
     return tokens, raw_tech
 
@@ -126,9 +157,18 @@ def _load_filtered_candidates(
     ]
 
 
+def _adaptive_body_chars(count: int) -> int:
+    if count <= 3:
+        return 200
+    if count <= 6:
+        return 140
+    return 100
+
+
 def _score_candidate_bm25(
     it: dict,
-    doc: list[str],
+    doc_len: int,
+    tf: dict[str, int],
     tt_set: set[str],
     q_tokens: list[str],
     tech_tokens: set[str],
@@ -136,37 +176,41 @@ def _score_candidate_bm25(
     n_docs: int,
     avg_len: float,
     rare_cutoff: int,
+    idf_scale: float,
+    eff_min: float,
 ) -> float | None:
-    doc_len = len(doc)
-    tf: dict[str, int] = {}
-    for t in doc:
-        tf[t] = tf.get(t, 0) + 1
     bm25 = 0.0
-    matched_terms: list[str] = []
-    matched_title_terms: list[str] = []
-    for term in q_tokens:
-        f = tf.get(term, 0)
+    matched_stems: list[str] = []
+    matched_tt: list[str] = []
+    for tok in q_tokens:
+        st = _stem(tok)
+        f = tf.get(st, 0)
         if f == 0:
             continue
-        matched_terms.append(term)
-        if term in tt_set:
-            matched_title_terms.append(term)
-        df_t = df.get(term, 0)
+        df_t = df.get(st, 0)
         idf = math.log((n_docs - df_t + 0.5) / (df_t + 0.5) + 1)
         denom = f + BM25_K1 * (1 - BM25_B + BM25_B * (doc_len / avg_len))
-        bm25 += idf * ((f * (BM25_K1 + 1)) / denom)
-    if not matched_terms:
+        term_bm25 = idf * ((f * (BM25_K1 + 1)) / denom)
+        if st in tt_set:
+            matched_tt.append(st)
+            term_bm25 *= 1.35
+        matched_stems.append(st)
+        bm25 += term_bm25
+    if not matched_stems:
         return None
-    # Precision gate: require >=2 distinct hits OR 1 rare/technical term in title/tags.
-    idf_scale = min(1.0, math.log(n_docs + 1.5) / math.log(20.0))
-    strong_multi = len(matched_terms) >= 2 and bm25 >= 2.0 * idf_scale
-    strong_single = any(
-        t in tech_tokens or (len(t) >= 6 and df.get(t, 999) <= rare_cutoff)
-        for t in matched_title_terms
-    ) and bm25 >= 2.6 * idf_scale
-    if not (strong_multi or strong_single):
+    # Precision gate: multi-term hit (>=1 in title/tags or >=3 overall), or single tech/ultra-rare title/tag hit.
+    has_tech_tt = any(st in tech_tokens for st in matched_tt)
+    has_ultra_rare_tt = any(len(st) >= 6 and df.get(st, 999) <= min(2, rare_cutoff) for st in matched_tt)
+    qualifies = (
+        (len(matched_stems) >= 2 and (len(matched_tt) >= 1 or len(matched_stems) >= 3))
+        or (len(matched_stems) == 1 and (has_tech_tt or has_ultra_rare_tt))
+    )
+    if not qualifies:
         return None
-    return bm25 * (0.5 + 0.5 * it["strength"]) * (1.25 if it["scope"] == "project" else 1.0)
+    norm_score = (bm25 / idf_scale) * (0.5 + 0.5 * it["strength"]) * (1.2 if it["scope"] == "project" else 1.0)
+    if norm_score < eff_min:
+        return None
+    return norm_score
 
 
 def jit_recall(
@@ -176,11 +220,14 @@ def jit_recall(
     *,
     exclude_ids: set[str] | frozenset[str] | tuple[str, ...] = (),
     kinds: tuple[str, ...] | None = None,
-    limit: int = 2,
-    max_body_chars: int = 220,
+    limit: int = DEFAULT_JIT_LIMIT,
+    max_body_chars: int | None = None,
+    min_score: float = DEFAULT_MIN_SCORE,
+    rel_ratio: float = DEFAULT_REL_RATIO,
 ) -> list[dict]:
-    """Returns up to `limit` high-precision memory matches for `query`, or [] for 0-token silence."""
-    if not store.is_dir() or not (query or "").strip() or limit <= 0:
+    """Returns 0..`limit` (capped at 10) scale-invariant relevance-gated memory matches for `query`."""
+    eff_limit = max(0, min(int(limit), DEFAULT_JIT_LIMIT))
+    if not store.is_dir() or not (query or "").strip() or eff_limit <= 0:
         return []
     q_tokens, tech_tokens = _meaningful_query_tokens(query)
     if not q_tokens:
@@ -190,21 +237,41 @@ def jit_recall(
         return []
 
     docs = [tokenize(" ".join([it["title"], it["body"], *it["all_tags"]])) for it in candidates]
-    title_tag_sets = [set(tokenize(" ".join([it["title"], *it["all_tags"]]))) for it in candidates]
+    tt_docs = [tokenize(" ".join([it["title"], *it["all_tags"]])) for it in candidates]
     n_docs = len(docs)
     avg_len = max(1.0, sum(len(d) for d in docs) / n_docs) if n_docs else 1.0
     df: dict[str, int] = {}
-    for doc in docs:
-        for term in set(doc):
-            df[term] = df.get(term, 0) + 1
-    rare_cutoff = max(3, n_docs // 10)
+    doc_stem_tfs: list[dict[str, int]] = []
+    tt_stem_sets: list[set[str]] = []
+    for doc, ttd in zip(docs, tt_docs):
+        tf: dict[str, int] = {}
+        for t in doc:
+            st = _stem(t)
+            tf[st] = tf.get(st, 0) + 1
+        doc_stem_tfs.append(tf)
+        for st in tf:
+            df[st] = df.get(st, 0) + 1
+        tt_stem_sets.append({_stem(t) for t in ttd})
+
+    max_idf = math.log((max(1, n_docs) - 0.5) / 1.5 + 1.0)
+    idf_scale = max(0.05, max_idf / _REF_MAX_IDF)
+    rare_cutoff = max(2, n_docs // 15)
+    len_mult = 1.0 + max(0, len(q_tokens) - 8) * 0.05
+    eff_min = float(min_score) * len_mult
 
     scored: list[tuple[float, dict]] = []
-    for it, doc, tt_set in zip(candidates, docs, title_tag_sets):
-        val = _score_candidate_bm25(it, doc, tt_set, q_tokens, tech_tokens, df, n_docs, avg_len, rare_cutoff)
+    for it, doc, tf, tt_set in zip(candidates, docs, doc_stem_tfs, tt_stem_sets):
+        val = _score_candidate_bm25(
+            it, len(doc), tf, tt_set, q_tokens, tech_tokens, df, n_docs, avg_len, rare_cutoff, idf_scale, eff_min
+        )
         if val is not None:
             scored.append((val, it))
+    if not scored:
+        return []
     scored.sort(key=lambda x: (-x[0], -x[1]["strength"], x[1]["title"]))
+    floor = scored[0][0] * float(rel_ratio)
+    selected = [(s, it) for s, it in scored if s >= floor][:eff_limit]
+    body_cap = _adaptive_body_chars(len(selected)) if max_body_chars is None else max_body_chars
     return [
         {
             "id": it["id"],
@@ -212,11 +279,11 @@ def jit_recall(
             "scope": it["scope"],
             "kind": it["kind"],
             "title": it["title"],
-            "body": _truncate_body(it["body"], max_body_chars),
+            "body": _truncate_body(it["body"], body_cap),
             "strength": it["strength"],
             "score": round(score, 2),
         }
-        for score, it in scored[:limit]
+        for score, it in selected
     ]
 
 
