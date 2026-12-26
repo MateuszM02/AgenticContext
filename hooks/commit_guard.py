@@ -304,8 +304,8 @@ def _check_extra_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozen
                 dest.write_bytes(raw)
                 copied_py.append(str(dest))
             if copied_py:
-                has_cfg = any((repo / n).is_file() for n in ("pyproject.toml", "ruff.toml", ".ruff.toml"))
-                cfg_args = ["--config", str(repo / "pyproject.toml")] if (repo / "pyproject.toml").is_file() else (["--select", "E9,F"] if not has_cfg else [])
+                ruff_cfg = next((repo / n for n in ("pyproject.toml", "ruff.toml", ".ruff.toml") if (repo / n).is_file()), None)
+                cfg_args = ["--config", str(ruff_cfg)] if ruff_cfg is not None else ["--select", "E9,F"]
                 chk = subprocess.run([ruff_bin, "check", "--no-fix", "--no-cache", *cfg_args, *copied_py], capture_output=True, text=True, timeout=10)
                 if chk.returncode != 0:
                     err = (chk.stdout or chk.stderr).strip().splitlines()[:3]

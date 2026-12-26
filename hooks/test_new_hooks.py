@@ -544,12 +544,12 @@ def test_v150_hardening_and_hooks() -> None:
         assert r_toml.get("decision") == "deny" and "tomllib" in r_toml.get("reason", ""), r_toml
 
         (tmp / ".agentic-lint.json").write_text(
-            json.dumps({"rules": [{"glob": "*.ps1", "pattern": r"\?\?", "message": "PS 7-only operator"}]}),
+            json.dumps({"rules": [{"glob": "*/Scripts/*.PS1", "pattern": r"\?\?", "message": "PS 7-only operator"}]}),
             encoding="utf-8",
         )
         r_lint = _run_hook(
             "dispatch.py",
-            {"toolCall": {"name": "write_file", "args": {"Path": str(tmp / "demo.ps1"), "Content": "$a = $b ?? $c\n"}}},
+            {"toolCall": {"name": "write_file", "args": {"Path": str(tmp / "Scripts" / "demo.ps1"), "Content": "$a = $b ?? $c\n"}}},
             env,
             args=("--target", "agy", "--event", "pre"),
         )

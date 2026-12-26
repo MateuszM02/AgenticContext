@@ -131,7 +131,13 @@ def _check_write_hygiene(ti: dict, cwd: str) -> str | None:
             return f"hardcoded user home path in {base}; use Path.home()/os.path.expanduser (or set AGENTIC_ALLOW_HOME_PATHS=1)."
 
     if os.environ.get("AGENTIC_ALLOW_PY310") != "1" and ext == ".py":
-        is_py39_dir = "/agenticcontext/scripts/" in p_low or ("/agenticcontext/.rulesync/skills/" in p_low and "/scripts/" in p_low)
+        repo_low = norm(str(REPO)).lower().rstrip("/")
+        is_py39_dir = (
+            "/agenticcontext/scripts/" in p_low
+            or ("/agenticcontext/.rulesync/skills/" in p_low and "/scripts/" in p_low)
+            or p_low.startswith(f"{repo_low}/scripts/")
+            or (p_low.startswith(f"{repo_low}/.rulesync/skills/") and "/scripts/" in p_low)
+        )
         if is_py39_dir:
             if _PY310_TOMLLIB_RE.search(text) and "try:" not in text:
                 return f"unguarded `import tomllib` in Python 3.9-compatible {base}; guard with try/except (or set AGENTIC_ALLOW_PY310=1)."
@@ -149,7 +155,7 @@ def _check_write_hygiene(ti: dict, cwd: str) -> str | None:
                         continue
                     glob_pat = str(rule.get("glob") or "*")
                     pat = str(rule.get("pattern") or "")
-                    if pat and (fnmatch.fnmatch(base, glob_pat.lower()) or fnmatch.fnmatch(p, glob_pat.lower())):
+                    if pat and (fnmatch.fnmatch(base, glob_pat.lower()) or fnmatch.fnmatch(p_low, glob_pat.lower())):
                         if re.search(pat, text):
                             msg = str(rule.get("message") or f"matched repo lint rule {pat!r}")
                             return f"{base}: {msg}"
