@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0
+- Added expert `readme-craft` skill (`.rulesync/skills/readme-craft/`) synthesized from MIT upstream standards (`oil-oil/beautify-github-readme`, `RichardLitt/standard-readme`, `github/awesome-copilot`), with archetype blueprints, anti-slop prose rules, and deterministic pure-stdlib `scripts/audit_readme.py` (links, GitHub `#anchor` slugs, SVG XML/`viewBox`/`<title>`/unsafe tags, `alt` text, leaked home paths, placeholders, buzzwords, emoji density, and long-README TOC checks).
+- Split oversized production modules and lowered peak cyclomatic complexity: `agentic/installer/hooks_sync.py` (from `config.py`), `agentic/ai_text_patterns.py` (from `ai_text.py`), `agentic/cli_commands.py` (from `scripts/agentic_cli.py`), `agentic/doctor_checks.py` (from `scripts/doctor.py`), and `hooks/_dispatch_guards.py` (from `hooks/dispatch.py`), plus decomposed `install.py`, `hooks/session_end.py`, `agentic/memory/recall.py`, `hooks/memory_recall.py`, `hooks/commit_guard.py`, `agentic/installer/uninstall.py`, `hooks/verify_stop.py`, `hooks/session_start.py`, `hooks/hook_adapter.py`, and `audit_layout.py`.
+- Split oversized editable test suites (`hooks/_test_guard_hooks.py` + `hooks/_test_lifecycle_hooks.py`, `scripts/_test_modular_core.py` + `scripts/_test_modular_cli.py`, `scripts/_test_ecosystem_roundtrip.py`), decomposed `scripts/test_ai_text.py:main`, removed 3 pre-existing unused imports in `test_modular.py`, and added `test_readme_craft_audit()`.
+- Upgraded `README.md` using `readme-craft`: added Quick Commands table, Table of Contents with verified anchors, `<details>` disclosure for the full hook list, accurate v1.6.0 module/skill/subagent layout, and removed the stale `hippo-memory` dependency row.
+
 ## 1.5.1
 - Merged `cross-os-installer-auditor` and `powershell-compat-auditor` into `.rulesync/subagents/cross-os-auditor.md` (read-only `haiku`/`flash` with shell access for `.sh`/`.ps1` parity, 3-shell completions, and live `pwsh` AST/PS 5.1 checks).
 - Folded unique stack checks from `.rulesync/skills/security-triage/` (`--` separator, `302` SSRF redirect hops, PowerShell `& $exe @args`, ZipSlip `GetFullPath` + trailing separator, Trivy offline caveat, license/history checks) into `.rulesync/subagents/security-auditor.md` and removed the duplicate `security-triage` skill.
