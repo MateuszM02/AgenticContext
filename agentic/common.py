@@ -20,6 +20,8 @@ ENV_KEYS = ("AGENTIC_CONTEXT_DIR", "CLAUDE_GLOBAL_DIR", "APPFORGE_MEMORY_DIR")
 TOOL_NAMES = ("rtk", "trivy", "opengrep", "mcpls", "codebase-memory-mcp")
 LAUNCHER_NAMES = (*SERVERS.keys(), "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect", "web-research")
 MANAGED_MCP_NAMES = ("agensi", "mcpls", "context7", "chrome-devtools")
+RETIRED_SKILLS = ("security-triage",)
+RETIRED_AGENTS = ("cross-os-installer-auditor.md", "powershell-compat-auditor.md")
 MANAGED_HOOK_MARKERS = (
     "pretool.py",
     "dispatch.py",

@@ -14,6 +14,8 @@ from agentic import REPO
 from agentic.common import (
     MANAGED_HOOK_MARKERS,
     MANAGED_MCP_NAMES,
+    RETIRED_AGENTS,
+    RETIRED_SKILLS,
     STATUSLINE_MARKERS,
     deep_merge,
     mcp_servers_of,
@@ -426,6 +428,36 @@ def rulesync_generate(home: Path) -> None:
         _merge_codex_user_toml(codex_toml, prev_codex_user_mcps)
     ensure_mcpls_config(home, bin_dir)
     sync_cross_agent_mcps(home, bin_dir)
+    clean_retired_customizations(home)
+
+
+def clean_retired_customizations(home: Path) -> None:
+    """Removes retired AgenticContext skills and subagents across all 5 agent dirs (rulesync uses delete=false)."""
+    for root in (
+        home / ".claude" / "skills",
+        home / ".gemini" / "config" / "skills",
+        home / ".gemini" / "antigravity-cli" / "skills",
+        home / ".agents" / "skills",
+        home / ".copilot" / "skills",
+        home / ".cursor" / "skills",
+    ):
+        for name in RETIRED_SKILLS:
+            shutil.rmtree(root / name, ignore_errors=True)
+    for root in (
+        home / ".claude" / "agents",
+        home / ".gemini" / "config" / "agents",
+        home / ".copilot" / "agents",
+        home / ".cursor" / "agents",
+    ):
+        for name in RETIRED_AGENTS:
+            for cand in (root / name, root / name.replace(".md", ".agent.md")):
+                if cand.is_file() or cand.is_symlink():
+                    cand.unlink()
+    codex_agents = home / ".codex" / "agents"
+    for name in RETIRED_AGENTS:
+        cand = codex_agents / name.replace(".md", ".toml")
+        if cand.is_file() or cand.is_symlink():
+            cand.unlink()
 
 
 def stage_antigravity_plugin(home: Path) -> Path:

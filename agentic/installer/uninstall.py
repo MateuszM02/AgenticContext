@@ -25,7 +25,7 @@ from agentic.common import (
     write_json,
 )
 from agentic.installer.cli_meta import clean_completions
-from agentic.installer.config import managed_permission_denies
+from agentic.installer.config import clean_retired_customizations, managed_permission_denies
 from agentic.installer.ecosystem import strip_codex_mcp_block
 
 
@@ -213,6 +213,7 @@ def clean_rules_and_skills(home: Path) -> None:
             gem_ignore.unlink()
             remove_if_empty(gem_ignore.parent)
 
+    clean_retired_customizations(home)
     skill_names = [p.name for p in (REPO / ".rulesync" / "skills").iterdir() if p.is_dir()]
     for root in (
         home / ".claude" / "skills",

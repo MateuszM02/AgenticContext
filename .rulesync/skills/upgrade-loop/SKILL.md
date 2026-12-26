@@ -20,7 +20,7 @@ Always run **Phase 1** first and pause for explicit user approval (selected wave
 2. **Parallel read-only subagents:**
    - `repo-optimizer`: ranked audit across code clarity, module structure, algorithmic Big-O complexity, LLM token usage & latency, and security.
    - `fast-explorer`: module inventory, import graph, largest functions, and lazy/circular imports.
-   - `cross-os-installer-auditor`: only if the repo ships `.sh`/`.ps1` installers or shell completions.
+   - `cross-os-auditor`: only if the repo ships `.sh`/`.ps1` installers, PowerShell libs, or shell completions.
 3. **Spot-check directly:** Open the exact lines cited for every P0/P1 finding before proposing it so no stale or unverified claim enters the plan.
 4. **Present 4 ranked atomic waves** (see `references/wave-playbook.md`) and pause to ask the user:
    - Which waves to execute (or all 4)

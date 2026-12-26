@@ -5,7 +5,7 @@
    - Use `mcpls` (diagnostics/references) or `cbm` (`customization://cbm`) to map callers and change blast radius before moving code.
 2. **Tri-Axis Audit:**
    - Delegate to `repo-optimizer` to produce a ranked table covering **time**, **tokens**, and **security**.
-   - Delegate to `cross-os-installer-auditor` if the repo ships `.sh`/`.ps1` installers or shell completions.
+   - Delegate to `cross-os-auditor` if the repo ships `.sh`/`.ps1` installers, PowerShell libs, or shell completions.
 3. **Plan Atomic Changes:**
    - Keep one logical refactor per commit. Never mix structural moves with behavioral changes.
    - Avoid splitting files under ~400–500 LOC unless cohesion clearly improves.

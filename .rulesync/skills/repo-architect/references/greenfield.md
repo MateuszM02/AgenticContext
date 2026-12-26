@@ -16,4 +16,4 @@
    - Keep `AGENTS.md` (or `CLAUDE.md`/`GEMINI.md`) concise with the exact offline verify command, version-bump rule (if applicable), and protected files.
 5. **Verification Gate:**
    - Add offline deterministic regression tests (`tests/`) with zero network or paid LLM calls.
-   - Run `scripts/audit_layout.py .`, the project test command, `security-scan .`, and `cross-os-installer-auditor` (if installers exist) plus `adversarial-verifier`.
+   - Run `scripts/audit_layout.py .`, the project test command, `security-scan .`, and `cross-os-auditor` (if installers exist) plus `adversarial-verifier`.

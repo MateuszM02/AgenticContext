@@ -196,9 +196,45 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             encoding="utf-8",
         )
 
+        # Seed stale retired skill/agents to verify rulesync delete=false cleanup
+        for stale_dir in (
+            home / ".claude" / "skills" / "security-triage",
+            home / ".agents" / "skills" / "security-triage",
+            home / ".copilot" / "skills" / "security-triage",
+            home / ".cursor" / "skills" / "security-triage",
+            home / ".gemini" / "config" / "skills" / "security-triage",
+        ):
+            stale_dir.mkdir(parents=True, exist_ok=True)
+            (stale_dir / "SKILL.md").write_text("stale\n", encoding="utf-8")
+        for stale_file in (
+            home / ".claude" / "agents" / "cross-os-installer-auditor.md",
+            home / ".claude" / "agents" / "powershell-compat-auditor.md",
+            home / ".codex" / "agents" / "powershell-compat-auditor.toml",
+            home / ".copilot" / "agents" / "cross-os-installer-auditor.agent.md",
+            home / ".cursor" / "agents" / "powershell-compat-auditor.md",
+            home / ".gemini" / "config" / "agents" / "cross-os-installer-auditor.md",
+        ):
+            stale_file.parent.mkdir(parents=True, exist_ok=True)
+            stale_file.write_text("stale\n", encoding="utf-8")
+
         # Install --home
         ri = subprocess.run([sys.executable, "-I", str(REPO / "install.py"), "--home", str(home)], cwd=REPO, capture_output=True, text=True)
         assert ri.returncode == 0, f"install failed:\n{ri.stdout}\n{ri.stderr}"
+
+        for gone in (
+            home / ".claude" / "skills" / "security-triage",
+            home / ".agents" / "skills" / "security-triage",
+            home / ".copilot" / "skills" / "security-triage",
+            home / ".cursor" / "skills" / "security-triage",
+            home / ".gemini" / "config" / "skills" / "security-triage",
+            home / ".claude" / "agents" / "cross-os-installer-auditor.md",
+            home / ".claude" / "agents" / "powershell-compat-auditor.md",
+            home / ".codex" / "agents" / "powershell-compat-auditor.toml",
+            home / ".copilot" / "agents" / "cross-os-installer-auditor.agent.md",
+            home / ".cursor" / "agents" / "powershell-compat-auditor.md",
+            home / ".gemini" / "config" / "agents" / "cross-os-installer-auditor.md",
+        ):
+            assert not gone.exists(), f"retired customization was not cleaned: {gone}"
 
         # Verify MCP separation per agent
         agy_m = json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
@@ -245,7 +281,11 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             home / ".agents" / "skills" / "frontend-design" / "references" / "craft-and-anti-slop.md",
             home / ".cursor" / "skills" / "frontend-design" / "references" / "hardening-and-a11y.md",
             home / ".agents" / "skills" / "cross-os-cli-kit" / "references" / "installers-and-completions.md",
-            home / ".copilot" / "skills" / "security-triage" / "references" / "exploit-checks.md",
+            home / ".claude" / "agents" / "cross-os-auditor.md",
+            home / ".gemini" / "config" / "agents" / "cross-os-auditor.md",
+            home / ".codex" / "agents" / "cross-os-auditor.toml",
+            home / ".copilot" / "agents" / "cross-os-auditor.agent.md",
+            home / ".cursor" / "agents" / "cross-os-auditor.md",
         ):
             assert p.is_file(), f"missing generated file: {p}"
 
