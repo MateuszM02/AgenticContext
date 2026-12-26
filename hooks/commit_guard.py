@@ -71,8 +71,8 @@ def _git_cwd(part: str, default_cwd: str) -> Path:
     return p if p.is_absolute() else (Path(default_cwd) / p)
 
 
-def _read_staged_or_wt(repo: Path, rel: str, staged: set[str]) -> bytes | None:
-    if rel in staged:
+def _read_staged_or_wt(repo: Path, rel: str, staged: set[str], prefer_wt: set[str] = frozenset()) -> bytes | None:
+    if rel in staged and rel not in prefer_wt:
         r = _git(repo, "show", f":{rel}", text=False)
         if r.returncode == 0:
             return r.stdout
@@ -109,7 +109,7 @@ def _parse_version(rel: str, raw: bytes) -> str | None:
     return None
 
 
-def _discover_manifests(repo: Path, staged: set[str]) -> dict[str, str]:
+def _discover_manifests(repo: Path, staged: set[str], prefer_wt: set[str] = frozenset()) -> dict[str, str]:
     candidates = ["VERSION", "package.json", *_PLUGIN_MANIFESTS, "pyproject.toml", "Cargo.toml"]
     src_dir = repo / "src"
     if src_dir.is_dir():
@@ -119,7 +119,7 @@ def _discover_manifests(repo: Path, staged: set[str]) -> dict[str, str]:
     for rel in candidates:
         if rel not in staged and not (repo / rel).is_file():
             continue
-        raw = _read_staged_or_wt(repo, rel, staged)
+        raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
         if raw is not None:
             ver = _parse_version(rel, raw)
             if ver:
@@ -155,10 +155,10 @@ def _version_rule_active(repo: Path) -> bool:
     return False
 
 
-def _check_versions(repo: Path, staged: set[str]) -> str | None:
+def _check_versions(repo: Path, staged: set[str], prefer_wt: set[str] = frozenset()) -> str | None:
     if os.environ.get("AGENTIC_SKIP_VERSION_GATE") == "1":
         return None
-    versions = _discover_manifests(repo, staged)
+    versions = _discover_manifests(repo, staged, prefer_wt)
     if not versions:
         return None
 
@@ -179,7 +179,7 @@ def _check_versions(repo: Path, staged: set[str]) -> str | None:
                 return f"manifest versions out of sync ({summary}). Align them before committing."
 
     if "VERSION" in staged and "VERSION" in versions:
-        cl_raw = _read_staged_or_wt(repo, "CHANGELOG.md", staged)
+        cl_raw = _read_staged_or_wt(repo, "CHANGELOG.md", staged, prefer_wt)
         if cl_raw is not None:
             cl_txt = cl_raw.decode("utf-8", errors="replace")
             ver = versions["VERSION"]
@@ -199,7 +199,7 @@ def _check_versions(repo: Path, staged: set[str]) -> str | None:
     return None
 
 
-def _check_shell_lint(repo: Path, staged: set[str]) -> str | None:
+def _check_shell_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozenset()) -> str | None:
     if os.environ.get("AGENTIC_SKIP_SHELL_LINT") == "1":
         return None
     targets = sorted(
@@ -216,10 +216,9 @@ def _check_shell_lint(repo: Path, staged: set[str]) -> str | None:
     pwsh_bin = shutil.which("pwsh")
 
     for rel in targets:
-        r = _git(repo, "show", f":{rel}", text=False)
-        if r.returncode != 0:
+        raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
+        if raw is None:
             continue
-        raw = r.stdout
         ext = Path(rel).suffix.lower()
         is_zsh_comp = rel.startswith("completions/") and raw.startswith(b"#compdef")
         is_unix_sh = ext in (".sh", ".bash", ".zsh") or is_zsh_comp or (
@@ -279,7 +278,7 @@ def _check_shell_lint(repo: Path, staged: set[str]) -> str | None:
     return None
 
 
-def _check_extra_lint(repo: Path, staged: set[str]) -> str | None:
+def _check_extra_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozenset()) -> str | None:
     if os.environ.get("AGENTIC_SKIP_EXTRA_LINT") == "1" or os.environ.get("AGENTIC_SKIP_SHELL_LINT") == "1":
         return None
     py_targets = sorted(f for f in staged if Path(f).suffix.lower() == ".py")
@@ -297,7 +296,7 @@ def _check_extra_lint(repo: Path, staged: set[str]) -> str | None:
         if ruff_bin:
             copied_py: list[str] = []
             for rel in py_targets:
-                raw = _read_staged_or_wt(repo, rel, staged)
+                raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
                 if raw is None:
                     continue
                 dest = tmp_root / rel
@@ -313,7 +312,7 @@ def _check_extra_lint(repo: Path, staged: set[str]) -> str | None:
         if actionlint_bin:
             copied_wf: list[str] = []
             for rel in wf_targets:
-                raw = _read_staged_or_wt(repo, rel, staged)
+                raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
                 if raw is None:
                     continue
                 dest = tmp_root / rel
@@ -386,12 +385,14 @@ def check_payload(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
         if st.returncode != 0:
             continue
         staged = {ln.strip().replace("\\", "/") for ln in st.stdout.splitlines() if ln.strip()}
+        prefer_wt: set[str] = set()
         if root_key in pending_add_roots:
-            staged |= _dirty_files(root)
+            prefer_wt = _dirty_files(root)
+            staged |= prefer_wt
         if not staged:
             continue
         for check in (_check_versions, _check_shell_lint, _check_extra_lint):
-            err = check(root, staged)
+            err = check(root, staged, prefer_wt)
             if err:
                 return ("deny", err)
     return None

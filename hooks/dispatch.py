@@ -121,7 +121,8 @@ def _check_write_hygiene(ti: dict, cwd: str) -> str | None:
     if not raw_p or not text:
         return None
     p = norm(raw_p, cwd)
-    base = os.path.basename(p).lower()
+    p_low = p.lower()
+    base = os.path.basename(p_low)
     ext = os.path.splitext(base)[1]
     is_test = base.startswith(("test_", "verify_")) or base.endswith("_test.py")
 
@@ -130,7 +131,7 @@ def _check_write_hygiene(ti: dict, cwd: str) -> str | None:
             return f"hardcoded user home path in {base}; use Path.home()/os.path.expanduser (or set AGENTIC_ALLOW_HOME_PATHS=1)."
 
     if os.environ.get("AGENTIC_ALLOW_PY310") != "1" and ext == ".py":
-        is_py39_dir = "/agenticcontext/scripts/" in p or ("/agenticcontext/.rulesync/skills/" in p and "/scripts/" in p)
+        is_py39_dir = "/agenticcontext/scripts/" in p_low or ("/agenticcontext/.rulesync/skills/" in p_low and "/scripts/" in p_low)
         if is_py39_dir:
             if _PY310_TOMLLIB_RE.search(text) and "try:" not in text:
                 return f"unguarded `import tomllib` in Python 3.9-compatible {base}; guard with try/except (or set AGENTIC_ALLOW_PY310=1)."

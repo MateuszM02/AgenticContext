@@ -369,7 +369,10 @@ def check_env_and_tools() -> dict:
         core_missing.append("node")
     if not (shutil.which("python3") or shutil.which("python")):
         core_missing.append("python")
-    opt = ("gh", "rtk", "trivy", "opengrep", "claude", "agy")
+    opt = (
+        "gh", "rtk", "trivy", "opengrep", "claude", "agy",
+        "ruff", "sqlite-utils", "sg", "mcp2cli", "actionlint", "hurl", "agent-browser",
+    )
     present = [t for t in opt if shutil.which(t)]
     if core_missing:
         return {"name": "env_and_tools", "status": "warn", "detail": f"missing core tools: {', '.join(core_missing)}"}

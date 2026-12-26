@@ -128,28 +128,35 @@ def ensure_web_research(home: Path, bin_dir: Path) -> str | None:
 
 
 def ensure_optional_clis() -> list[str]:
-    """Installs fast-anything and skillspector CLIs if missing (graceful when offline)."""
+    """Installs permissive optional CLIs if missing (graceful and offline-safe, 60s timeout each)."""
     installed: list[str] = []
-    if not shutil.which("fast-anything") and shutil.which("npm"):
-        r = subprocess.run(["npm", "install", "-g", "@el4cteo/fast-anything"], check=False, capture_output=True, text=True)
-        if r.returncode == 0:
-            installed.append("fast-anything")
-            print("installed fast-anything globally via npm")
-        else:
-            print("note: could not install fast-anything via npm (offline or permissions)")
 
-    if not shutil.which("skillspector") and shutil.which("uv"):
-        r = subprocess.run(
-            ["uv", "tool", "install", "git+https://github.com/NVIDIA/skillspector.git"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if r.returncode == 0:
-            installed.append("skillspector")
-            print("installed skillspector via uv tool install")
-        else:
-            print("note: could not install skillspector via uv (offline or build error)")
+    def _try_install(label: str, bin_name: str, cmd: list[str]) -> None:
+        if shutil.which(bin_name) or not shutil.which(cmd[0]):
+            return
+        try:
+            r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=60)
+            if r.returncode == 0:
+                installed.append(label)
+                print(f"installed optional CLI: {label}")
+            else:
+                print(f"note: could not install {label} (offline or permissions)")
+        except (OSError, subprocess.TimeoutExpired):
+            print(f"note: timed out or failed installing {label}")
+
+    _try_install("fast-anything", "fast-anything", ["npm", "install", "-g", "@el4cteo/fast-anything"])
+    _try_install("agent-browser", "agent-browser", ["npm", "install", "-g", "agent-browser"])
+    _try_install("skillspector", "skillspector", ["uv", "tool", "install", "git+https://github.com/NVIDIA/skillspector.git"])
+    for pkg, bin_name in (
+        ("ruff", "ruff"),
+        ("sqlite-utils", "sqlite-utils"),
+        ("ast-grep-cli", "sg"),
+        ("mcp2cli", "mcp2cli"),
+    ):
+        _try_install(pkg, bin_name, ["uv", "tool", "install", pkg])
+    if shutil.which("brew"):
+        for formula in ("actionlint", "hurl"):
+            _try_install(formula, formula, ["brew", "install", formula])
     return installed
 
 

@@ -19,6 +19,13 @@ _TOOL_CATALOG = {
     "chrome-devtools": {"kind": "mcp", "role": "Browser/DOM/LCP debugging", "est_tokens": 700, "bin": None},
     "web-research": {"kind": "cli", "role": "Keyless search + trafilatura text", "est_tokens": 0, "bin": "web-research"},
     "skillspector": {"kind": "cli", "role": "Skill security auditor", "est_tokens": 0, "bin": "skillspector"},
+    "ruff": {"kind": "cli", "role": "Fast Python linter/formatter", "est_tokens": 0, "bin": "ruff"},
+    "sqlite-utils": {"kind": "cli", "role": "SQLite inspection & query CLI", "est_tokens": 0, "bin": "sqlite-utils"},
+    "sg": {"kind": "cli", "role": "ast-grep structural code search", "est_tokens": 0, "bin": "sg"},
+    "mcp2cli": {"kind": "cli", "role": "On-demand MCP/OpenAPI CLI bridge", "est_tokens": 0, "bin": "mcp2cli"},
+    "actionlint": {"kind": "cli", "role": "GitHub Actions workflow linter", "est_tokens": 0, "bin": "actionlint"},
+    "hurl": {"kind": "cli", "role": "Plain-text HTTP test runner", "est_tokens": 0, "bin": "hurl"},
+    "agent-browser": {"kind": "cli", "role": "Token-light headless browser CLI", "est_tokens": 0, "bin": "agent-browser"},
 }
 
 _MCP_FILES = {

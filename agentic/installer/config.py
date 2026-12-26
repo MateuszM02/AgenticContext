@@ -523,7 +523,26 @@ def merge_claude_settings(home: Path, memory_dir: Path | None = None) -> list[st
         or any(m in cur_cmd for m in STATUSLINE_MARKERS)
     ):
         extra["statusLine"] = {"type": "command", "command": statusline_command()}
-    write_json(path, deep_merge(current, extra))
+    merged = deep_merge(current, extra)
+    hooks = merged.get("hooks") if isinstance(merged.get("hooks"), dict) else {}
+    if not isinstance(merged.get("hooks"), dict):
+        merged["hooks"] = hooks
+    wt_cmd = hook_command("worktree_setup.py", "{}")
+    tc_cmd = hook_command("verify_stop.py", "{}", extra_args=("--format", "claude"))
+    for ev_name, marker, handler in (
+        ("WorktreeCreate", "worktree_setup.py", {"hooks": [{"type": "command", "command": wt_cmd, "timeout": 10}]}),
+        ("TaskCompleted", "verify_stop.py", {"hooks": [{"type": "command", "command": tc_cmd, "timeout": 60}]}),
+    ):
+        entries = hooks.get(ev_name) if isinstance(hooks.get(ev_name), list) else []
+        kept = [
+            e for e in entries
+            if not (
+                isinstance(e, dict)
+                and any(marker in str(h.get("command") or "") for h in (e.get("hooks") or []) if isinstance(h, dict))
+            )
+        ]
+        hooks[ev_name] = [*kept, handler]
+    write_json(path, merged)
     return [p for p, on in extra.get("enabledPlugins", {}).items() if on]
 
 

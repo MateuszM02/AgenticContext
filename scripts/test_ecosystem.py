@@ -398,6 +398,23 @@ def test_wave_regressions_and_features() -> None:
         assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
         assert subprocess.run(["bash", "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
 
+        # 12. cross-os-cli-kit parity checker passes on AgenticContext
+        chk = subprocess.run(
+            [sys.executable, "-I", str(REPO / ".rulesync" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert chk.returncode == 0, f"{chk.stdout}\n{chk.stderr}"
+
+        # 13. budget.py scans Codex ~/.agents/skills and reports new CLIs in tools_mgr
+        cx_skill = home / ".agents" / "skills" / "demo-skill" / "SKILL.md"
+        cx_skill.parent.mkdir(parents=True)
+        cx_skill.write_text("---\nname: demo-skill\ndescription: Demo Codex skill.\n---\n", encoding="utf-8")
+        rep2 = budget.compute_budget(home, repo=REPO, run_bench=False)
+        assert rep2["agents"]["codex"]["skills_count"] == 1, rep2["agents"]["codex"]
+        tool_names = {t["name"] for t in tools_mgr.list_tools(home)}
+        for cli_name in ("ruff", "sqlite-utils", "sg", "mcp2cli", "actionlint", "hurl", "agent-browser"):
+            assert cli_name in tool_names, f"missing CLI {cli_name} in tools_mgr"
+
 
 if __name__ == "__main__":
     test_hook_adapter()

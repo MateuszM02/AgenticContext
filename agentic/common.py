@@ -32,6 +32,7 @@ MANAGED_HOOK_MARKERS = (
     "session_end.py",
     "verify_stop.py",
     "drift_notify.py",
+    "worktree_setup.py",
     "hook_adapter.py",
     "rtk hook claude",
 )

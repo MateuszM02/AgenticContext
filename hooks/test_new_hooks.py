@@ -519,6 +519,167 @@ def test_memory_recall_and_tracking() -> None:
             assert (rs.get("decision") == "continue") is expect_prompt, (fname, rs)
 
 
+def test_v150_hardening_and_hooks() -> None:
+    import shutil
+
+    env = dict(os.environ, AGENTIC_DRIFT_TTL_S="0")
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        # 1. dispatch.py write hygiene: hardcoded home path, unguarded tomllib, .agentic-lint.json
+        r_home = _run_hook(
+            "dispatch.py",
+            {"toolCall": {"name": "write_file", "args": {"Path": str(tmp / "app.py"), "Content": 'p = "/Users/alice/foo"\n'}}},
+            env,
+            args=("--target", "agy", "--event", "pre"),
+        )
+        assert r_home.get("decision") == "deny" and "hardcoded user home" in r_home.get("reason", ""), r_home
+
+        py39_target = str(HERE.parent / "scripts" / "_tmp_hygiene_probe.py")
+        r_toml = _run_hook(
+            "dispatch.py",
+            {"toolCall": {"name": "write_file", "args": {"Path": py39_target, "Content": "import tomllib\n"}}},
+            env,
+            args=("--target", "agy", "--event", "pre"),
+        )
+        assert r_toml.get("decision") == "deny" and "tomllib" in r_toml.get("reason", ""), r_toml
+
+        (tmp / ".agentic-lint.json").write_text(
+            json.dumps({"rules": [{"glob": "*.ps1", "pattern": r"\?\?", "message": "PS 7-only operator"}]}),
+            encoding="utf-8",
+        )
+        r_lint = _run_hook(
+            "dispatch.py",
+            {"toolCall": {"name": "write_file", "args": {"Path": str(tmp / "demo.ps1"), "Content": "$a = $b ?? $c\n"}}},
+            env,
+            args=("--target", "agy", "--event", "pre"),
+        )
+        assert r_lint.get("decision") == "deny" and "PS 7-only" in r_lint.get("reason", ""), r_lint
+
+        # 2. Live backup321 personal-data-dir guard (blocks personal data, allows common/agentic-memory & override)
+        r_live_block = _run_hook(
+            "dispatch.py",
+            {"toolCall": {"name": "write_file", "args": {"Path": "~/Library/Application Support/backup321/config.json", "Content": "{}"}}},
+            env,
+            args=("--target", "agy", "--event", "pre"),
+        )
+        assert r_live_block.get("decision") == "deny" and "backup321" in r_live_block.get("reason", ""), r_live_block
+
+        r_mem_ok = _run_hook(
+            "dispatch.py",
+            {"toolCall": {"name": "write_file", "args": {"Path": "~/backup321/common/agentic-memory/global/episodic/mem_1.md", "Content": "ok"}}},
+            env,
+            args=("--target", "agy", "--event", "pre"),
+        )
+        assert r_mem_ok.get("decision") == "allow", r_mem_ok
+
+        r_override = _run_hook(
+            "dispatch.py",
+            {"toolCall": {"name": "write_file", "args": {"Path": "~/backup321/data.txt", "Content": "ok"}}},
+            dict(env, AGENTIC_ALLOW_LIVE_DATA="1"),
+            args=("--target", "agy", "--event", "pre"),
+        )
+        assert r_override.get("decision") == "allow", r_override
+
+        # 3. commit_guard: cd <repo> && git add -A && git commit + VERSION/src/__init__.py/CHANGELOG check
+        repo = tmp / "verrepo"
+        (repo / "src" / "pkg").mkdir(parents=True)
+        _git(repo, "init", "-q")
+        _git(repo, "config", "user.email", "test@example.com")
+        _git(repo, "config", "user.name", "Test")
+        (repo / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+        (repo / "src" / "pkg" / "__init__.py").write_text('__version__ = "1.0.0"\n', encoding="utf-8")
+        (repo / "CHANGELOG.md").write_text("# Changelog\n\n## 1.0.0\n- init\n", encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "init")
+        (repo / "VERSION").write_text("1.1.0\n", encoding="utf-8")
+        r_cg = _run_hook(
+            "commit_guard.py",
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": f"cd {repo} && git add -A && git commit -m bump"}}},
+            env,
+        )
+        assert r_cg.get("decision") == "deny" and "out of sync" in r_cg.get("reason", ""), r_cg
+        (repo / "src" / "pkg" / "__init__.py").write_text('__version__ = "1.1.0"\n', encoding="utf-8")
+        r_cl = _run_hook(
+            "commit_guard.py",
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": f"cd {repo} && git add -A && git commit -m bump"}}},
+            env,
+        )
+        assert r_cl.get("decision") == "deny" and "CHANGELOG.md" in r_cl.get("reason", ""), r_cl
+
+        # 4. session_start agentId short-circuit + AGENTIC_DISABLE_AGENTS_HINT
+        r_sub = _run_hook("session_start.py", {"agentId": "sub-1", "workspacePath": str(tmp)}, env, args=("--format", "agy"))
+        assert r_sub == {}, r_sub
+        ag_home = tmp / "ag_h"
+        (ag_home / ".gemini" / "config" / "agents").mkdir(parents=True)
+        (ag_home / ".gemini" / "config" / "agents" / "demo.md").write_text("---\nname: demo\ndescription: Demo agent.\n---\n", encoding="utf-8")
+        r_noh = _run_hook(
+            "session_start.py",
+            {"workspacePath": str(tmp)},
+            dict(env, HOME=str(ag_home), USERPROFILE=str(ag_home), AGENTIC_DISABLE_AGENTS_HINT="1"),
+            args=("--format", "agy"),
+        )
+        assert "demo" not in json.dumps(r_noh), r_noh
+
+        # 5. hook_adapter fast-return on Read + memory_commit PowerShell support
+        r_ad = _run_hook(
+            "hook_adapter.py",
+            {"toolName": "read_file", "toolArgs": '{"path":"a.py"}', "cwd": str(tmp)},
+            env,
+            args=("--target", "copilot", "--script", "memory_commit.py", "--event", "post"),
+        )
+        assert r_ad == {}, r_ad
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("mc_mod", HERE / "memory_commit.py")
+        assert spec and spec.loader
+        mc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mc)
+        assert mc.extract_cli_action('agent-memory write --kind fact --title "PS"') == ("write", "PS")
+
+        # 6. drift_notify TTL fast-skip
+        dn_state = tmp / "dn.json"
+        dn_env = dict(env, AGENTIC_DRIFT_STATE_FILE=str(dn_state), AGENTIC_DRIFT_TTL_S="300")
+        (tmp / "file.conflict1").write_text("x", encoding="utf-8")
+        r_dn1 = _run_hook("drift_notify.py", {"conversationId": "c1", "cwd": str(tmp)}, dn_env)
+        assert r_dn1 == {}, r_dn1  # temp dir skipped unless ALLOW_TEMP, and TTL handles real dirs cleanly
+        dn_mod_spec = importlib.util.spec_from_file_location("dn_mod", HERE / "drift_notify.py")
+        assert dn_mod_spec and dn_mod_spec.loader
+        dn_mod = importlib.util.module_from_spec(dn_mod_spec)
+        dn_mod_spec.loader.exec_module(dn_mod)
+        os.environ["AGENTIC_DRIFT_STATE_FILE"] = str(dn_state)
+        os.environ["AGENTIC_DRIFT_TTL_S"] = "300"
+        os.environ.pop("AGENTIC_DRIFT_ALLOW_TEMP", None)
+        assert dn_mod._within_ttl("conv-ttl", repo) is False
+        assert dn_mod._within_ttl("conv-ttl", repo) is True
+
+        # 7. verify_stop PowerShell detection + precompact root .loop-state-*.md + verify hint
+        ps_repo = tmp / "psrepo"
+        (ps_repo / "tests").mkdir(parents=True)
+        (ps_repo / "tests" / "core.tests.ps1").write_text("exit 0\n", encoding="utf-8")
+        (ps_repo / ".loop-state-demo.md").write_text("# state\n", encoding="utf-8")
+        (ps_repo / "AGENTS.md").write_text("Verify: `pwsh -File tests/core.tests.ps1`\n", encoding="utf-8")
+        vs_spec = importlib.util.spec_from_file_location("vs_mod", HERE / "verify_stop.py")
+        assert vs_spec and vs_spec.loader
+        vs_mod = importlib.util.module_from_spec(vs_spec)
+        vs_spec.loader.exec_module(vs_mod)
+        if shutil.which("pwsh"):
+            det = vs_mod._detect_verify_cmd(ps_repo)
+            assert det and "core.tests.ps1" in " ".join(det[0]), det
+        pc_out = subprocess.run(
+            [sys.executable, "-I", str(HERE / "precompact.py")],
+            input=json.dumps({"cwd": str(ps_repo)}),
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+        assert ".loop-state-demo.md" in pc_out and "pwsh -File tests/core.tests.ps1" in pc_out, pc_out
+
+        # 8. worktree_setup fail-open smoke
+        r_wt = subprocess.run(
+            [sys.executable, "-I", str(HERE / "worktree_setup.py")],
+            input=json.dumps({"cwd": str(tmp)}),
+            capture_output=True, text=True, timeout=5,
+        )
+        assert r_wt.returncode == 0, r_wt.stderr
+
+
 if __name__ == "__main__":
     test_commit_guard()
     test_agy_guard()
@@ -527,4 +688,5 @@ if __name__ == "__main__":
     test_session_start_optional_tools()
     test_dispatch_and_session_start_targets()
     test_memory_recall_and_tracking()
-    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools, dispatch_5agent, memory_recall)")
+    test_v150_hardening_and_hooks()
+    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools, dispatch_5agent, memory_recall, v150)")

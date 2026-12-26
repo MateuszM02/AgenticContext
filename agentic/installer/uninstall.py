@@ -363,14 +363,19 @@ def clean_claude_plugins(manifest: dict) -> None:
 
 
 def clean_optional_clis(manifest: dict, keep_tools: bool) -> None:
-    """Uninstalls npm/uv optional CLIs recorded in install-manifest.json unless keep_tools=True."""
+    """Uninstalls npm/uv/brew optional CLIs recorded in install-manifest.json unless keep_tools=True."""
     if keep_tools:
         return
+    npm_pkgs = {"fast-anything": "@el4cteo/fast-anything", "agent-browser": "agent-browser"}
+    uv_pkgs = {"skillspector", "ruff", "sqlite-utils", "ast-grep-cli", "mcp2cli"}
+    brew_pkgs = {"actionlint", "hurl"}
     for name in manifest.get("optional_clis", []):
-        if name == "fast-anything" and shutil.which("npm"):
-            subprocess.run(["npm", "uninstall", "-g", "@el4cteo/fast-anything"], check=False)
-        elif name == "skillspector" and shutil.which("uv"):
-            subprocess.run(["uv", "tool", "uninstall", "skillspector"], check=False)
+        if name in npm_pkgs and shutil.which("npm"):
+            subprocess.run(["npm", "uninstall", "-g", npm_pkgs[name]], check=False)
+        elif name in uv_pkgs and shutil.which("uv"):
+            subprocess.run(["uv", "tool", "uninstall", name], check=False)
+        elif name in brew_pkgs and shutil.which("brew"):
+            subprocess.run(["brew", "uninstall", name], check=False)
 
 
 def clean_repo_pycache() -> None:
