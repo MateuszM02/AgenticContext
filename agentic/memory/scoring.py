@@ -34,15 +34,19 @@ def tokenize(text: str) -> list[str]:
     return [t for t in cleaned.split() if len(t) > 1]
 
 
-def text_overlap(a: str, b: str) -> float:
-    """Computes Jaccard token similarity between two strings (handles empty token sets)."""
-    sa, sb = set(tokenize(a)), set(tokenize(b))
+def token_set_overlap(sa: set[str], sb: set[str], raw_a: str = "", raw_b: str = "") -> float:
+    """Computes Jaccard similarity between precomputed token sets (handles empty sets via raw text)."""
     if not sa and not sb:
-        sa_s, sb_s = (a or "").strip().lower(), (b or "").strip().lower()
+        sa_s, sb_s = (raw_a or "").strip().lower(), (raw_b or "").strip().lower()
         return 1.0 if sa_s == sb_s else 0.0
     if not sa or not sb:
         return 0.0
     return len(sa & sb) / len(sa | sb)
+
+
+def text_overlap(a: str, b: str) -> float:
+    """Computes Jaccard token similarity between two strings (handles empty token sets)."""
+    return token_set_overlap(set(tokenize(a)), set(tokenize(b)), a, b)
 
 
 def calculate_strength(meta: dict, now: datetime.datetime | None = None) -> float:

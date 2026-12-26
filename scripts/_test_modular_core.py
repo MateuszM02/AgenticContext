@@ -271,3 +271,16 @@ def test_memory_edge_cases() -> None:
         assert len(json.loads((sync_store / "global" / "stats.json").read_text())["consolidation_runs"]) == 2
         assert (arch / "unparsed-conflicts" / "mem_bad000000001.md.quarantined1").is_file()
         assert mem_sync.sync_store(sync_store)["reconciled"] == 0
+
+        # token_set_overlap parity and consolidate_store deduplication check
+        for a_s, b_s in (("", ""), ("!!!", "!!!"), ("!!!", "???"), ("alpha beta gamma", "alpha beta delta"), ("", "hello world")):
+            assert mem_scoring.token_set_overlap(set(mem_scoring.tokenize(a_s)), set(mem_scoring.tokenize(b_s)), a_s, b_s) == mem_scoring.text_overlap(a_s, b_s), (a_s, b_s)
+        cstore = tmp / "cstore"
+        (cstore / "global" / "episodic").mkdir(parents=True)
+        cid1, _ = mem_store.write_entry(cstore, "lesson", "Shared dedupe title", "Body words for overlap testing.", force=True)
+        cid2, _ = mem_store.write_entry(cstore, "lesson", "Shared dedupe title", "Body words for overlap testing.", force=True)
+        cid3, _ = mem_store.write_entry(cstore, "lesson", "Completely distinct entry", "Different unrelated tokens here.", force=True)
+        cres = mem_store.consolidate_store(cstore, max_entries=100, max_mb=5.0)
+        assert len(cres["merged"]) == 1 and {cres["merged"][0]["kept"], cres["merged"][0]["removed"]} == {cid1, cid2}, cres
+        remaining_ids = {it["id"] for it in mem_store.load_entries(cstore)}
+        assert cid3 in remaining_ids and len(remaining_ids) == 2, remaining_ids

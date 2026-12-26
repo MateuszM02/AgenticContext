@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agentic.common import write_lf
 from agentic.memory.paths import ensure_project, invalidate_db, iter_roots, now_iso, project_name, validate_project_key
-from agentic.memory.scoring import calculate_strength, text_overlap
+from agentic.memory.scoring import calculate_strength, text_overlap, token_set_overlap, tokenize
 from agentic.security import find_secret
 from agentic.yaml_frontmatter import dump_memory_md, parse_memory_md
 
@@ -342,14 +342,17 @@ def consolidate_store(store: Path, max_entries: int = DEFAULT_MAX_ENTRIES, max_m
     merged: list[dict] = []
     for _, lst in groups.items():
         gone: set[str] = set()
+        raws = [f"{it['title']}\n\n{it['body']}".strip() if it["body"] else it["title"] for it in lst]
+        tok_sets = [set(tokenize(c)) for c in raws]
         for i in range(len(lst)):
+            a = lst[i]
+            if a["id"] in gone:
+                continue
             for j in range(i + 1, len(lst)):
-                a, b = lst[i], lst[j]
+                b = lst[j]
                 if a["id"] in gone or b["id"] in gone:
                     continue
-                ca = f"{a['title']}\n\n{a['body']}".strip() if a["body"] else a["title"]
-                cb = f"{b['title']}\n\n{b['body']}".strip() if b["body"] else b["title"]
-                if text_overlap(ca, cb) < 0.85:
+                if token_set_overlap(tok_sets[i], tok_sets[j], raws[i], raws[j]) < 0.85:
                     continue
                 keep, drop = (a, b) if (a["pinned"] or a["strength"] >= b["strength"]) else (b, a)
                 if drop["pinned"]:
