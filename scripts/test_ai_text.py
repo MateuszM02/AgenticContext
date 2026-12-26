@@ -222,40 +222,31 @@ HUMAN_SAMPLES: list[dict] = [
 ]
 
 
-def main() -> int:
-    fails: list[str] = []
-
-    # 1. Corpus accuracy (>= 85%)
+def _run_corpus_eval(fails: list[str]) -> None:
     correct = 0
     total = len(AI_SAMPLES) + len(HUMAN_SAMPLES)
     print("=== Corpus Evaluation (10 samples: 5 AI, 5 Human) ===")
-    for item in AI_SAMPLES:
-        res = analyze_text(item["text"])
-        wc = res["word_count"]
-        if wc < 90:
-            fails.append(f"{item['id']}: word_count {wc} < 90")
-        if res["language"] != item["lang"]:
-            fails.append(f"{item['id']}: lang expected {item['lang']}, got {res['language']}")
-        ok = res["score"] >= 55
-        correct += int(ok)
-        print(f"  AI    {item['id']:<18} lang={res['language']} words={wc:<3} score={res['score']:<3} ({res['verdict']}) {'OK' if ok else 'MISS'}")
-    for item in HUMAN_SAMPLES:
-        res = analyze_text(item["text"])
-        wc = res["word_count"]
-        if wc < 90:
-            fails.append(f"{item['id']}: word_count {wc} < 90")
-        if res["language"] != item["lang"]:
-            fails.append(f"{item['id']}: lang expected {item['lang']}, got {res['language']}")
-        ok = res["score"] < 35
-        correct += int(ok)
-        print(f"  HUMAN {item['id']:<18} lang={res['language']} words={wc:<3} score={res['score']:<3} ({res['verdict']}) {'OK' if ok else 'MISS'}")
-
+    for label, samples, predicate in (
+        ("AI   ", AI_SAMPLES, lambda s: s >= 55),
+        ("HUMAN", HUMAN_SAMPLES, lambda s: s < 35),
+    ):
+        for item in samples:
+            res = analyze_text(item["text"])
+            wc = res["word_count"]
+            if wc < 90:
+                fails.append(f"{item['id']}: word_count {wc} < 90")
+            if res["language"] != item["lang"]:
+                fails.append(f"{item['id']}: lang expected {item['lang']}, got {res['language']}")
+            ok = predicate(res["score"])
+            correct += int(ok)
+            print(f"  {label} {item['id']:<18} lang={res['language']} words={wc:<3} score={res['score']:<3} ({res['verdict']}) {'OK' if ok else 'MISS'}")
     acc = correct / total
     print(f"Accuracy: {correct}/{total} ({acc:.0%})")
     if acc < 0.85:
         fails.append(f"accuracy {acc:.0%} < 85%")
 
-    # 2. Humanizer paired checks (score <= 25, facts intact, word count ±25%)
+
+def _run_rewrite_eval(fails: list[str]) -> None:
     print("\n=== Humanized Rewrites Check (5 AI samples) ===")
     for item in AI_SAMPLES:
         orig = analyze_text(item["text"])
@@ -263,10 +254,7 @@ def main() -> int:
         ratio = hum["word_count"] / max(1, orig["word_count"])
         missing = [f for f in item["required_facts"] if f.lower() not in item["humanized"].lower()]
         ok = hum["score"] <= 25 and not missing and (0.75 <= ratio <= 1.25)
-        print(
-            f"  {item['id']:<18} {orig['score']:>3} -> {hum['score']:<3} "
-            f"len_ratio={ratio:.2f} missing={missing} {'OK' if ok else 'FAIL'}"
-        )
+        print(f"  {item['id']:<18} {orig['score']:>3} -> {hum['score']:<3} len_ratio={ratio:.2f} missing={missing} {'OK' if ok else 'FAIL'}")
         if hum["score"] > 25:
             fails.append(f"{item['id']}: humanized score {hum['score']} > 25 (signals={hum['signals']})")
         if missing:
@@ -274,70 +262,53 @@ def main() -> int:
         if not (0.75 <= ratio <= 1.25):
             fails.append(f"{item['id']}: word ratio {ratio:.2f} outside [0.75, 1.25]")
 
-    # 3. Edge cases & CLI behavior
+
+def _run_edge_and_cli_checks() -> None:
     print("\n=== Edge Cases & CLI ===")
     empty_res = analyze_text("")
-    assert empty_res["word_count"] == 0 and empty_res["confidence"] == "low" and empty_res["score"] == 0, empty_res
+    assert empty_res["word_count"] == 0 and empty_res["confidence"] == "low" and empty_res["score"] == 0
     short_res = analyze_text("This is a short note about latency and retries.")
-    assert short_res["confidence"] == "low" and any("Short sample" in c for c in short_res["caveats"]), short_res
+    assert short_res["confidence"] == "low" and any("Short sample" in c for c in short_res["caveats"])
     code_only = analyze_text("```python\n# delve tapestry pivotal\nprint('x')\n```")
-    assert code_only["word_count"] == 0 and code_only["score"] == 0, code_only
-    # Regressions from Maker-Checker audit
+    assert code_only["word_count"] == 0 and code_only["score"] == 0
     cert_res = analyze_text("Certainly! Here is a clean sentence about nothing.")
-    assert any(s["id"] == "lexical_ai_tells" and "chatbot wrapper" in s["matches"] for s in cert_res["signals"]), cert_res
-    rola_res = analyze_text("System odgrywa kluczową rolę w firmie.")
-    assert rola_res["metrics"]["lexical_tell_count"] == 1, rola_res
-    nie_tylko_res = analyze_text("Ten moduł nie tylko zapisuje logi do pliku, ale także wysyła metryki na serwer.")
-    assert [s["id"] for s in nie_tylko_res["signals"]] == ["not_x_but_y"], nie_tylko_res
-    cross_sent = analyze_text("Skrypt zapewnia kopię zapasową. Skutecznie działa co noc.")
-    assert cross_sent["metrics"]["lexical_tell_count"] == 0, cross_sent
+    assert any(s["id"] == "lexical_ai_tells" and "chatbot wrapper" in s["matches"] for s in cert_res["signals"])
+    assert analyze_text("System odgrywa kluczową rolę w firmie.")["metrics"]["lexical_tell_count"] == 1
+    assert [s["id"] for s in analyze_text("Ten moduł nie tylko zapisuje logi do pliku, ale także wysyła metryki na serwer.")["signals"]] == ["not_x_but_y"]
+    assert analyze_text("Skrypt zapewnia kopię zapasową. Skutecznie działa co noc.")["metrics"]["lexical_tell_count"] == 0
     assert detect_language("Sprawdziłem wczoraj błąd w tabeli i działa.") == "pl"
     assert detect_language("I checked the table error yesterday and it works.") == "en"
 
-    # CLI stdin --json
-    r_stdin = subprocess.run(
-        [sys.executable, "-I", str(CLI), "--json"],
-        input=AI_SAMPLES[0]["text"], capture_output=True, text=True, check=False,
-    )
+    r_stdin = subprocess.run([sys.executable, "-I", str(CLI), "--json"], input=AI_SAMPLES[0]["text"], capture_output=True, text=True, check=False)
     assert r_stdin.returncode == 0, r_stdin.stderr
     parsed = json.loads(r_stdin.stdout)
     for k in ("score", "verdict", "confidence", "language", "word_count", "sentence_count", "metrics", "signals", "caveats"):
         assert k in parsed, f"missing key {k}"
-
-    # CLI file + text output
     with tempfile.TemporaryDirectory() as d:
         fp = Path(d) / "sample.txt"
         fp.write_text(HUMAN_SAMPLES[3]["text"], encoding="utf-8")
-        r_file = subprocess.run(
-            [sys.executable, "-I", str(CLI), str(fp)],
-            capture_output=True, text=True, check=False,
-        )
+        r_file = subprocess.run([sys.executable, "-I", str(CLI), str(fp)], capture_output=True, text=True, check=False)
         assert r_file.returncode == 0 and "lang=pl" in r_file.stdout, r_file.stdout
+        r_miss = subprocess.run([sys.executable, "-I", str(CLI), str(Path(d) / "nope.txt")], capture_output=True, text=True, check=False)
+        assert r_miss.returncode == 2 and "Traceback" not in r_miss.stderr
 
-        # Missing file -> exit 2, no traceback
-        r_miss = subprocess.run(
-            [sys.executable, "-I", str(CLI), str(Path(d) / "nope.txt")],
-            capture_output=True, text=True, check=False,
-        )
-        assert r_miss.returncode == 2 and "Traceback" not in r_miss.stderr, (r_miss.returncode, r_miss.stderr)
-
-    # 4. Subagent frontmatter contracts
     for agent_name in ("ai-detector.md", "text-humanizer.md"):
         ap = REPO / ".rulesync" / "subagents" / agent_name
-        assert ap.is_file(), f"missing {ap}"
         fm, body = split_frontmatter(ap.read_text(encoding="utf-8"))
-        assert fm.get("name") == ap.stem, fm
         desc = str(fm.get("description") or "")
-        assert 20 <= len(desc) <= 150, f"{agent_name} description len={len(desc)}: {desc!r}"
-        assert "call" in desc.lower(), f"{agent_name} description missing when-to-call hint: {desc!r}"
-        assert "ai-text-detect" in body, f"{agent_name} body missing ai-text-detect reference"
-
+        assert fm.get("name") == ap.stem and 20 <= len(desc) <= 150 and "call" in desc.lower() and "ai-text-detect" in body
     det_fm, _ = split_frontmatter((REPO / ".rulesync" / "subagents" / "ai-detector.md").read_text(encoding="utf-8"))
-    assert "disallowedTools" in (det_fm.get("claudecode") or {}), "ai-detector must set disallowedTools for Claude"
+    assert "disallowedTools" in (det_fm.get("claudecode") or {})
     det_agy_tools = (det_fm.get("antigravity-ide") or {}).get("tools") or []
-    assert "write_file" not in det_agy_tools and "edit_file" not in det_agy_tools, det_agy_tools
-
+    assert "write_file" not in det_agy_tools and "edit_file" not in det_agy_tools
     print("  Edge cases, CLI, and subagent frontmatter OK")
+
+
+def main() -> int:
+    fails: list[str] = []
+    _run_corpus_eval(fails)
+    _run_rewrite_eval(fails)
+    _run_edge_and_cli_checks()
     if fails:
         print("\nFAILURES:")
         for f in fails:
