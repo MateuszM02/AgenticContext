@@ -244,6 +244,8 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             home / ".cursor" / "skills" / "frontend-design" / "SKILL.md",
             home / ".agents" / "skills" / "frontend-design" / "references" / "craft-and-anti-slop.md",
             home / ".cursor" / "skills" / "frontend-design" / "references" / "hardening-and-a11y.md",
+            home / ".agents" / "skills" / "cross-os-cli-kit" / "references" / "installers-and-completions.md",
+            home / ".copilot" / "skills" / "security-triage" / "references" / "exploit-checks.md",
         ):
             assert p.is_file(), f"missing generated file: {p}"
 
