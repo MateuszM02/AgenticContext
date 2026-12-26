@@ -272,6 +272,23 @@ def should_prompt_memory_reflection(ev: dict, is_agy: bool) -> bool:
     return not _already_marked(turn_key)
 
 
+def evaluate(ev: dict, is_agy: bool, event_kind: str = "stop") -> dict | None:
+    """Syncs/commits memory store and optionally returns a Stop reflection payload."""
+    if not isinstance(ev, dict):
+        ev = {}
+    try:
+        sync_and_commit_store()
+    except Exception:
+        pass
+    try:
+        if event_kind == "stop" and should_prompt_memory_reflection(ev, is_agy=is_agy):
+            decision = "continue" if is_agy else "block"
+            return {"decision": decision, "reason": REFLECT_REASON}
+    except Exception:
+        pass
+    return None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--format", choices=("auto", "claude", "agy"), default="auto")
@@ -296,19 +313,10 @@ def main() -> None:
         else:
             event_kind = "session_end"
 
-    try:
-        sync_and_commit_store()
-    except Exception:
-        pass
-
-    try:
-        if event_kind == "stop" and should_prompt_memory_reflection(ev, is_agy=is_agy):
-            decision = "continue" if is_agy else "block"
-            print(json.dumps({"decision": decision, "reason": REFLECT_REASON}))
-            return
-    except Exception:
-        pass
-
+    out = evaluate(ev, is_agy=is_agy, event_kind=event_kind)
+    if out:
+        print(json.dumps(out))
+        return
     if is_agy:
         print("{}")
 

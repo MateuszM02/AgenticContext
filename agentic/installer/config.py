@@ -375,8 +375,13 @@ def rulesync_generate(home: Path) -> None:
                 ("verify_stop.py", "{}", ("--format", "agy")),
             )
 
-            def _rewrite_agy_cmd(h: dict) -> None:
+            def _rewrite_agy_cmd(h: dict, ev_name: str = "") -> None:
                 cmd = h.get("command", "")
+                if "dispatch.py" in cmd:
+                    ev_kind = "stop" if ev_name == "Stop" else "pre"
+                    fallback = "{}" if ev_kind == "stop" else '{"decision":"allow"}'
+                    h["command"] = hook_command("dispatch.py", fallback, extra_args=("--target", "agy", "--event", ev_kind))
+                    return
                 for script_name, fallback, extra in agy_rewrites:
                     if script_name in cmd:
                         h["command"] = hook_command(script_name, fallback, extra_args=extra)
@@ -386,11 +391,11 @@ def rulesync_generate(home: Path) -> None:
                 for entry in hooks["rulesync"].get(ev, []):
                     for h in entry.get("hooks", []):
                         if isinstance(h, dict):
-                            _rewrite_agy_cmd(h)
+                            _rewrite_agy_cmd(h, ev)
             for ev in ("SessionStart", "PreInvocation", "Stop"):
                 for h in hooks["rulesync"].get(ev, []):
                     if isinstance(h, dict):
-                        _rewrite_agy_cmd(h)
+                        _rewrite_agy_cmd(h, ev)
             hooks["rulesync"]["PostInvocation"] = [
                 {
                     "type": "command",

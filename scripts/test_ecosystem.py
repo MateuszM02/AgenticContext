@@ -242,16 +242,18 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
         assert "context7" not in agy_m and "chrome-devtools" not in agy_m, agy_m
 
         cl_m = json.loads((home / ".claude.json").read_text())["mcpServers"]
-        assert "context7" in cl_m and "chrome-devtools" in cl_m and "user-claude" in cl_m
-        assert "mcpls" not in cl_m, cl_m
+        assert "context7" in cl_m and "user-claude" in cl_m
+        assert "mcpls" not in cl_m and "chrome-devtools" not in cl_m, cl_m
 
         cp_m = json.loads((home / ".copilot" / "mcp-config.json").read_text())["mcpServers"]
         cu_m = json.loads((home / ".cursor" / "mcp.json").read_text())["mcpServers"]
         for m, ukey in ((cp_m, "user-copilot"), (cu_m, "user-cursor")):
-            assert {"mcpls", "context7", "chrome-devtools", ukey} <= set(m.keys()), m
+            assert {"mcpls", "context7", ukey} <= set(m.keys()), m
+            assert "chrome-devtools" not in m, m
 
         cx_toml = (home / ".codex" / "config.toml").read_text()
         assert "[mcp_servers.mcpls]" in cx_toml and "[mcp_servers.context7]" in cx_toml and "[mcp_servers.user_codex]" in cx_toml
+        assert "[mcp_servers.chrome-devtools]" not in cx_toml, cx_toml
         assert (home / ".config" / "mcpls" / "mcpls.toml").is_file()
 
         # Verify 5-agent hooks + adapter wiring + subagents + skills
@@ -288,6 +290,18 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             home / ".cursor" / "agents" / "cross-os-auditor.md",
         ):
             assert p.is_file(), f"missing generated file: {p}"
+
+        # Verify Stop hooks use unified dispatch.py --event stop across all 5 agents
+        for hpath in (
+            home / ".gemini" / "config" / "hooks.json",
+            home / ".claude" / "settings.json",
+            home / ".codex" / "hooks.json",
+            home / ".copilot" / "hooks" / "copilot-hooks.json",
+            home / ".cursor" / "hooks.json",
+        ):
+            htxt = hpath.read_text()
+            assert "dispatch.py" in htxt and "--event stop" in htxt, f"missing dispatch stop in {hpath}"
+            assert "verify_stop.py" not in htxt or hpath.name == "settings.json", f"legacy Stop verify_stop.py in {hpath}"
 
         # Verify JIT memory_recall.py hooks are installed across all 5 agents
         assert "memory_recall.py" in (home / ".gemini" / "config" / "hooks.json").read_text()
@@ -409,6 +423,11 @@ def test_wave_regressions_and_features() -> None:
         assert "mcpls" in json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
         tools_mgr.set_tool_state("mcpls", False, home, agent="agy")
         assert "mcpls" not in json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
+        (home / ".claude.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
+        tools_mgr.set_tool_state("chrome-devtools", True, home, agent="claude")
+        assert "chrome-devtools" in json.loads((home / ".claude.json").read_text())["mcpServers"]
+        tools_mgr.set_tool_state("chrome-devtools", False, home, agent="claude")
+        assert "chrome-devtools" not in json.loads((home / ".claude.json").read_text())["mcpServers"]
 
         # 7. budget report structure
         rep = budget.compute_budget(home, repo=REPO, run_bench=False)

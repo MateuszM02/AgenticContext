@@ -135,6 +135,82 @@ def _detect_verify_cmd(root: Path) -> tuple[list[str], int] | None:
     return None
 
 
+def evaluate(ev: dict, is_agy: bool) -> dict | None:
+    """Evaluates verify-before-done Stop hook and returns decision payload or None."""
+    if not isinstance(ev, dict):
+        ev = {}
+    if (
+        os.environ.get("AGENTIC_DISABLE_VERIFY_STOP") == "1"
+        or ev.get("continuationActive")
+        or ev.get("stop_hook_active")
+        or ev.get("fullyIdle") is False
+        or ev.get("agentId")
+        or (is_agy and ev.get("terminationReason") != "NO_TOOL_CALL")
+    ):
+        return None
+
+    cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
+    if _is_temp_dir(cwd) and os.environ.get("AGENTIC_VERIFY_ALLOW_TEMP") != "1":
+        return None
+    if not cwd or not Path(cwd).is_dir():
+        return None
+
+    top = subprocess.run(
+        ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5,
+    )
+    if top.returncode != 0:
+        return None
+    root = Path(top.stdout.strip())
+    key = os.path.normcase(os.path.realpath(str(root)))
+
+    if _recent_block_count(key) >= MAX_BLOCKS_IN_WINDOW:
+        return None
+    if not _has_dirty_source_files(root):
+        return None
+
+    detected = _detect_verify_cmd(root)
+    if not detected:
+        return None
+    cmd, timeout = detected
+
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        _record_block(key)
+        decision = "continue" if is_agy else "block"
+        return {
+            "decision": decision,
+            "reason": f"Verify-before-done timed out after {timeout}s (`{' '.join(cmd)}`).",
+        }
+    except OSError:
+        return None
+
+    if res.returncode == 0:
+        return None
+
+    _record_block(key)
+    combined = "\n".join(ln for ln in (f"{res.stdout}\n{res.stderr}").splitlines() if ln.strip())
+    tail = "\n".join(combined.splitlines()[-25:])
+    decision = "continue" if is_agy else "block"
+    return {
+        "decision": decision,
+        "reason": f"Verify-before-done failed (`{' '.join(cmd)}` exit {res.returncode}):\n{tail}",
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--format", choices=("auto", "claude", "agy"), default="auto")
@@ -151,87 +227,8 @@ def main() -> None:
     is_agy = args.format == "agy" or (
         args.format == "auto" and any(k in ev for k in ("conversationId", "terminationReason", "agentId"))
     )
-
-    if (
-        os.environ.get("AGENTIC_DISABLE_VERIFY_STOP") == "1"
-        or ev.get("continuationActive")
-        or ev.get("stop_hook_active")
-        or ev.get("fullyIdle") is False
-        or ev.get("agentId")
-        or (is_agy and ev.get("terminationReason") != "NO_TOOL_CALL")
-    ):
-        print("{}")
-        return
-
-    cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
-    if _is_temp_dir(cwd) and os.environ.get("AGENTIC_VERIFY_ALLOW_TEMP") != "1":
-        print("{}")
-        return
-    if not cwd or not Path(cwd).is_dir():
-        print("{}")
-        return
-
-    top = subprocess.run(
-        ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=5,
-    )
-    if top.returncode != 0:
-        print("{}")
-        return
-    root = Path(top.stdout.strip())
-    key = os.path.normcase(os.path.realpath(str(root)))
-
-    if _recent_block_count(key) >= MAX_BLOCKS_IN_WINDOW:
-        print("{}")
-        return
-    if not _has_dirty_source_files(root):
-        print("{}")
-        return
-
-    detected = _detect_verify_cmd(root)
-    if not detected:
-        print("{}")
-        return
-    cmd, timeout = detected
-
-    try:
-        res = subprocess.run(
-            cmd,
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        _record_block(key)
-        decision = "continue" if is_agy else "block"
-        print(json.dumps({
-            "decision": decision,
-            "reason": f"Verify-before-done timed out after {timeout}s (`{' '.join(cmd)}`).",
-        }))
-        return
-    except OSError:
-        print("{}")
-        return
-
-    if res.returncode == 0:
-        print("{}")
-        return
-
-    _record_block(key)
-    combined = "\n".join(ln for ln in (f"{res.stdout}\n{res.stderr}").splitlines() if ln.strip())
-    tail = "\n".join(combined.splitlines()[-25:])
-    decision = "continue" if is_agy else "block"
-    print(json.dumps({
-        "decision": decision,
-        "reason": f"Verify-before-done failed (`{' '.join(cmd)}` exit {res.returncode}):\n{tail}",
-    }))
+    out = evaluate(ev, is_agy=is_agy)
+    print(json.dumps(out) if out else "{}")
 
 
 if __name__ == "__main__":

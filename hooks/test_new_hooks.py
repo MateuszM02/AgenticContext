@@ -680,6 +680,118 @@ def test_v150_hardening_and_hooks() -> None:
         assert r_wt.returncode == 0, r_wt.stderr
 
 
+def test_dispatch_stop() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        repo = tmp / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        _git(repo, "config", "user.email", "t@example.com")
+        _git(repo, "config", "user.name", "Test")
+        (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-q", "-m", "init")
+
+        wm = tmp / "wm.json"
+        vs_state = tmp / "vs.json"
+        mem = tmp / "mem"
+        mem.mkdir()
+        env = dict(
+            os.environ,
+            APPFORGE_MEMORY_DIR=str(mem),
+            AGENTIC_STOP_WATERMARK_FILE=str(wm),
+            AGENTIC_VERIFY_SENTINEL_FILE=str(vs_state),
+            AGENTIC_VERIFY_ALLOW_TEMP="1",
+            AGENTIC_VERIFY_CMD=f"{sys.executable} -c \"import sys; print('boom'); sys.exit(1)\"",
+        )
+
+        # Build transcripts with one mutating edit (so reflection would fire if verify_stop didn't block)
+        agy_tx = tmp / "agy.jsonl"
+        agy_tx.write_text(
+            "\n".join([
+                json.dumps({"type": "USER_INPUT", "step_index": 1, "content": "fix bug"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(repo / "app.py")}}]}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        cl_tx = tmp / "cl.jsonl"
+        cl_tx.write_text(
+            "\n".join([
+                json.dumps({"type": "user", "message": {"content": "fix bug"}}),
+                json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": str(repo / "app.py")}}]}}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+
+        # 1. Dirty source + failing verify_cmd -> blocks immediately, skips reflection and watermark
+        (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+        r_fail = _run_hook(
+            "dispatch.py",
+            {"conversationId": "c-fail", "terminationReason": "NO_TOOL_CALL", "cwd": str(repo), "transcriptPath": str(agy_tx)},
+            env,
+            args=("--target", "agy", "--event", "stop"),
+        )
+        assert r_fail.get("decision") == "continue" and "boom" in r_fail.get("reason", ""), r_fail
+        assert not wm.exists(), "watermark must not be written when verify_stop blocks"
+
+        # 2. Cursor failing verify_cmd -> formatted as followup_message
+        r_cu_fail = _run_hook(
+            "dispatch.py",
+            {"cwd": str(repo), "transcript_path": str(cl_tx), "session_id": "cu-1"},
+            env,
+            args=("--target", "cursor", "--event", "stop"),
+        )
+        assert "followup_message" in r_cu_fail and "boom" in r_cu_fail["followup_message"], r_cu_fail
+
+        # 3. Clean repo -> verify_stop passes -> session_end triggers reflection once per turn
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-q", "-m", "clean")
+        env_ok = dict(env, AGENTIC_VERIFY_CMD=f"{sys.executable} -c \"import sys; sys.exit(0)\"")
+        # session_end skips temp dirs unless non-temp; call dispatch.py with real cwd outside tmp via monkeypatch
+        r_cl = subprocess.run(
+            [sys.executable, "-I", str(HERE / "dispatch.py"), "--target", "claude", "--event", "stop"],
+            input="{invalid json",
+            capture_output=True, text=True, env=env_ok, timeout=10,
+        )
+        assert r_cl.returncode == 0, f"stop must fail open on malformed JSON: {r_cl.stderr}"
+        r_ag = subprocess.run(
+            [sys.executable, "-I", str(HERE / "dispatch.py"), "--target", "agy", "--event", "stop"],
+            input="{invalid json",
+            capture_output=True, text=True, env=env_ok, timeout=10,
+        )
+        assert r_ag.returncode == 0 and r_ag.stdout.strip() == "{}", (r_ag.returncode, r_ag.stdout, r_ag.stderr)
+
+        # Verify in-process reflection firing when non-temp cwd is used
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("dp_stop_mod", HERE / "dispatch.py")
+        assert spec and spec.loader
+        dp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dp)
+        import session_end as se_mod
+        orig_is_temp = se_mod._is_temp_dir
+        orig_env = {k: os.environ.get(k) for k in ("AGENTIC_STOP_WATERMARK_FILE", "APPFORGE_MEMORY_DIR", "AGENTIC_VERIFY_ALLOW_TEMP", "AGENTIC_VERIFY_CMD")}
+        try:
+            se_mod._is_temp_dir = lambda _p: False
+            os.environ["AGENTIC_STOP_WATERMARK_FILE"] = str(wm)
+            os.environ["APPFORGE_MEMORY_DIR"] = str(mem)
+            os.environ["AGENTIC_VERIFY_ALLOW_TEMP"] = "1"
+            os.environ["AGENTIC_VERIFY_CMD"] = f"{sys.executable} -c \"import sys; sys.exit(0)\""
+            _, out_agy = dp.evaluate_stop({"conversationId": "c-ok", "terminationReason": "NO_TOOL_CALL", "cwd": str(repo), "transcriptPath": str(agy_tx)}, "agy")
+            assert json.loads(out_agy)["decision"] == "continue" and "memory" in out_agy.lower(), out_agy
+            _, out_cl = dp.evaluate_stop({"session_id": "s-ok", "cwd": str(repo), "transcript_path": str(cl_tx)}, "claude")
+            assert json.loads(out_cl)["decision"] == "block" and "memory" in out_cl.lower(), out_cl
+            _, out_cu = dp.evaluate_stop({"session_id": "cu-ok", "cwd": str(repo), "transcript_path": str(cl_tx)}, "cursor")
+            assert "followup_message" in json.loads(out_cu), out_cu
+            assert wm.is_file(), "watermark should be recorded when reflection fires"
+        finally:
+            se_mod._is_temp_dir = orig_is_temp
+            for k, v in orig_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
 if __name__ == "__main__":
     test_commit_guard()
     test_agy_guard()
@@ -689,4 +801,5 @@ if __name__ == "__main__":
     test_dispatch_and_session_start_targets()
     test_memory_recall_and_tracking()
     test_v150_hardening_and_hooks()
-    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools, dispatch_5agent, memory_recall, v150)")
+    test_dispatch_stop()
+    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools, dispatch_5agent, memory_recall, v150, dispatch_stop)")

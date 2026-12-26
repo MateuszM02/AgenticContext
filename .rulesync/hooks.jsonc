@@ -56,12 +56,8 @@
       ],
       "stop": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/verify_stop.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --format claude",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/dispatch.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --target claude --event stop",
           "timeout": 60
-        },
-        {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_end.py\"; [ ! -f \"$f\" ] || \"$py\" -I \"$f\" --format claude --event stop",
-          "timeout": 15
         }
       ]
     }
@@ -97,12 +93,8 @@
       ],
       "stop": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/verify_stop.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/dispatch.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target agy --event stop; else echo '{}'; fi",
           "timeout": 60
-        },
-        {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_end.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy --event stop; else echo '{}'; fi",
-          "timeout": 15
         }
       ]
     }
@@ -138,12 +130,8 @@
       ],
       "stop": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/verify_stop.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy; else echo '{}'; fi",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/dispatch.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target agy --event stop; else echo '{}'; fi",
           "timeout": 60
-        },
-        {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/session_end.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --format agy --event stop; else echo '{}'; fi",
-          "timeout": 15
         }
       ]
     }
@@ -179,12 +167,8 @@
       ],
       "stop": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script verify_stop.py --event stop; else echo '{}'; fi",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/dispatch.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --event stop; else echo '{}'; fi",
           "timeout": 60
-        },
-        {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target codex --script session_end.py --event stop; else echo '{}'; fi",
-          "timeout": 15
         }
       ]
     }
@@ -226,12 +210,8 @@
       ],
       "stop": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script verify_stop.py --event stop; else echo '{}'; fi",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/dispatch.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --event stop; else echo '{}'; fi",
           "timeout": 60
-        },
-        {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script session_end.py --event stop; else echo '{}'; fi",
-          "timeout": 15
         }
       ]
     }
@@ -273,12 +253,8 @@
       ],
       "stop": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script verify_stop.py --event stop; else echo '{}'; fi",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/dispatch.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --event stop; else echo '{}'; fi",
           "timeout": 60
-        },
-        {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target copilot --script session_end.py --event stop; else echo '{}'; fi",
-          "timeout": 15
         }
       ]
     }
@@ -321,12 +297,8 @@
       ],
       "stop": [
         {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script verify_stop.py --event stop; else echo '{}'; fi",
+          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/dispatch.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --event stop; else echo '{}'; fi",
           "timeout": 60
-        },
-        {
-          "command": "py=$(command -v python || command -v python3); d=\"${AGENTIC_CONTEXT_DIR:-$CLAUDE_GLOBAL_DIR}\"; f=\"$d/hooks/hook_adapter.py\"; if [ -f \"$f\" ]; then \"$py\" -I \"$f\" --target cursor --script session_end.py --event stop; else echo '{}'; fi",
-          "timeout": 15
         }
       ]
     }

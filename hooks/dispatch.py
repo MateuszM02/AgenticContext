@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Unified in-process PreToolUse dispatcher for Claude, Antigravity, Codex, Copilot, and Cursor.
+"""Unified in-process PreToolUse and Stop dispatcher for Claude, Antigravity, Codex, Copilot, and Cursor.
 
-Runs agentic.guard (mirroring pretool.py fail-closed rules), commit_guard, and agy_guard in a single
-Python VM instead of 3-6 serial subprocesses. Leaves hooks/pretool.py untouched.
+For PreToolUse, runs agentic.guard (mirroring pretool.py fail-closed rules), commit_guard, and
+agy_guard in a single Python VM instead of 3-6 serial subprocesses. For Stop, runs
+verify_stop.evaluate() first and skips session_end.evaluate() reflection when tests fail or time out.
+Leaves hooks/pretool.py, standalone hooks/verify_stop.py, and hooks/session_end.py untouched/usable.
 """
 from __future__ import annotations
 
@@ -313,11 +315,75 @@ def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
     return eff_target, _format_decision(eff_target, "allow", "")
 
 
+def _format_stop_decision(target: str, payload: dict | None) -> str:
+    if not payload:
+        return "" if target == "claude" else "{}"
+    if target == "cursor" and payload.get("decision") == "block":
+        return json.dumps({"followup_message": str(payload.get("reason") or "")})
+    return json.dumps(payload)
+
+
+def evaluate_stop(ev: dict, target: str = "auto") -> tuple[str, str]:
+    """Evaluates Stop hooks in-process: verify_stop first, then session_end reflection if passing."""
+    if not isinstance(ev, dict):
+        ev = {}
+    if target in ("codex", "copilot", "cursor"):
+        import hook_adapter  # noqa: E402
+
+        payload = hook_adapter.translate_input(ev, target, "stop")
+        is_agy = False
+        eff_target = target
+    else:
+        is_agy = target == "agy" or (
+            target == "auto" and any(k in ev for k in ("conversationId", "terminationReason", "agentId"))
+        )
+        eff_target = "agy" if is_agy else "claude"
+        payload = ev
+
+    try:
+        import verify_stop  # noqa: E402
+
+        hit = verify_stop.evaluate(payload, is_agy=is_agy)
+        if hit:
+            return eff_target, _format_stop_decision(eff_target, hit)
+    except Exception as e:
+        print(f"verify-stop error: {e!r}", file=sys.stderr)
+
+    try:
+        import session_end  # noqa: E402
+
+        hit = session_end.evaluate(payload, is_agy=is_agy, event_kind="stop")
+        if hit:
+            return eff_target, _format_stop_decision(eff_target, hit)
+    except Exception as e:
+        print(f"session-end error: {e!r}", file=sys.stderr)
+
+    return eff_target, _format_stop_decision(eff_target, None)
+
+
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="Unified in-process PreToolUse dispatcher.")
+    ap = argparse.ArgumentParser(description="Unified in-process PreToolUse and Stop dispatcher.")
     ap.add_argument("--target", choices=("auto", "claude", "agy", "codex", "copilot", "cursor"), default="auto")
-    ap.add_argument("--event", choices=("pre",), default="pre")
+    ap.add_argument("--event", choices=("pre", "stop"), default="pre")
     args = ap.parse_args(argv)
+
+    if args.event == "stop":
+        try:
+            raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
+            ev = json.loads(raw) if raw else {}
+        except Exception as e:
+            print(f"stop stdin error: {e!r}", file=sys.stderr)
+            ev = {}
+        if not isinstance(ev, dict):
+            ev = {}
+        try:
+            _, out = evaluate_stop(ev, args.target)
+        except Exception as e:
+            print(f"stop error: {e!r}", file=sys.stderr)
+            out = "" if args.target == "claude" else "{}"
+        if out:
+            print(out)
+        return
 
     raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
     ev = json.loads(raw) if raw else {}
@@ -329,10 +395,16 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
+    is_stop = "--event" in sys.argv and "stop" in sys.argv
     try:
         main()
     except SystemExit:
         raise
-    except Exception as e:  # fail closed like pretool.py
+    except Exception as e:  # PreToolUse fails closed like pretool.py; Stop fails open
+        if is_stop:
+            print(f"stop error: {e!r}", file=sys.stderr)
+            if "claude" not in sys.argv:
+                print("{}")
+            sys.exit(0)
         print(f"guard error: {e!r}", file=sys.stderr)
         sys.exit(2)

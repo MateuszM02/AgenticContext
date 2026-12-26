@@ -284,7 +284,7 @@ def strip_codex_mcp_block(codex_toml: Path) -> bool:
 
 
 def sync_cross_agent_mcps(home: Path, bin_dir: Path) -> None:
-    """Configures mcpls, context7, and chrome-devtools across agents without duplicating AGY Marketplace or Claude LSP."""
+    """Configures default-on mcpls and context7 across agents; chrome-devtools is opt-in via tools enable."""
     mcpls_cfg = (home / ".config" / "mcpls" / "mcpls.toml").as_posix()
     path_env = (
         f"{bin_dir.as_posix()}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
@@ -297,7 +297,6 @@ def sync_cross_agent_mcps(home: Path, bin_dir: Path) -> None:
         "env": {"PATH": path_env},
     }
     context7_spec = {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]}
-    devtools_spec = {"command": "npx", "args": ["-y", "chrome-devtools-mcp@latest"]}
 
     def _merge_json_mcp(path: Path, additions: dict[str, dict]) -> None:
         if not path.parent.is_dir() and not path.exists():
@@ -311,12 +310,12 @@ def sync_cross_agent_mcps(home: Path, bin_dir: Path) -> None:
 
     # Antigravity: mcpls only (context7/chrome-devtools come from Marketplace plugins)
     _merge_json_mcp(home / ".gemini" / "config" / "mcp_config.json", {"mcpls": mcpls_spec})
-    # Claude Code: context7 + chrome-devtools (LSP handled by pyright-lsp / typescript-lsp plugins)
-    _merge_json_mcp(home / ".claude.json", {"context7": context7_spec, "chrome-devtools": devtools_spec})
-    # Copilot & Cursor: all three stdio MCPs
-    full = {"mcpls": mcpls_spec, "context7": context7_spec, "chrome-devtools": devtools_spec}
-    _merge_json_mcp(home / ".copilot" / "mcp-config.json", full)
-    _merge_json_mcp(home / ".cursor" / "mcp.json", full)
+    # Claude Code: context7 only (LSP handled by pyright-lsp / typescript-lsp plugins; chrome-devtools is opt-in)
+    _merge_json_mcp(home / ".claude.json", {"context7": context7_spec})
+    # Copilot & Cursor: mcpls + context7 (chrome-devtools is opt-in via `agentic-context tools enable chrome-devtools`)
+    default_mcps = {"mcpls": mcpls_spec, "context7": context7_spec}
+    _merge_json_mcp(home / ".copilot" / "mcp-config.json", default_mcps)
+    _merge_json_mcp(home / ".cursor" / "mcp.json", default_mcps)
     # Codex: managed TOML block
     if (home / ".codex").is_dir():
-        _upsert_codex_mcp_block(home / ".codex" / "config.toml", full)
+        _upsert_codex_mcp_block(home / ".codex" / "config.toml", default_mcps)

@@ -91,8 +91,15 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
         ("verify_stop.py", "{}", ("--format", "agy")),
     )
 
-    def _rewrite_plugin_handler(entry: dict, default_timeout: int) -> dict | None:
+    def _rewrite_plugin_handler(entry: dict, default_timeout: int, ev_kind: str = "pre") -> dict | None:
         cmd = str(entry.get("command", ""))
+        if "dispatch.py" in cmd:
+            fallback = "{}" if ev_kind == "stop" else '{"decision":"allow"}'
+            return {
+                "type": "command",
+                "command": hook_command("dispatch.py", fallback, extra_args=("--target", "agy", "--event", ev_kind)),
+                "timeout": entry.get("timeout", default_timeout),
+            }
         for script_name, fallback, extra in plugin_hook_specs:
             if script_name in cmd:
                 return {
@@ -110,8 +117,8 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
                 out.append({"matcher": e["matcher"], "hooks": [handler]})
         return out
 
-    def _flat(raw_list: list, default_timeout: int) -> list[dict]:
-        return [h for e in raw_list if (h := _rewrite_plugin_handler(e, default_timeout))]
+    def _flat(raw_list: list, default_timeout: int, ev_kind: str = "pre") -> list[dict]:
+        return [h for e in raw_list if (h := _rewrite_plugin_handler(e, default_timeout, ev_kind=ev_kind))]
 
     plugin_hooks = {
         "PreToolUse": _grouped(raw_hooks.get("preToolUse", []), 15),
@@ -125,7 +132,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
                 "timeout": 5,
             }
         ],
-        "Stop": _flat(raw_hooks.get("stop", []), 15),
+        "Stop": _flat(raw_hooks.get("stop", []), 60, ev_kind="stop"),
     }
     plugin_hooks = {k: v for k, v in plugin_hooks.items() if v}
     write_json(out_dir / "hooks.json", {"agentic-context": plugin_hooks})
