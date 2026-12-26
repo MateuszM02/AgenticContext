@@ -63,7 +63,7 @@ Always removes AgenticContext configs, rules, skills, subagents, hooks, completi
 | `.rulesync/rules/global.md` | Always-on rules, written as facts ("The user prefers…"), under 6,000 characters | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` |
 | `.rulesync/rules/machine.md` | OS-specific shell and PATH facts generated during `install.py` (15 lines at most) | `~/.claude/rules/machine.md`, `~/.gemini/config/rules/machine.md` |
 | `.rulesync/skills/` | Agent Skills (`SKILL.md` folders); descriptions under 300 characters | `~/.claude/skills/`, `~/.gemini/config/skills/`, `~/.gemini/antigravity-cli/skills/` |
-| `.rulesync/subagents/` | Shared cross-agent subagents (`adversarial-verifier`, `security-auditor`, `fast-explorer`, `ai-detector`, `text-humanizer`, `cross-os-installer-auditor`, `repro-fixture-engineer`, `eval-regression-analyst`, `web-ui-verifier`, `skill-plugin-packager`, `web-researcher`, `repo-optimizer`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |
+| `.rulesync/subagents/` | Shared cross-agent subagents (`adversarial-verifier`, `security-auditor`, `fast-explorer`, `ai-detector`, `text-humanizer`, `cross-os-installer-auditor`, `repro-fixture-engineer`, `eval-regression-analyst`, `web-ui-verifier`, `skill-plugin-packager`, `web-researcher`, `repo-optimizer`, `powershell-compat-auditor`, `state-and-sync-auditor`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |
 | `.rulesync/permissions.jsonc`, `.aiignore` | Cross-agent secret read/destructive bash deny rules and ignore patterns | `permissions.deny` in Claude / Antigravity CLI, `~/.gemini/.geminiignore` |
 | `.rulesync/mcp.jsonc` | MCP servers for every agent (agensi) | `mcpServers` in `~/.claude.json` and `~/.gemini/config/mcp_config.json` |
 | `.rulesync/hooks.jsonc` | Hook registrations for `claudecode`, `antigravity-ide`, and `antigravity-cli` | `hooks` in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
@@ -71,10 +71,10 @@ Always removes AgenticContext configs, rules, skills, subagents, hooks, completi
 | `scripts/statusline.py`, `scripts/doctor.py` | Zero-token Claude statusline (`free%`, `5h`/`7d` limits) and `agentic-doctor` (`--fix` auto-repair) | `statusLine` in Claude settings; `~/.local/bin/agentic-doctor` |
 | `scripts/agentic_cli.py`, `completions/` | Unified `agentic-context` CLI (`update`, `version`, `status`, `doctor`, `budget`, `tools`, `memory`, `scan`, `sync-prefs`, `build-plugin`, `install`, `uninstall`, `completion`) and zsh/bash/PowerShell tab completions | `~/.local/bin/agentic-context`, `~/.local/share/agentic-context/completions/` |
 | `scripts/sync_chat_prefs.py` | Checks/syncs `chat/preferences.md` against `.rulesync/rules/global.md` | |
-| `hooks/` | Hook scripts (`dispatch.py`, `pretool.py`, `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `precompact.py`, `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `memory_commit.py`, `git_precommit.py`, `quiet.py`) | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
+| `hooks/` | Hook scripts (`dispatch.py`, `pretool.py`, `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py`, `precompact.py`, `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `memory_commit.py`, `git_precommit.py`, `quiet.py`) | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
 | `claude/settings.json` | Claude-only settings rulesync doesn't manage (skill visibility, env, LSP plugins) | merged into `~/.claude/settings.json` |
 | `chat/preferences.md` | Chat-safe copy of the rules for claude.ai, where hooks and files don't reach | pasted by hand |
-| `memory-engine/` | Default fallback memory store + engine copy; synced machines auto-use `~/backup321/common/agentic-memory` when present | |
+| `memory-engine/` | Default fallback/seed memory store; synced machines auto-use `~/backup321/common/agentic-memory` when present | |
 | `scripts/memory_store.py` | Shared `agent-memory` CLI (`recall`, `read`, `write`, `update`, `feedback`, `forget`, `consolidate`, `sync`, `stats`) with BM25, decay, dedupe, and `backup321` conflict merge | `~/.local/bin/agent-memory` |
 | `scripts/ai_text_detect.py`, `agentic/ai_text.py` | Offline bilingual (EN/PL) stylometric AI-writing detector CLI (`ai-text-detect`) used by `ai-detector` and `text-humanizer` | `~/.local/bin/ai-text-detect` |
 | `scripts/web_research.py` | Keyless web search (`ddgs`) + non-LLM HTML-to-clean-text extraction (`trafilatura`) CLI used by `web-researcher` | `~/.local/bin/web-research` |
@@ -85,7 +85,6 @@ Always removes AgenticContext configs, rules, skills, subagents, hooks, completi
 | `scripts/verify_parity.py` | Parity & regression verification suite for Claude + Antigravity/Gemini | |
 | `scripts/test_modular.py` | Unit & edge-case tests covering `agentic/` modules and CLIs | |
 | `local/project-CLAUDE.template.md` | Template for a project's `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` | |
-| `reports/`, `research_notes/` | Research behind the hooks | |
 
 rulesync owns `hooks` and `mcpServers` in the Claude files and leaves every other key alone; `install.py` preserves existing unmanaged `mcpServers` and non-rulesync Antigravity hook groups across regenerations. With `"delete": false` it never removes skills it didn't write, so a skill removed from `.rulesync/skills/` must also be deleted from `~/.claude/skills/`, `~/.gemini/config/skills/`, and `~/.gemini/antigravity-cli/skills/` by hand.
 

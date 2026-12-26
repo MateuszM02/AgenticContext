@@ -5,11 +5,11 @@ Cross-agent source (`rulesync`, hooks, skills, subagents, MCP, shared memory) in
 ## Layout
 
 - `agentic/` — modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `budget`, `tools_mgr`, `guard/`, `memory/`, `plugin/`, `installer/`)
-- `hooks/` — `dispatch.py` (unified in-process PreToolUse dispatcher for all 5 agents), `pretool.py` (self-protected standalone guard), `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py` (JIT prompt/error recall), `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `memory_commit.py`, `precompact.py`, `git_precommit.py`, `quiet.py`
+- `hooks/` — `dispatch.py` (unified in-process PreToolUse dispatcher + hygiene/live-data guards for all 5 agents), `pretool.py` (self-protected standalone guard), `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py` (JIT prompt/error recall), `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `memory_commit.py`, `precompact.py`, `git_precommit.py`, `quiet.py`
 - `.rulesync/` — rules (`global.md`, `machine.md`), skills, subagents, `hooks.jsonc`, `mcp.jsonc`, `permissions.jsonc`, `.aiignore`
 - `scripts/` — CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `update_deps.py`, `build_plugin.py`, `build_archive.py`, `sync_chat_prefs.py`) and verification suites
 - `completions/` — zsh, bash, and PowerShell argument completers
-- `memory-engine/memory/upstream/` — vendored upstream `hippo-memory` (do not refactor)
+- `memory-engine/store/` — fallback/seed Markdown memory store (vendored TS engine removed in `v1.5.0`)
 
 ## Verify
 
@@ -24,6 +24,6 @@ Also run `python3 -I scripts/doctor.py` and `python3 -I scripts/build_plugin.py 
 - **Frozen tests**: Do not edit `hooks/test_hooks.py`, `scripts/verify_parity.py`, `scripts/verify_improvements.py`, `scripts/verify_7_9.py`, or `scripts/verify_10_15.py`.
 - **Self-protection**: `hooks/pretool.py` and `agentic/guard/*.py` are protected by live `PreToolUse` (`AGENTIC_ALLOW_SELF_EDIT=1` required from the host; never bypass a deny).
 - **Python 3.9 compatibility**: `scripts/` and `.rulesync/skills/*/scripts/*.py` run on macOS `/usr/bin/python3` (3.9); use `from __future__ import annotations`, no backslashes in f-string expressions, and guard 3.10+ stdlib imports (`tomllib`).
-- **Release parity**: Keep `VERSION`, `agentic/plugin/builder.py` plugin manifest version, and `CHANGELOG.md` in sync.
+- **Release parity**: Keep `VERSION` and `CHANGELOG.md` in sync (`agentic/plugin/builder.py` reads `VERSION` dynamically).
 - **No bytecode in skills**: Run skill scripts with `python3 -B` so `skillspector` stays free of `SC8`/`SC9` warnings.
 - **Windows defaults**: Preserve BOM-free UTF-8 writes in `install.ps1` and `read_json(..., encoding="utf-8-sig")`.
