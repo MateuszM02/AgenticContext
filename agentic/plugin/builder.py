@@ -42,7 +42,7 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
         "name": "agentic-context",
         "displayName": "AgenticContext",
         "description": "Cross-agent rules, safety & RTK hooks, shared agent-memory workflow, repository skills, and specialized subagents.",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "author": "MateuszM02",
         "repository": "https://github.com/MateuszM02/AgenticContext",
         "suggestedPrompts": [

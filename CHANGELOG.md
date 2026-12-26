@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+- Added precision-gated Just-In-Time (JIT) memory recall (`agentic/memory/recall.py` + `hooks/memory_recall.py`): pure-Python BM25 with EN/PL stopword filtering, per-conversation dedup, secret filtering, and strict threshold gate (**0%** false positives / 0 tokens on routine prompts, **~131 tok** avg on real matches).
+- Wired `hooks/memory_recall.py` across all 5 agents: Antigravity `PreInvocation` (prompt + `invocationNum > 1` transcript error pitfall lookup), Claude/Copilot/Cursor `UserPromptSubmit`/`beforeSubmitPrompt` + `PostToolUseFailure` error lookup, and Codex `UserPromptSubmit`.
+- Added debounced retrieval-hit tracking (`record_recall_hits` / `flush_recall_hits`) across `agent-memory recall`/`read` and JIT injections, flushed automatically in `session_end.py` and `agent-memory sync` so `retrieval_count`, `last_retrieved`, and decay scoring work in practice.
+- Upgraded `session_start.py` to prioritize top 3 active-project `pitfall`/`decision` entries with short inline body snippets + IDs, trim global startup titles from 4 to 2, and check `buffer`/`semantic` dir mtimes in `INDEX.md` fast-path.
+- Tightened `session_end.py` Stop reflection to require >=1 file edit or >=2 command/search calls (skipping pure Q&A and single-command lookups), added a concise recall trigger rule to `.rulesync/rules/global.md`, and cleaned up redundant `scan.py` branch + dead `cur_root_keys` assignment in `config.py`.
+
 ## 1.3.0
 - Added unified in-process PreToolUse dispatcher (`hooks/dispatch.py`) collapsing 3–6 serial Python subprocesses per tool call into one VM across all 5 agents (~2–5x faster: AGY 200→104 ms, Claude 185→87 ms, Codex/Copilot/Cursor ~420→85 ms).
 - Added `agentic-context budget [--bench] [--json]` (`agentic/budget.py`) measuring startup token footprint and hook latency across all 5 agents, and `agentic-context tools [list|enable|disable]` (`agentic/tools_mgr.py`) toggling optional plugins and MCP servers.
