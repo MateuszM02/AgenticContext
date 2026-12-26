@@ -1,6 +1,6 @@
 ---
 name: subscription-cli-llm
-description: Wrapper contract for local subscription CLIs (claude, codex, agy): env stripping, tier slugs, BOM piping, and mock tests.
+description: "Wrapper contract for local subscription CLIs (claude, codex, agy): env stripping, tier slugs, BOM piping, and mock tests."
 ---
 # Subscription CLI LLM Wrappers
 

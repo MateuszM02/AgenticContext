@@ -1,6 +1,6 @@
 ---
 name: localhost-web-ui
-description: Security and persistence checklist for 127.0.0.1 web dashboards: Host/Origin CSRF checks, atomic saves, write-only secrets.
+description: "Security and persistence checklist for 127.0.0.1 web dashboards: Host/Origin CSRF checks, atomic saves, write-only secrets."
 ---
 # Localhost Web UI Checklist
 
