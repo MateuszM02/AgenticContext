@@ -31,6 +31,9 @@ STOPWORDS = frozenset({
     "set", "new", "old", "same", "next", "last", "here", "there", "them", "they", "their", "been",
     "being", "does", "did", "doing", "dont", "cant", "wont", "isnt", "arent", "like", "give", "keep",
     "create", "created", "write", "written", "read", "rename", "move", "open", "close", "start", "stop",
+    "format", "clean", "cleanly", "json", "string", "dict", "value", "values", "function", "variable",
+    "explain", "returns", "return", "button", "color", "background", "typo", "helper", "unused",
+    "complexity", "output", "input", "result", "results", "data", "text", "name", "type", "mode",
     # Polish conversational / coding filler
     "czy", "jak", "nie", "tak", "ale", "oraz", "lub", "dla", "bez", "pod", "nad", "przy", "przez",
     "jest", "są", "być", "był", "była", "było", "może", "można", "zrób", "pokaż", "sprawdź", "dodaj",
@@ -177,11 +180,15 @@ def jit_recall(
             continue
 
         # Precision gate: require >=2 distinct hits OR 1 rare/technical term in title/tags
-        strong_multi = len(matched_terms) >= 2 and bm25 >= 2.0
+        # Scale BM25 floor smoothly for tiny corpora (N < 20) where max IDF is naturally smaller.
+        idf_scale = min(1.0, math.log(n_docs + 1.5) / math.log(20.0))
+        min_multi = 2.0 * idf_scale
+        min_single = 2.6 * idf_scale
+        strong_multi = len(matched_terms) >= 2 and bm25 >= min_multi
         strong_single = any(
             (t in tech_tokens or (len(t) >= 6 and df.get(t, 999) <= rare_cutoff))
             for t in matched_title_terms
-        ) and bm25 >= 2.6
+        ) and bm25 >= min_single
         if not (strong_multi or strong_single):
             continue
 

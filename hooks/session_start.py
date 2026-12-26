@@ -15,9 +15,10 @@ if str(REPO) not in sys.path:
 
 from agentic.common import strip_jsonc  # noqa: E402
 from agentic.memory.paths import resolve_store  # noqa: E402
+from agentic.memory.recall import _truncate_body, matching_project_keys  # noqa: E402
 from agentic.memory.store import load_entries  # noqa: E402
 from agentic.security import has_secret  # noqa: E402
-from agentic.yaml_frontmatter import split_frontmatter  # noqa: E402
+from agentic.yaml_frontmatter import parse_memory_md, split_frontmatter  # noqa: E402
 
 _OPTIONAL_CLIS = (
     ("codebase-memory-mcp", "code graph"),
@@ -47,37 +48,6 @@ def read_handoff(cwd: str) -> str:
     return ""
 
 
-def matching_project_keys(store: Path, cwd: str) -> set[str]:
-    keys: set[str] = set()
-    proj_dir = store / "projects"
-    if not proj_dir.is_dir():
-        return keys
-    try:
-        abs_cwd = os.path.normcase(os.path.realpath(cwd))
-        base = os.path.basename(abs_cwd).lower()
-    except OSError:
-        return keys
-    for p in proj_dir.iterdir():
-        if not p.is_dir():
-            continue
-        meta_file = p / "PROJECT.json"
-        if meta_file.is_file():
-            try:
-                meta = json.loads(meta_file.read_text(encoding="utf-8"))
-                pdir = meta.get("dir")
-                if pdir and os.path.normcase(os.path.realpath(pdir)) == abs_cwd:
-                    keys.add(p.name)
-                    continue
-                if base and (str(meta.get("name") or "").lower() == base or p.name.lower() == base):
-                    keys.add(p.name)
-                    continue
-            except Exception:
-                pass
-        if base and p.name.lower() == base:
-            keys.add(p.name)
-    return keys
-
-
 def _load_from_index(store: Path) -> list[dict] | None:
     """Fast-paths SessionStart memory summary from pre-built INDEX.md when present and fresh."""
     idx_file = store / "INDEX.md"
@@ -85,16 +55,20 @@ def _load_from_index(store: Path) -> list[dict] | None:
         return None
     try:
         idx_mtime = idx_file.stat().st_mtime_ns
-        # Verify INDEX.md isn't older than global/episodic or projects/ dirs
-        for sub in (store / "global" / "episodic", store / "projects"):
+        # Verify INDEX.md isn't older than global/projects layer dirs
+        for layer in ("episodic", "buffer", "semantic"):
+            sub = store / "global" / layer
             if sub.is_dir() and sub.stat().st_mtime_ns > idx_mtime:
                 return None
         proj_root = store / "projects"
         if proj_root.is_dir():
+            if proj_root.stat().st_mtime_ns > idx_mtime:
+                return None
             for p in proj_root.iterdir():
-                ep = p / "episodic"
-                if ep.is_dir() and ep.stat().st_mtime_ns > idx_mtime:
-                    return None
+                for layer in ("episodic", "buffer", "semantic"):
+                    ep = p / layer
+                    if ep.is_dir() and ep.stat().st_mtime_ns > idx_mtime:
+                        return None
         raw = idx_file.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
@@ -121,19 +95,41 @@ def _load_from_index(store: Path) -> list[dict] | None:
         except ValueError:
             continue
         pinned = any(p == "pinned" for p in parts[3:])
+        rel_file = parts[-1] if parts[-1].endswith(".md") else ""
+        hippo_id = mem_id.split(":")[-1]
         pk = None
         if cur_scope == "project" and mem_id.startswith("project:"):
             segs = mem_id.split(":", 2)
             pk = segs[1] if len(segs) == 3 else None
         items.append({
+            "id": mem_id,
+            "hippo_id": hippo_id,
             "scope": cur_scope or ("global" if mem_id.startswith("global:") else "project"),
             "project_key": pk,
             "kind": kind.strip(),
             "title": title.strip(),
+            "body": "",
+            "file": rel_file,
             "strength": strength,
             "pinned": pinned,
         })
     return items if items else None
+
+
+def _entry_snippet(store: Path, item: dict, max_chars: int = 120) -> str:
+    body = str(item.get("body") or "")
+    if not body and item.get("file"):
+        fp = store / str(item["file"])
+        try:
+            if fp.is_file():
+                _, body = parse_memory_md(fp)
+                lines = body.splitlines()
+                body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+        except OSError:
+            body = ""
+    if not body or has_secret(body):
+        return ""
+    return _truncate_body(body, max_chars)
 
 
 def memory_context_block(cwd: str) -> str:
@@ -147,21 +143,31 @@ def memory_context_block(cwd: str) -> str:
         return ""
 
     proj_keys = matching_project_keys(store, cwd)
-    proj_items = sorted(
-        [i for i in items if i["scope"] == "project" and i["project_key"] in proj_keys],
-        key=lambda x: (not x["pinned"], -x["strength"], x["title"]),
-    )[:4]
-    global_items = sorted(
-        [i for i in items if i["scope"] == "global"],
-        key=lambda x: (not x["pinned"], -x["strength"], x["title"]),
-    )[:4]
+    proj_items = [
+        i for i in items
+        if i["scope"] == "project" and i["project_key"] in proj_keys and not has_secret(i["title"])
+    ]
+    proj_items.sort(
+        key=lambda x: (x["kind"] not in ("pitfall", "decision"), not x["pinned"], -x["strength"], x["title"])
+    )
+    proj_items = proj_items[:3]
+
+    global_items = [i for i in items if i["scope"] == "global" and not has_secret(i["title"])]
+    global_items.sort(key=lambda x: (not x["pinned"], -x["strength"], x["title"]))
+    global_items = global_items[:2]
 
     lines = [
-        f"Shared memory store: `{store.as_posix()}` ({len(items)} active). "
+        f"Shared memory store: `{store.as_posix()}` ({len(items)} active; JIT recall active). "
         'Use `agent-memory recall "<query>"` / `agent-memory write --kind <kind> --title "..." --body "..."`.',
     ]
     if proj_items:
-        lines.append("Project memories: " + "; ".join(f"[{i['kind']}] {i['title']}" for i in proj_items))
+        formatted = []
+        for i in proj_items:
+            hid = i.get("hippo_id") or str(i.get("id") or "").split(":")[-1]
+            snip = _entry_snippet(store, i, 120)
+            label = f"[{i['kind']}] {i['title']} ({hid})" if hid else f"[{i['kind']}] {i['title']}"
+            formatted.append(f"{label}: {snip}" if snip else label)
+        lines.append("Project memories: " + "; ".join(formatted))
     if global_items:
         lines.append("Top global memories: " + "; ".join(f"[{i['kind']}] {i['title']}" for i in global_items))
     return "\n".join(lines)

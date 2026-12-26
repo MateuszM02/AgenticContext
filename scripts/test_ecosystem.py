@@ -237,6 +237,13 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
         ):
             assert p.is_file(), f"missing generated file: {p}"
 
+        # Verify JIT memory_recall.py hooks are installed across all 5 agents
+        assert "memory_recall.py" in (home / ".gemini" / "config" / "hooks.json").read_text()
+        assert "memory_recall.py" in (home / ".claude" / "settings.json").read_text()
+        assert "memory_recall.py" in (home / ".codex" / "hooks.json").read_text()
+        assert "memory_recall.py" in (home / ".copilot" / "hooks" / "copilot-hooks.json").read_text()
+        assert "memory_recall.py" in (home / ".cursor" / "hooks.json").read_text()
+
         # Uninstall --home preserves user entries and removes managed entries
         ru = subprocess.run([sys.executable, "-I", str(REPO / "uninstall.py"), "--home", str(home)], cwd=REPO, capture_output=True, text=True)
         assert ru.returncode == 0, f"uninstall failed:\n{ru.stdout}\n{ru.stderr}"
@@ -249,10 +256,13 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
         assert "AgenticContext MCP" not in cx_after and "user_codex" in cx_after
         assert "echo user-cop" in (home / ".copilot" / "hooks" / "copilot-hooks.json").read_text()
         assert "hook_adapter.py" not in (home / ".copilot" / "hooks" / "copilot-hooks.json").read_text()
+        assert "memory_recall.py" not in (home / ".copilot" / "hooks" / "copilot-hooks.json").read_text()
         assert "echo user-cur" in (home / ".cursor" / "hooks.json").read_text()
         assert "hook_adapter.py" not in (home / ".cursor" / "hooks.json").read_text()
+        assert "memory_recall.py" not in (home / ".cursor" / "hooks.json").read_text()
         assert "echo user-cx" in (home / ".codex" / "hooks.json").read_text()
         assert "hook_adapter.py" not in (home / ".codex" / "hooks.json").read_text()
+        assert "memory_recall.py" not in (home / ".codex" / "hooks.json").read_text()
         assert not (home / ".config" / "mcpls" / "mcpls.toml").exists()
         assert not (home / ".agents" / "skills" / "repo-architect").exists()
         assert not (home / ".agents" / "skills" / "upgrade-loop").exists()

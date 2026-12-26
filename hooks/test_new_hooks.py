@@ -384,6 +384,141 @@ def test_dispatch_and_session_start_targets() -> None:
         assert "Fast index title" in txt, txt
 
 
+def test_memory_recall_and_tracking() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        store = tmp / "store"
+        ep = store / "global" / "episodic"
+        proj_ep = store / "projects" / "demo-repo" / "episodic"
+        ep.mkdir(parents=True)
+        proj_ep.mkdir(parents=True)
+        (store / "projects" / "demo-repo" / "PROJECT.json").write_text(
+            json.dumps({"key": "demo-repo", "name": "demo-repo", "dir": str(tmp / "demo-repo")}),
+            encoding="utf-8",
+        )
+        cli = str(HERE.parent / "scripts" / "memory_store.py")
+        id_g = subprocess.run(
+            [sys.executable, "-I", cli, "--store", str(store), "write",
+             "--kind", "pitfall", "--title", "ddgs region wt-wt DNSError",
+             "--body", "Passing region='wt-wt' raises DNSError against wt.wikipedia.org; omit region or use us-en."],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        id_p = subprocess.run(
+            [sys.executable, "-I", cli, "--store", str(store), "write",
+             "--kind", "decision", "--scope", "project", "--project", "demo-repo",
+             "--title", "Use pgvector index for demo-repo",
+             "--body", "Store embeddings with ivfflat index on PostgreSQL."],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        # Plant a secret-bearing entry directly on disk to prove JIT recall & SessionStart skip it
+        fake_tok = "ghp_" + "a1B2" * 9
+        (ep / "mem_secret00001.md").write_text(
+            f"---\nid: mem_secret00001\ncreated: \"2026-12-20T00:00:00.000Z\"\n"
+            f"last_retrieved: \"2026-12-20T00:00:00.000Z\"\nretrieval_count: 0\nstrength: 1\n"
+            f"half_life_days: 365\nlayer: episodic\ntags: [pitfall]\npinned: false\n---\n\n"
+            f"Leak ddgs secret\n\nToken is {fake_tok}\n",
+            encoding="utf-8",
+        )
+
+        dedup_file = tmp / "dedup.json"
+        hits_file = tmp / "hits.json"
+        env = {
+            "APPFORGE_MEMORY_DIR": str(store),
+            "AGENTIC_RECALL_DEDUP_FILE": str(dedup_file),
+            "AGENTIC_RECALL_HITS_FILE": str(hits_file),
+            "AGENTIC_STOP_WATERMARK_FILE": str(tmp / "wm.json"),
+        }
+
+        # 1. Matching prompt injects body on AGY, Claude, Codex, Copilot, Cursor
+        for tgt in ("agy", "claude", "codex", "copilot", "cursor"):
+            d_file = tmp / f"dedup-{tgt}.json"
+            t_env = {**env, "AGENTIC_RECALL_DEDUP_FILE": str(d_file)}
+            ev = (
+                {"conversationId": f"c-{tgt}", "lastUserInput": "Why does ddgs throw DNSError with wt-wt?", "cwd": str(tmp / "demo-repo")}
+                if tgt == "agy"
+                else {"session_id": f"c-{tgt}", "prompt": "Why does ddgs throw DNSError with wt-wt?", "cwd": str(tmp / "demo-repo")}
+            )
+            r = _run_hook("memory_recall.py", ev, t_env, args=("--target", tgt, "--event", "prompt"))
+            blob = json.dumps(r)
+            assert "us-en" in blob and fake_tok not in blob, (tgt, r)
+
+            # Repeat same prompt in same conversation -> 0 tokens (deduped)
+            r_dup = _run_hook("memory_recall.py", ev, t_env, args=("--target", tgt, "--event", "prompt"))
+            assert r_dup == {}, (tgt, r_dup)
+
+        # 2. Chitchat / generic prompt -> 0 tokens
+        r_miss = _run_hook(
+            "memory_recall.py",
+            {"conversationId": "c-miss", "lastUserInput": "Please fix the typo and commit and push", "cwd": str(tmp / "demo-repo")},
+            env,
+            args=("--target", "agy", "--event", "prompt"),
+        )
+        assert r_miss == {}, r_miss
+
+        # 3. PostToolUseFailure error mode matches pitfall
+        r_err = _run_hook(
+            "memory_recall.py",
+            {"session_id": "c-err", "error": "ddgs.exceptions.DNSError: wt-wt failed", "tool_input": {"command": "python3 search.py"}, "cwd": str(tmp / "demo-repo")},
+            env,
+            args=("--target", "claude", "--event", "error"),
+        )
+        assert "us-en" in json.dumps(r_err) and "Known pitfall" in json.dumps(r_err), r_err
+
+        # 4. AGY PreInvocation invocationNum=2 transcript error lookup
+        tx = tmp / "agy_err.jsonl"
+        tx.write_text(
+            "\n".join([
+                json.dumps({"type": "USER_INPUT", "content": "Run search script"}),
+                json.dumps({"type": "TOOL_RESPONSE", "error": "DNSError on ddgs region wt-wt"}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        env_tx = {**env, "AGENTIC_RECALL_DEDUP_FILE": str(tmp / "dedup-tx.json")}
+        _run_hook("memory_recall.py", {"conversationId": "c-tx", "invocationNum": 1, "lastUserInput": "Run search script", "cwd": str(tmp / "demo-repo")}, env_tx, args=("--target", "agy", "--event", "prompt"))
+        r_tx = _run_hook("memory_recall.py", {"conversationId": "c-tx", "invocationNum": 2, "lastUserInput": "Run search script", "transcriptPath": str(tx), "cwd": str(tmp / "demo-repo")}, env_tx, args=("--target", "agy", "--event", "prompt"))
+        assert "us-en" in json.dumps(r_tx) and "Known pitfall" in json.dumps(r_tx), r_tx
+
+        # 5. Debounced hit flush via session_end.py increments retrieval_count
+        assert hits_file.is_file(), "pending-recall-hits.json not created"
+        _run_hook("session_end.py", {"terminationReason": "done"}, env, args=("--format", "agy", "--event", "session_end"))
+        g_md = (ep / f"{id_g.split(':')[1]}.md").read_text(encoding="utf-8")
+        assert "retrieval_count: 1" in g_md, g_md
+
+        # 6. session_start.py inlines project pitfall/decision snippet + ID and skips secret
+        r_ss = _run_hook("session_start.py", {"workspacePath": str(tmp / "demo-repo")}, env, args=("--format", "agy"))
+        ss_msg = r_ss["injectSteps"][0]["systemMessage"]["systemMessage"]
+        assert "ivfflat index" in ss_msg and id_p.split(":")[-1] in ss_msg and fake_tok not in ss_msg, ss_msg
+
+        # 7. session_end.py skips pure Q&A and 1-command lookups, prompts on edit or >=2 commands
+        for fname, lines, expect_prompt in (
+            ("qa.jsonl", [{"step_index": 0, "type": "USER_INPUT", "content": "x" * 120}], False),
+            ("one_cmd.jsonl", [
+                {"step_index": 0, "type": "USER_INPUT", "content": "Check git status"},
+                {"step_index": 1, "type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "git status"}}]},
+            ], False),
+            ("two_cmds.jsonl", [
+                {"step_index": 0, "type": "USER_INPUT", "content": "Debug test"},
+                {"step_index": 1, "type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "pytest"}}]},
+                {"step_index": 2, "type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "git diff"}}]},
+            ], True),
+        ):
+            tx_p = tmp / fname
+            tx_p.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+            rs = _run_hook(
+                "session_end.py",
+                {
+                    "conversationId": f"stop-{fname}",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "continuationActive": False,
+                    "cwd": "/workspace/demo-repo",
+                    "transcriptPath": str(tx_p),
+                },
+                env,
+                args=("--format", "agy", "--event", "stop"),
+            )
+            assert (rs.get("decision") == "continue") is expect_prompt, (fname, rs)
+
+
 if __name__ == "__main__":
     test_commit_guard()
     test_agy_guard()
@@ -391,4 +526,5 @@ if __name__ == "__main__":
     test_drift_notify()
     test_session_start_optional_tools()
     test_dispatch_and_session_start_targets()
-    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools, dispatch_5agent)")
+    test_memory_recall_and_tracking()
+    print("PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, session_start_optional_tools, dispatch_5agent, memory_recall)")

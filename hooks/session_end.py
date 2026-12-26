@@ -25,6 +25,7 @@ if str(HOOKS_DIR) not in sys.path:
 
 from _hook_io import atomic_write_json, git_run, is_temp_dir as _is_temp_dir_base, state_path  # noqa: E402
 from agentic.memory.paths import resolve_store  # noqa: E402
+from agentic.memory.recall import flush_recall_hits  # noqa: E402
 from agentic.memory.sync import sync_store  # noqa: E402
 
 REFLECT_REASON = (
@@ -54,10 +55,7 @@ def _already_marked(turn_key: str) -> bool:
         return False
     except Exception:
         return False
-_SUBSTANTIVE_TOOLS = {
-    "run_command",
-    "Bash",
-    "PowerShell",
+_MUTATING_TOOLS = {
     "edit_file",
     "write_file",
     "write_to_file",
@@ -67,6 +65,11 @@ _SUBSTANTIVE_TOOLS = {
     "Write",
     "MultiEdit",
     "NotebookEdit",
+}
+_EXEC_TOOLS = {
+    "run_command",
+    "Bash",
+    "PowerShell",
     "search_web",
     "call_mcp_tool",
 }
@@ -76,6 +79,10 @@ def sync_and_commit_store() -> None:
     store = resolve_store(None)
     if not store.is_dir():
         return
+    try:
+        flush_recall_hits(store)
+    except Exception:
+        pass
     sync_store(store)
     git_dir = git_run(store, "rev-parse", "--absolute-git-dir").stdout.strip()
     busy = git_dir and any(
@@ -184,7 +191,8 @@ def _inspect_turn_transcript(transcript_path: str, is_agy: bool) -> dict[str, ob
 
     turn_entries = entries[last_user_idx + 1 :] if last_user_idx >= 0 else entries
     wrote_memory = False
-    tool_count = 0
+    mutating_count = 0
+    exec_count = 0
 
     for entry in turn_entries:
         calls: list[tuple[str, dict]] = []
@@ -203,7 +211,10 @@ def _inspect_turn_transcript(transcript_path: str, is_agy: bool) -> dict[str, ob
                         )
 
         for name, args in calls:
-            tool_count += 1 if name in _SUBSTANTIVE_TOOLS else 0
+            if name in _MUTATING_TOOLS:
+                mutating_count += 1
+            elif name in _EXEC_TOOLS:
+                exec_count += 1
             args_path = str(args.get("Path") or args.get("TargetFile") or args.get("file_path") or "")
             cmd_str = str(args.get("CommandLine") or args.get("command") or "")
             if (
@@ -219,7 +230,8 @@ def _inspect_turn_transcript(transcript_path: str, is_agy: bool) -> dict[str, ob
     return {
         "turn_marker": str(last_user_step if last_user_step is not None else "head"),
         "user_text": last_user_text,
-        "tool_count": tool_count,
+        "mutating_count": mutating_count,
+        "exec_count": exec_count,
         "wrote_memory": wrote_memory,
     }
 
@@ -250,7 +262,8 @@ def should_prompt_memory_reflection(ev: dict, is_agy: bool) -> bool:
         return False
 
     user_text = last_user or str(info["user_text"] or "")
-    if int(info["tool_count"]) == 0 and len(user_text) < 80:
+    # Prompt reflection only after at least one file edit or >=2 command/search calls (skip Q&A and 1-command lookups).
+    if int(info["mutating_count"]) == 0 and int(info["exec_count"]) < 2:
         return False
 
     conv_id = str(ev.get("conversationId") or ev.get("session_id") or transcript)
