@@ -28,6 +28,7 @@ from agentic.installer.ecosystem import ensure_mcpls_config, sync_cross_agent_mc
 from agentic.memory.paths import resolve_default_memory_dir
 from agentic.plugin import build_plugin, validate_plugin
 from agentic.rules_gen import hook_command, render_machine_rules
+from agentic.yaml_frontmatter import strip_frontmatter
 
 
 def managed_permission_denies(target: str, home: Path | None = None) -> set[str]:
@@ -405,6 +406,20 @@ def rulesync_generate(home: Path) -> None:
         home / ".copilot" / "instructions" / "machine.instructions.md",
     ):
         write_lf(dest, machine_md)
+    codex_agents_md = home / ".codex" / "AGENTS.md"
+    if codex_agents_md.is_file():
+        codex_txt = codex_agents_md.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+        machine_body = strip_frontmatter(machine_md).strip()
+        placeholder_re = re.compile(
+            r"# This machine\s*\n\s*- Deployed copies are generated per OS.*?(?=\n#\s|\Z)",
+            re.S,
+        )
+        if placeholder_re.search(codex_txt):
+            updated_codex = placeholder_re.sub(lambda _: machine_body + "\n", codex_txt, count=1)
+            write_lf(codex_agents_md, updated_codex)
+        elif "Deployed copies are generated per OS" in codex_txt:
+            updated_codex = re.sub(r"(?m)^.*Deployed copies are generated per OS.*$", machine_body, codex_txt, count=1)
+            write_lf(codex_agents_md, updated_codex)
 
     bin_dir = home / ".local" / "bin"
     if prev_codex_user_mcps and codex_toml.is_file():

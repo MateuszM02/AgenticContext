@@ -28,7 +28,8 @@
     "fewer-permission-prompts": "name-only",
     "artifact-design": "name-only",
     "artifact-diagramming": "name-only",
-    "artifact-capabilities": "name-only"
+    "artifact-capabilities": "name-only",
+    "memory-archive": "name-only"
   },
   "enabledPlugins": {
     "typescript-lsp@claude-plugins-official": true,

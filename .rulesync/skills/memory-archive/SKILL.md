@@ -1,6 +1,6 @@
 ---
 name: memory-archive
-description: Lessons and decisions from AppForge memory. Use for Claude Code setup (plugins, hooks, skills, MCP scopes, startup context), repo_search, rerankers, the repo-finder skills, Agensi packaging, Haiku skill tests, or shopping research in Poland, or when the user refers to an earlier finding.
+description: Fallback read-only snapshot of AppForge memory plus agent-memory CLI command reference.
 ---
 
 Read `references/INDEX.md`, which has one line per entry: kind, title, file. Open only the entries that match the task.

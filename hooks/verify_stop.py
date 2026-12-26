@@ -122,6 +122,16 @@ def _detect_verify_cmd(root: Path) -> tuple[list[str], int] | None:
     if (root / "go.mod").is_file() and shutil.which("go"):
         return (["go", "test", "./..."], 45)
 
+    tests_dir = root / "tests"
+    pwsh_bin = shutil.which("pwsh")
+    if tests_dir.is_dir() and pwsh_bin:
+        core_ps = tests_dir / "core.tests.ps1"
+        if core_ps.is_file():
+            return ([pwsh_bin, "-NoProfile", "-File", str(core_ps)], 45)
+        ps_tests = sorted(tests_dir.glob("*.tests.ps1"))
+        if ps_tests:
+            return ([pwsh_bin, "-NoProfile", "-File", str(ps_tests[0])], 45)
+
     return None
 
 

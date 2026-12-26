@@ -125,16 +125,16 @@ def jit_recall(
         return []
 
     excluded = set(exclude_ids)
-    items = load_entries(store)
+    proj_keys = matching_project_keys(store, cwd)
+    items = load_entries(store, scope="global")
+    for pk in sorted(proj_keys):
+        items.extend(load_entries(store, scope="project", project_key=pk))
     if not items:
         return []
 
-    proj_keys = matching_project_keys(store, cwd)
     candidates: list[dict] = []
     for it in items:
         if it["id"] in excluded or it["hippo_id"] in excluded:
-            continue
-        if it["scope"] == "project" and it["project_key"] not in proj_keys:
             continue
         if kinds is not None and it["kind"] not in kinds:
             continue

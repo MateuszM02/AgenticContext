@@ -40,7 +40,7 @@ _AGENT_PATHS = {
     "codex": {
         "rules": [Path(".codex") / "AGENTS.md"],
         "machine": [],
-        "skills": [Path(".codex") / "skills"],
+        "skills": [Path(".agents") / "skills", Path(".codex") / "skills"],
         "agents": [Path(".codex") / "agents"],
         "agent_glob": "*.toml",
         "mcp_toml": Path(".codex") / "config.toml",
@@ -57,6 +57,7 @@ _AGENT_PATHS = {
     },
     "cursor": {
         "rules": [Path(".cursor") / "rules" / "global.mdc"],
+        "rules_dirs": [Path(".cursor") / "rules"],
         "machine": [],
         "skills": [Path(".cursor") / "skills"],
         "agents": [Path(".cursor") / "agents"],
@@ -89,9 +90,32 @@ def _read_chars(paths: list[Path]) -> int:
     return total
 
 
+def _read_rules_chars(home: Path, spec: dict) -> int:
+    seen: set[Path] = set()
+    candidates: list[Path] = []
+    for rel in spec["rules"]:
+        p = home / rel
+        if p not in seen:
+            seen.add(p)
+            candidates.append(p)
+    for drel in spec.get("rules_dirs", ()):
+        d = home / drel
+        try:
+            if not d.is_dir():
+                continue
+            for p in sorted(d.iterdir()):
+                if p.suffix.lower() in (".mdc", ".md") and p not in seen:
+                    seen.add(p)
+                    candidates.append(p)
+        except OSError:
+            continue
+    return _read_chars(candidates)
+
+
 def _skills_meta_chars(dirs: list[Path]) -> tuple[int, int]:
     count = 0
     chars = 0
+    seen_names: set[str] = set()
     for d in dirs:
         try:
             if not d.is_dir():
@@ -100,6 +124,8 @@ def _skills_meta_chars(dirs: list[Path]) -> tuple[int, int]:
         except OSError:
             continue
         for sd in entries:
+            if sd.name in seen_names:
+                continue
             sm = sd / "SKILL.md"
             try:
                 ok = sd.is_dir() and sm.is_file()
@@ -110,6 +136,7 @@ def _skills_meta_chars(dirs: list[Path]) -> tuple[int, int]:
                     fm, _ = split_frontmatter(sm.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
                     continue
+                seen_names.add(sd.name)
                 count += 1
                 chars += len(str(fm.get("name") or sd.name)) + len(str(fm.get("description") or "")) + 8
     return count, chars
@@ -141,24 +168,26 @@ def _agents_meta_chars(dirs: list[Path], pattern: str) -> tuple[int, int]:
     return count, chars
 
 
-def _count_mcp_servers(home: Path, spec: dict) -> int:
+def _count_mcp_servers(home: Path, spec: dict) -> int | None:
     if "mcp_json" in spec:
         p = home / spec["mcp_json"]
-        if not _safe_is_file(p):
-            return 0
         try:
+            if not p.is_file():
+                return 0
             data = read_json(p)
             return len(mcp_servers_of(data, p))
-        except (OSError, ValueError, SystemExit):
+        except OSError:
+            return None
+        except (ValueError, SystemExit):
             return 0
     if "mcp_toml" in spec:
         p = home / spec["mcp_toml"]
-        if not _safe_is_file(p):
-            return 0
         try:
+            if not p.is_file():
+                return 0
             raw = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
-            return 0
+            return None
         return len(set(re.findall(r"(?m)^\s*\[mcp_servers\.([A-Za-z0-9_-]+)\]\s*$", raw)))
     return 0
 
@@ -203,7 +232,7 @@ def compute_budget(home: Path, repo: Path = REPO, run_bench: bool = False) -> di
     warnings: list[str] = []
 
     for name, spec in _AGENT_PATHS.items():
-        rules_chars = _read_chars([home / r for r in spec["rules"]])
+        rules_chars = _read_rules_chars(home, spec)
         machine_chars = _read_chars([home / r for r in spec["machine"]])
         ss_chars = _session_start_chars(repo, spec["target_flag"], repo)
         skills_n, skills_chars = _skills_meta_chars([home / d for d in spec["skills"]])
@@ -212,8 +241,11 @@ def compute_budget(home: Path, repo: Path = REPO, run_bench: bool = False) -> di
 
         static_chars = rules_chars + machine_chars + ss_chars + skills_chars + agents_chars
         static_tokens = _est_tokens(static_chars)
-        mcp_est_tokens = mcp_n * _EST_MCP_TOKENS_PER_SERVER
+        mcp_num = 0 if mcp_n is None else mcp_n
+        mcp_est_tokens = mcp_num * _EST_MCP_TOKENS_PER_SERVER
         total_est_tokens = static_tokens + mcp_est_tokens
+        if mcp_n is None:
+            warnings.append(f"{name}: MCP config unreadable (permission or OS error)")
         status = "warn" if static_tokens > TOKEN_WARN_THRESHOLD else "ok"
         if status == "warn":
             warnings.append(f"{name}: static startup context ~{static_tokens} tokens (> {TOKEN_WARN_THRESHOLD})")
@@ -276,10 +308,11 @@ def format_budget(report: dict) -> str:
     ]
     for name, a in report["agents"].items():
         flag = " !" if a["status"] == "warn" else ""
+        mcp_col = "?/??" if a["mcp_servers"] is None else f"{a['mcp_servers']:>2}/~{a['mcp_est_tokens']:<6}"
         lines.append(
             f"{name:<12} {a['rules_tokens']:>6} {a['machine_tokens']:>5} {a['session_start_tokens']:>6} "
             f"{a['skills_count']:>2}/{a['skills_meta_tokens']:<5} {a['agents_count']:>2}/{a['agents_meta_tokens']:<5} "
-            f"{a['mcp_servers']:>2}/~{a['mcp_est_tokens']:<6} {a['static_tokens']:>7} {a['total_est_tokens']:>7}{flag}"
+            f"{mcp_col:<10} {a['static_tokens']:>7} {a['total_est_tokens']:>7}{flag}"
         )
     if report.get("bench_ms"):
         lines.append("")

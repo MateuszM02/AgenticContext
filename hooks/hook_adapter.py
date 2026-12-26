@@ -254,6 +254,24 @@ def main() -> None:
             print(out)
         return
 
+    # Fast in-process path for PostToolUse memory_commit.py (skip unrelated tools immediately).
+    if script_name == "memory_commit.py" and args.event == "post":
+        ctool = str(canonical.get("tool_name") or "")
+        if ctool not in ("Bash", "PowerShell", "run_command") and "memory_" not in ctool:
+            print("{}")
+            return
+        hooks_dir = str(REPO / "hooks")
+        if hooks_dir not in sys.path:
+            sys.path.insert(0, hooks_dir)
+        try:
+            import memory_commit  # noqa: E402
+
+            memory_commit.handle_event(canonical)
+        except Exception:
+            pass
+        print("{}")
+        return
+
     res = subprocess.run(
         [sys.executable, "-I", str(script_path), *extra],
         input=json.dumps(canonical).encode("utf-8"),

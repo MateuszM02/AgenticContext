@@ -1,11 +1,9 @@
 # memory-engine
 
-AppForge's memory: the live store, plus a preserved copy of the engine code. Not wired into the plugin.
+AppForge-compatible Markdown memory store (not wired into the plugin).
 
-- `memory/`: tracked files from MateuszM02/AppForge at commit `c261b31f9d79e5dafc68e19eb0d673eec7b32112`. It compiles only with AppForge's root `tsconfig.json`, so it does not run on its own.
-- `memory/upstream/`: hippo-memory, MIT, Copyright (c) 2026 Keith So. See `memory/UPSTREAM.md`.
-- `LICENSE`, `THIRD_PARTY_NOTICES.md`: from AppForge.
-- `store/`: fallback memory store, plus schema used when syncing across machines via `backup321` (`~/backup321/common/agentic-memory`). `APPFORGE_MEMORY_DIR` (or `BACKUP321_COMMON_DIR`, or `localRoot/common/agentic-memory` from `backup321`'s `config.json`) overrides this location so Claude Code, Antigravity, and Gemini share one live store without using GitHub PRs. `hippo.db` is ignored/invalidated whenever Markdown files update so AppForge rebuilds it cleanly.
+- `store/`: fallback/seed memory store and schema used when syncing across machines via `backup321` (`~/backup321/common/agentic-memory`). `APPFORGE_MEMORY_DIR` (or `BACKUP321_COMMON_DIR`, or `localRoot/common/agentic-memory` from `backup321`'s `config.json`) overrides this location so Claude Code, Antigravity, and Gemini share one live store without using GitHub PRs. `hippo.db` is ignored/invalidated whenever Markdown files update so AppForge rebuilds it cleanly.
+- The vendored TypeScript engine copy (`memory/`) was removed in `v1.5.0`; Python runtime logic lives in `agentic/memory/` and `scripts/memory_store.py`.
 
 ## Store upkeep
 

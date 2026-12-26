@@ -198,6 +198,8 @@ def clean_rules_and_skills(home: Path) -> None:
         Path(".codex") / "AGENTS.md",
         Path(".copilot") / "copilot-instructions.md",
         Path(".copilot") / "instructions" / "machine.instructions.md",
+        Path(".cursor") / "rules" / "global.mdc",
+        Path(".cursor") / "rules" / "machine.mdc",
     ):
         p = home / rel
         if p.is_file() or p.is_symlink():

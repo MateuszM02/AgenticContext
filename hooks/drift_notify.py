@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HOOKS_DIR = Path(__file__).resolve().parent
@@ -21,16 +22,58 @@ def _state_file() -> Path:
     return state_path("drift-notify.json", "AGENTIC_DRIFT_STATE_FILE", "agentic-drift-notify.json")
 
 
-def _already_sent(digest: str) -> bool:
+def _load_state() -> dict:
     sf = _state_file()
     try:
         data = json.loads(sf.read_text(encoding="utf-8")) if sf.is_file() else {}
-        seen = data.get("keys") if isinstance(data, dict) else []
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _within_ttl(conv_id: str, root: Path) -> bool:
+    if os.environ.get("AGENTIC_DRIFT_ALLOW_TEMP") == "1":
+        return False
+    raw_ttl = os.environ.get("AGENTIC_DRIFT_TTL_S", "300").strip()
+    try:
+        ttl = int(raw_ttl)
+    except ValueError:
+        ttl = 300
+    if ttl <= 0:
+        return False
+    key = f"{conv_id}|{os.path.normcase(os.path.realpath(str(root)))}"
+    now = time.time()
+    data = _load_state()
+    checked = data.get("checked") if isinstance(data.get("checked"), dict) else {}
+    last = checked.get(key)
+    try:
+        if last is not None and (now - float(last)) < ttl:
+            return True
+    except (TypeError, ValueError):
+        pass
+    checked[key] = now
+    if len(checked) > 100:
+        items = sorted(checked.items(), key=lambda kv: float(kv[1]) if isinstance(kv[1], (int, float)) else 0.0)
+        checked = dict(items[-100:])
+    data["checked"] = checked
+    try:
+        atomic_write_json(_state_file(), data, prefix=".dn-")
+    except Exception:
+        pass
+    return False
+
+
+def _already_sent(digest: str) -> bool:
+    sf = _state_file()
+    try:
+        data = _load_state()
+        seen = data.get("keys")
         if not isinstance(seen, list):
             seen = []
         if digest in seen:
             return True
-        atomic_write_json(sf, {"keys": [*seen[-199:], digest]}, prefix=".dn-")
+        data["keys"] = [*seen[-199:], digest]
+        atomic_write_json(sf, data, prefix=".dn-")
         return False
     except Exception:
         return False
@@ -170,12 +213,16 @@ def main() -> None:
         print("{}")
         return
 
+    conv_id = str(ev.get("conversationId") or "")
+    if _within_ttl(conv_id, root):
+        print("{}")
+        return
+
     findings = collect_findings(root)
     if not findings:
         print("{}")
         return
 
-    conv_id = str(ev.get("conversationId") or "")
     body = "\n".join(f"- {f}" for f in findings)
     digest = hashlib.sha256(f"{conv_id}|{os.path.normcase(os.path.realpath(str(root)))}|{body}".encode("utf-8")).hexdigest()[:20]
     if _already_sent(digest):

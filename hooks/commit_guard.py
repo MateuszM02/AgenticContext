@@ -17,6 +17,8 @@ if str(HOOKS_DIR) not in sys.path:
 from _hook_io import git_run as _git_run_io, read_stdin_json  # noqa: E402
 
 _COMMIT_RE = re.compile(r"\bgit\b(?:\s+-[cC]\s+\S+)*\s+commit\b")
+_ADD_RE = re.compile(r"\bgit\b(?:\s+-[cC]\s+\S+)*\s+add\b")
+_CD_RE = re.compile(r'^\s*cd\s+(?:"([^"]+)"|\'([^\']+)\'|([^\s;&|]+))\s*$')
 _GIT_C_RE = re.compile(r'\bgit\b\s+-C\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
 _RULE_RE = re.compile(
     r"(?i)every\s+commit.*bumps?\s+(?:its\s+)?(?:__)?version|bump\s+(?:its\s+|the\s+)?(?:__)?version.*every\s+commit"
@@ -165,7 +167,8 @@ def _check_versions(repo: Path, staged: set[str]) -> str | None:
     pkg_plug = [k for k in ("package.json", *_PLUGIN_MANIFESTS) if k in versions]
     if len(pkg_plug) >= 2:
         groups.append(pkg_plug)
-    ver_py = [k for k in ("VERSION", "pyproject.toml") if k in versions]
+    init_pys = sorted(k for k in versions if k.endswith("/__init__.py"))
+    ver_py = [k for k in ("VERSION", "pyproject.toml", *init_pys) if k in versions]
     if len(ver_py) >= 2:
         groups.append(ver_py)
     for grp in groups:
@@ -174,6 +177,14 @@ def _check_versions(repo: Path, staged: set[str]) -> str | None:
             if len(distinct) > 1:
                 summary = ", ".join(f"{k}={versions[k]}" for k in grp)
                 return f"manifest versions out of sync ({summary}). Align them before committing."
+
+    if "VERSION" in staged and "VERSION" in versions:
+        cl_raw = _read_staged_or_wt(repo, "CHANGELOG.md", staged)
+        if cl_raw is not None:
+            cl_txt = cl_raw.decode("utf-8", errors="replace")
+            ver = versions["VERSION"]
+            if not re.search(rf"(?m)^##\s+v?{re.escape(ver)}\b", cl_txt):
+                return f"VERSION bumped to {ver} without a matching '## {ver}' heading in CHANGELOG.md."
 
     if _version_rule_active(repo):
         ver_set = set(versions.keys())
@@ -268,6 +279,72 @@ def _check_shell_lint(repo: Path, staged: set[str]) -> str | None:
     return None
 
 
+def _check_extra_lint(repo: Path, staged: set[str]) -> str | None:
+    if os.environ.get("AGENTIC_SKIP_EXTRA_LINT") == "1" or os.environ.get("AGENTIC_SKIP_SHELL_LINT") == "1":
+        return None
+    py_targets = sorted(f for f in staged if Path(f).suffix.lower() == ".py")
+    wf_targets = sorted(
+        f for f in staged
+        if f.startswith(".github/workflows/") and Path(f).suffix.lower() in (".yml", ".yaml")
+    )
+    ruff_bin = shutil.which("ruff") if py_targets else None
+    actionlint_bin = shutil.which("actionlint") if wf_targets else None
+    if not ruff_bin and not actionlint_bin:
+        return None
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_root = Path(td)
+        if ruff_bin:
+            copied_py: list[str] = []
+            for rel in py_targets:
+                raw = _read_staged_or_wt(repo, rel, staged)
+                if raw is None:
+                    continue
+                dest = tmp_root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
+                copied_py.append(str(dest))
+            if copied_py:
+                cfg_args = ["--config", str(repo / "pyproject.toml")] if (repo / "pyproject.toml").is_file() else []
+                chk = subprocess.run([ruff_bin, "check", "--no-fix", *cfg_args, *copied_py], capture_output=True, text=True, timeout=10)
+                if chk.returncode != 0:
+                    err = (chk.stdout or chk.stderr).strip().splitlines()[:3]
+                    return f"ruff check error: {' | '.join(err)}"
+        if actionlint_bin:
+            copied_wf: list[str] = []
+            for rel in wf_targets:
+                raw = _read_staged_or_wt(repo, rel, staged)
+                if raw is None:
+                    continue
+                dest = tmp_root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
+                copied_wf.append(str(dest))
+            if copied_wf:
+                chk = subprocess.run([actionlint_bin, *copied_wf], capture_output=True, text=True, timeout=10)
+                if chk.returncode != 0:
+                    err = (chk.stdout or chk.stderr).strip().splitlines()[:3]
+                    return f"actionlint error: {' | '.join(err)}"
+    return None
+
+
+def _dirty_files(root: Path) -> set[str]:
+    r = _git(root, "-c", "core.quotepath=false", "status", "--porcelain")
+    if r.returncode != 0:
+        return set()
+    dirty: set[str] = set()
+    for ln in r.stdout.splitlines():
+        if len(ln) < 4:
+            continue
+        p = ln[3:].strip()
+        if " -> " in p:
+            p = p.split(" -> ", 1)[1].strip()
+        p = p.strip('"').replace("\\", "/")
+        if p:
+            dirty.add(p)
+    return dirty
+
+
 _IS_AGY = False
 
 
@@ -278,23 +355,42 @@ def check_payload(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
     cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
     if not _COMMIT_RE.search(cmd):
         return None
-    for part in re.split(r"[;&|\n]+", cmd):
+    cur_cwd = cwd
+    pending_add_roots: set[str] = set()
+    for part in re.split(r"(?:&&|\|\||[;|\n])+", cmd):
+        m_cd = _CD_RE.match(part)
+        if m_cd:
+            target = os.path.expanduser(m_cd.group(1) or m_cd.group(2) or m_cd.group(3))
+            p = Path(target)
+            cur_cwd = str(p if p.is_absolute() else (Path(cur_cwd) / p))
+            continue
+        if _ADD_RE.search(part):
+            repo_add = _git_cwd(part, cur_cwd)
+            if repo_add.is_dir():
+                top_add = _git(repo_add, "rev-parse", "--show-toplevel")
+                if top_add.returncode == 0:
+                    pending_add_roots.add(os.path.normcase(os.path.realpath(top_add.stdout.strip())))
+            if not _COMMIT_RE.search(part):
+                continue
         if not _COMMIT_RE.search(part):
             continue
-        repo = _git_cwd(part, cwd)
+        repo = _git_cwd(part, cur_cwd)
         if not repo.is_dir():
             continue
         top = _git(repo, "rev-parse", "--show-toplevel")
         if top.returncode != 0:
             continue
         root = Path(top.stdout.strip())
+        root_key = os.path.normcase(os.path.realpath(str(root)))
         st = _git(root, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=ACMR")
         if st.returncode != 0:
             continue
         staged = {ln.strip().replace("\\", "/") for ln in st.stdout.splitlines() if ln.strip()}
+        if root_key in pending_add_roots:
+            staged |= _dirty_files(root)
         if not staged:
             continue
-        for check in (_check_versions, _check_shell_lint):
+        for check in (_check_versions, _check_shell_lint, _check_extra_lint):
             err = check(root, staged)
             if err:
                 return ("deny", err)

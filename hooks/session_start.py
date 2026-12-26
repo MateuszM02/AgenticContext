@@ -25,6 +25,13 @@ _OPTIONAL_CLIS = (
     ("fast-anything", "profiler"),
     ("skillspector", "skill audit"),
     ("web-research", "clean web text"),
+    ("ruff", "Python lint"),
+    ("sqlite-utils", "SQLite CLI"),
+    ("actionlint", "GHA lint"),
+    ("sg", "AST search"),
+    ("hurl", "HTTP tests"),
+    ("agent-browser", "headless browser"),
+    ("mcp2cli", "MCP/OpenAPI CLI"),
 )
 
 
@@ -244,8 +251,8 @@ def discover_agents(is_agy: bool, target: str = "") -> list[tuple[str, str]]:
                 continue
             if has_secret(name) or has_secret(desc):
                 continue
-            if len(desc) > 135:
-                desc = desc[:132].rstrip() + "..."
+            if len(desc) > 90:
+                desc = desc[:87].rstrip() + "..."
             seen.add(name)
             found.append((name, desc))
     found.sort(key=lambda pair: pair[0].lower())
@@ -254,6 +261,8 @@ def discover_agents(is_agy: bool, target: str = "") -> list[tuple[str, str]]:
 
 def agents_context_block(is_agy: bool, target: str = "") -> str:
     """Formats installed subagents into a compact SessionStart directory block."""
+    if os.environ.get("AGENTIC_DISABLE_AGENTS_HINT") == "1":
+        return ""
     eff = target or ("agy" if is_agy else "claude")
     agents = discover_agents(is_agy, eff)
     if not agents:
@@ -342,6 +351,10 @@ def main() -> None:
     is_agy = args.target == "agy" or args.format == "agy" or (
         args.target == "auto" and args.format == "auto" and any(k in ev for k in ("conversationId", "workspacePath", "agentId"))
     )
+    if ev.get("agentId"):
+        if is_agy:
+            print("{}")
+        return
     eff_target = args.target if args.target != "auto" else ("agy" if is_agy else "claude")
     cwd = ev.get("workspacePath") or ev.get("cwd") or os.getcwd()
 

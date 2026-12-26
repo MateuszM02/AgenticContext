@@ -38,11 +38,13 @@ def build_plugin(out_dir: Path, include_mcp: bool = True, platform_name: str | N
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    from agentic.installer.cli_meta import read_version
+
     manifest = {
         "name": "agentic-context",
         "displayName": "AgenticContext",
         "description": "Cross-agent rules, safety & RTK hooks, shared agent-memory workflow, repository skills, and specialized subagents.",
-        "version": "1.4.0",
+        "version": read_version(),
         "author": "MateuszM02",
         "repository": "https://github.com/MateuszM02/AgenticContext",
         "suggestedPrompts": [
