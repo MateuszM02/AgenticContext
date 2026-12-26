@@ -249,7 +249,11 @@ if __name__ == "__main__":
     except Exception as e:  # PreToolUse fails closed like pretool.py; Stop fails open
         if is_stop:
             print(f"stop error: {e!r}", file=sys.stderr)
-            if "claude" not in sys.argv:
+            is_claude = "--target=claude" in sys.argv or any(
+                sys.argv[i] == "--target" and i + 1 < len(sys.argv) and sys.argv[i + 1] == "claude"
+                for i in range(len(sys.argv))
+            )
+            if not is_claude:
                 print("{}")
             sys.exit(0)
         print(f"guard error: {e!r}", file=sys.stderr)

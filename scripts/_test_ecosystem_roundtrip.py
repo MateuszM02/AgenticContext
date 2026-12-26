@@ -27,7 +27,13 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
         (home / ".cursor" / "mcp.json").write_text(json.dumps({"mcpServers": {"user-cursor": {"command": "echo"}}}), encoding="utf-8")
         (home / ".cursor" / "hooks.json").write_text(json.dumps({"version": 1, "hooks": {"preToolUse": [{"command": "echo user-cur"}]}}), encoding="utf-8")
         (home / ".codex").mkdir(parents=True)
-        (home / ".codex" / "config.toml").write_text('[mcp_servers.user_codex]\ncommand = "echo"\n', encoding="utf-8")
+        (home / ".codex" / "config.toml").write_text(
+            '[mcp_servers.user_codex]\ncommand = "echo"\n\n'
+            '[mcp_servers."agensi"] # managed\nurl = "https://example.invalid"\n\n'
+            '[[user.items]]\nname = "keep-me"\n\n'
+            '[profiles.dev] # keep\nmodel = "gpt-5"\n',
+            encoding="utf-8",
+        )
         (home / ".codex" / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": "echo user-cx"}]}]}}), encoding="utf-8")
 
         for stale_dir in (
@@ -136,7 +142,14 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
         assert json.loads((home / ".copilot" / "mcp-config.json").read_text())["mcpServers"] == {"user-copilot": {"command": "echo"}}
         assert json.loads((home / ".cursor" / "mcp.json").read_text())["mcpServers"] == {"user-cursor": {"command": "echo"}}
         cx_after = (home / ".codex" / "config.toml").read_text()
-        assert "AgenticContext MCP" not in cx_after and "[mcp_servers.agensi]" not in cx_after and "user_codex" in cx_after, cx_after
+        assert (
+            "AgenticContext MCP" not in cx_after
+            and "[mcp_servers.agensi]" not in cx_after
+            and '[mcp_servers."agensi"]' not in cx_after
+            and "user_codex" in cx_after
+            and "[[user.items]]" in cx_after
+            and "[profiles.dev]" in cx_after
+        ), cx_after
         for hp, marker in (
             (home / ".copilot" / "hooks" / "copilot-hooks.json", "echo user-cop"),
             (home / ".cursor" / "hooks.json", "echo user-cur"),

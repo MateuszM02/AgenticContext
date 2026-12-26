@@ -299,15 +299,18 @@ def strip_codex_mcp_block(codex_toml: Path, managed_names: tuple[str, ...] | lis
     skip_section = False
     removed_any = False
     for line in text.splitlines():
-        m_mcp = re.match(r"^\s*\[mcp_servers\.([A-Za-z0-9_-]+)(?:\.[^]]+)?\]\s*$", line)
+        m_mcp = re.match(
+            r'^\s*\[mcp_servers\.(?:"([A-Za-z0-9_-]+)"|([A-Za-z0-9_-]+))(?:\.[^]]+)?\]\s*(?:#.*)?$',
+            line,
+        )
         if m_mcp:
-            skip_section = m_mcp.group(1) in managed
+            skip_section = (m_mcp.group(1) or m_mcp.group(2)) in managed
             if skip_section:
                 removed_any = True
                 continue
             kept.append(line)
             continue
-        if re.match(r"^\s*\[[^]]+\]\s*$", line):
+        if re.match(r"^\s*\[\[?[^]]+\]\]?\s*(?:#.*)?$", line):
             skip_section = False
         if not skip_section:
             kept.append(line)

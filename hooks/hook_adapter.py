@@ -110,6 +110,26 @@ def _normalize_tool_input(tool: str, args: dict, raw_ev: dict) -> dict:
     return ti
 
 
+def _infer_cursor_tool(ev: dict, raw_args: dict) -> str:
+    raw_name = str(ev.get("tool_name") or "")
+    if raw_name:
+        return raw_name
+    if "command" in ev:
+        return "Bash"
+    if "file_path" not in ev and "path" not in ev:
+        return ""
+    for k in ("file_path", "path", "content", "Content", "new_string", "newString", "new_str", "old_string", "edits"):
+        if k in ev and k not in raw_args:
+            raw_args[k] = ev[k]
+    ev_name = str(ev.get("hook_event_name") or "").lower()
+    is_write_like = any(k in raw_args for k in ("content", "Content", "new_string", "newString", "new_str", "edits"))
+    if ev_name == "beforereadfile" and not is_write_like:
+        return "Read"
+    if any(k in raw_args for k in ("new_string", "newString", "new_str", "old_string", "edits")):
+        return "Edit"
+    return "Write"
+
+
 def translate_input(ev: dict, target: str, event: str) -> dict:
     cwd = str(ev.get("cwd") or (ev.get("workspace_roots") or [""])[0] or ".")
     if event in ("start", "stop"):
@@ -122,22 +142,7 @@ def translate_input(ev: dict, target: str, event: str) -> dict:
         raw_args = _parse_args_obj(ev.get("toolArgs") if "toolArgs" in ev else ev.get("tool_input"))
     elif target == "cursor":
         raw_args = _parse_args_obj(ev.get("tool_input"))
-        raw_name = str(ev.get("tool_name") or "")
-        if not raw_name:
-            if "command" in ev:
-                raw_name = "Bash"
-            elif "file_path" in ev or "path" in ev:
-                for k in ("file_path", "path", "content", "Content", "new_string", "newString", "new_str", "old_string", "edits"):
-                    if k in ev and k not in raw_args:
-                        raw_args[k] = ev[k]
-                ev_name = str(ev.get("hook_event_name") or "").lower()
-                is_write_like = any(k in raw_args for k in ("content", "Content", "new_string", "newString", "new_str", "edits"))
-                if ev_name == "beforereadfile" and not is_write_like:
-                    raw_name = "Read"
-                elif any(k in raw_args for k in ("new_string", "newString", "new_str", "old_string", "edits")):
-                    raw_name = "Edit"
-                else:
-                    raw_name = "Write"
+        raw_name = _infer_cursor_tool(ev, raw_args)
         if not raw_args and "command" in ev:
             raw_args = {"command": ev["command"]}
         elif not raw_args and "file_path" in ev:

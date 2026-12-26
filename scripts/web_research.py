@@ -180,7 +180,8 @@ def _fetch_html_safe(url: str, timeout: int, allow_private: bool = False, max_re
                 return raw.decode(charset, errors="replace"), None
         except HTTPError as exc:
             if exc.code in (301, 302, 303, 307, 308):
-                loc = exc.headers.get("Location")
+                loc = (exc.headers.get("Location") if exc.headers else None) or ""
+                loc = loc.strip()
                 exc.close()
                 if not loc:
                     return None, f"redirect HTTP {exc.code} missing Location header"

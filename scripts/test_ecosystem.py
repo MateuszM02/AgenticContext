@@ -219,7 +219,7 @@ def test_wave_regressions_and_features() -> None:
             assert "gotcha" not in txt and "architecture" not in txt and "pitfall" in txt, cf
         assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
         assert subprocess.run(["bash", "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
-        assert subprocess.run([sys.executable, "-I", str(REPO / ".rulesync" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)], capture_output=True, text=True, timeout=10).returncode == 0
+        assert subprocess.run([sys.executable, "-B", "-I", str(REPO / ".rulesync" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)], capture_output=True, text=True, timeout=10).returncode == 0
 
         cx_skill = home / ".agents" / "skills" / "demo-skill" / "SKILL.md"
         cx_skill.parent.mkdir(parents=True)
