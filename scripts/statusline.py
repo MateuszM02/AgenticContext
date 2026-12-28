@@ -8,16 +8,17 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 
-def _is_temp_dir(path_str: str) -> bool:
+def _is_temp_dir(path_str: str, empty_is_temp: bool = True) -> bool:
     if not path_str:
-        return False
+        return empty_is_temp
     try:
         resolved = os.path.normcase(os.path.realpath(path_str))
         temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
     except OSError:
-        return False
+        return empty_is_temp
     for prefix in (temp_root, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"):
         norm = prefix.rstrip("/\\")
         if resolved == norm or resolved.startswith(norm + os.sep):
@@ -68,18 +69,24 @@ def format_status(d: dict) -> str:
         parts.append(f"free {round(max(0.0, (100.0 - used) - 16.5))}%")
 
     rl = d.get("rate_limits") if isinstance(d.get("rate_limits"), dict) else {}
-    has_reset = any(isinstance(rl.get(k), dict) and rl[k].get("resets_at") is not None for k in ("five_hour", "seven_day"))
     explicit_cache = bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
-    if rl and (explicit_cache or (not _is_temp_dir(str(cwd)) and has_reset)):
+    has_future_reset = False
+    if rl and (explicit_cache or not _is_temp_dir(str(cwd), empty_is_temp=True)):
         try:
             from pathlib import Path
 
             repo = str(Path(__file__).resolve().parent.parent)
             if repo not in sys.path:
                 sys.path.insert(0, repo)
-            from agentic.usage import record_claude_rate_limits
+            from agentic.usage import _parse_ts, record_claude_rate_limits
 
-            record_claude_rate_limits(rl)
+            now = time.time()
+            has_future_reset = any(
+                isinstance(rl.get(k), dict) and (rt := _parse_ts(rl[k].get("resets_at"))) is not None and rt > now
+                for k in ("five_hour", "seven_day")
+            )
+            if explicit_cache or has_future_reset:
+                record_claude_rate_limits(rl, now=now)
         except Exception:
             pass
     for key, label in (("five_hour", "5h"), ("seven_day", "7d")):

@@ -336,8 +336,15 @@ def optional_tools_block(is_agy: bool) -> str:
     return "On-demand tools (0-token until used): " + "; ".join(segs) + "."
 
 
-def usage_context_block(target: str, ev: dict | None = None) -> str:
+def usage_context_block(target: str, ev: dict | None = None, cwd: str = "") -> str:
     """Returns compact subscription quota warning (0 tokens when healthy unless AGENTIC_USAGE_SHOW_HEALTHY=1)."""
+    explicit_cache = bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
+    eff_cwd = cwd or str((ev or {}).get("workspacePath") or (ev or {}).get("cwd") or "")
+    if eff_cwd and not explicit_cache:
+        from _hook_io import is_temp_dir
+
+        if is_temp_dir(eff_cwd, empty_is_temp=False):
+            return ""
     from agentic.usage import evaluate_usage_alert
 
     alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
@@ -391,7 +398,7 @@ def main() -> None:
     except Exception:
         tools_block = ""
     try:
-        usage_block = usage_context_block(eff_target, ev)
+        usage_block = usage_context_block(eff_target, ev, cwd=cwd)
     except Exception:
         usage_block = ""
     parts = [p for p in (read_handoff(cwd), mem_block, agents_block, tools_block, usage_block) if p]

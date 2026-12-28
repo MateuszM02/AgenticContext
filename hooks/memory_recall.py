@@ -236,11 +236,14 @@ def main(argv: list[str] | None = None) -> None:
         target = "agy" if any(k in ev for k in ("conversationId", "invocationNum", "lastUserInput")) else "claude"
     cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
     explicit_store = bool(os.environ.get("APPFORGE_MEMORY_DIR", "").strip())
-    if os.environ.get("AGENTIC_DISABLE_JIT_RECALL") == "1" or (is_temp_dir(cwd, empty_is_temp=False) and not explicit_store):
-        _emit(target, args.event, "")
-        return
-    store = resolve_store(None)
-    if not store.is_dir():
+    explicit_cache = bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
+    in_temp = is_temp_dir(cwd, empty_is_temp=False)
+    recall_enabled = os.environ.get("AGENTIC_DISABLE_JIT_RECALL") != "1" and (not in_temp or explicit_store)
+    store = resolve_store(None) if recall_enabled else None
+    if store is not None and not store.is_dir():
+        store = None
+    usage_enabled = args.event == "prompt" and (not in_temp or explicit_cache) and not _extract_prompt_text(ev, target).startswith("SYSTEM INSTRUCTIONS:")
+    if store is None and not usage_enabled:
         _emit(target, args.event, "")
         return
 
@@ -248,25 +251,34 @@ def main(argv: list[str] | None = None) -> None:
     dedup_path, dedup_data = _load_dedup()
     conv_state = dedup_data.get(conv_id) if isinstance(dedup_data.get(conv_id), dict) else {}
     seen_ids = set(conv_state.get("ids") or [])
-    hits, header, last_prompt_h, last_err_h, dirty = _resolve_recall_hits(
-        store, ev, target, args.event, cwd, seen_ids,
-        str(conv_state.get("last_prompt") or ""), str(conv_state.get("last_err") or ""),
-    )
-    if hits:
-        new_ids = [h["id"] for h in hits]
-        seen_ids.update(new_ids)
-        record_recall_hits(store, new_ids)
-        dirty = True
+    last_prompt_h = str(conv_state.get("last_prompt") or "")
+    last_err_h = str(conv_state.get("last_err") or "")
+    hits: list[dict] = []
+    header = ""
+    dirty = False
+    if store is not None:
+        hits, header, last_prompt_h, last_err_h, dirty = _resolve_recall_hits(
+            store, ev, target, args.event, cwd, seen_ids, last_prompt_h, last_err_h,
+        )
+        if hits:
+            new_ids = [h["id"] for h in hits]
+            seen_ids.update(new_ids)
+            record_recall_hits(store, new_ids)
+            dirty = True
 
     usage_msg = ""
     usage_tier = str(conv_state.get("usage_tier") or "")
     usage_min_pct = conv_state.get("usage_min_pct")
-    if args.event == "prompt" and not _extract_prompt_text(ev, target).startswith("SYSTEM INSTRUCTIONS:"):
+    if usage_enabled:
         try:
             alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
         except Exception:
             alert = None
-        if alert and alert["level"] in ("warn", "critical"):
+        if alert and alert["level"] == "ok" and usage_tier:
+            usage_tier = ""
+            usage_min_pct = None
+            dirty = True
+        elif alert and alert["level"] in ("warn", "critical"):
             prev_pct = float(usage_min_pct) if isinstance(usage_min_pct, (int, float)) else 101.0
             tier_changed = alert["level"] != usage_tier
             crit_drop = alert["level"] == "critical" and usage_tier == "critical" and alert["min_pct"] <= prev_pct - 5.0

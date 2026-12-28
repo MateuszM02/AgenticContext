@@ -53,10 +53,34 @@ def usage_cache_path() -> Path:
 
 def _atomic_write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".uc-", delete=False) as tf:
-        json.dump(data, tf)
-        tmp_name = tf.name
-    os.replace(tmp_name, path)
+    tmp_name = ""
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".uc-", delete=False) as tf:
+            tmp_name = tf.name
+            json.dump(data, tf)
+        os.replace(tmp_name, path)
+    except Exception:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise
+
+
+def _is_temp_path(path: Path | None) -> bool:
+    if path is None:
+        return False
+    try:
+        resolved = os.path.normcase(os.path.realpath(str(path)))
+        temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
+    except OSError:
+        return False
+    for prefix in (temp_root, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"):
+        norm = prefix.rstrip("/\\")
+        if resolved == norm or resolved.startswith(norm + os.sep):
+            return True
+    return False
 
 
 def _load_cache(cache_file: Path | None = None) -> tuple[Path, dict]:
@@ -68,18 +92,62 @@ def _load_cache(cache_file: Path | None = None) -> tuple[Path, dict]:
         return path, {}
 
 
-def _save_provider(provider: str, snap: dict, cache_file: Path | None = None) -> None:
-    path, data = _load_cache(cache_file)
-    data[provider] = snap
+def _acquire_lock(lock_path: Path, ttl_s: float) -> int | None:
+    now = time.time()
     try:
-        _atomic_write_json(path, data)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
-        pass
+        return None
+    for _ in range(2):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.write(fd, str(int(now)).encode("ascii"))
+            return fd
+        except FileExistsError:
+            try:
+                if (now - lock_path.stat().st_mtime) >= ttl_s:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                continue
+            return None
+        except OSError:
+            return None
+    return None
+
+
+def _save_provider(provider: str, snap: dict, cache_file: Path | None = None) -> None:
+    path = cache_file or usage_cache_path()
+    lock = path.with_suffix(".wlock")
+    fd: int | None = None
+    for _ in range(25):
+        fd = _acquire_lock(lock, 5.0)
+        if fd is not None:
+            break
+        time.sleep(0.02)
+    try:
+        _, data = _load_cache(path)
+        data[provider] = snap
+        try:
+            _atomic_write_json(path, data)
+        except OSError:
+            pass
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            try:
+                lock.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _parse_ts(val: object) -> float | None:
     if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
-        return float(val)
+        fval = float(val)
+        return fval / 1000.0 if fval > 1e12 else fval
     if isinstance(val, str) and val.strip():
         s = val.strip()
         if s.endswith("Z"):
@@ -168,7 +236,7 @@ def parse_agy_usage_json(raw: dict, now: float | None = None) -> dict | None:
             if not isinstance(b, dict):
                 continue
             bid = str(b.get("id") or "").lower()
-            if bid.startswith("3p") or "claude" in gname or "gpt" in gname:
+            if bid.startswith("3p") or _3P_MODEL_RE.search(gname) or _3P_MODEL_RE.search(bid):
                 pool = "3p"
             else:
                 pool = "gemini"
@@ -202,11 +270,14 @@ def record_claude_rate_limits(
         used = bucket.get("used_percentage")
         if not isinstance(used, (int, float)) or isinstance(used, bool) or not math.isfinite(used):
             continue
+        rt = _parse_ts(bucket.get("resets_at"))
+        if rt is not None and rt <= ts:
+            continue
         buckets.append({
             "pool": "default",
             "window": win,
             "remaining_pct": round(max(0.0, min(100.0, 100.0 - float(used))), 1),
-            "resets_at": _parse_ts(bucket.get("resets_at")),
+            "resets_at": rt,
         })
     if not buckets:
         return None
@@ -267,17 +338,18 @@ def read_codex_rollout_usage(home: Path | None = None, now: float | None = None)
     sessions_dir = codex_home / "sessions"
     if not sessions_dir.is_dir():
         return None
+    timed: list[tuple[float, Path]] = []
     try:
-        candidates = sorted(
-            sessions_dir.rglob("rollout-*.jsonl"),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )[:3]
+        for p in sessions_dir.rglob("rollout-*.jsonl"):
+            try:
+                timed.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
     except OSError:
         return None
-    fallback_ts = time.time() if now is None else float(now)
-    for fp in candidates:
-        snap = _parse_codex_tail(fp, fallback_ts)
+    timed.sort(key=lambda item: item[0], reverse=True)
+    for mtime, fp in timed[:3]:
+        snap = _parse_codex_tail(fp, mtime)
         if snap:
             return snap
     return None
@@ -286,16 +358,19 @@ def read_codex_rollout_usage(home: Path | None = None, now: float | None = None)
 def _spawn_bg_agy_refresh(cache_file: Path | None = None) -> None:
     path = cache_file or usage_cache_path()
     lock = path.with_suffix(".lock")
-    now = time.time()
-    try:
-        if lock.is_file() and (now - lock.stat().st_mtime) < LOCK_TTL_S:
-            return
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        lock.write_text(str(int(now)), encoding="utf-8")
-    except OSError:
+    fd = _acquire_lock(lock, LOCK_TTL_S)
+    if fd is None:
         return
+    try:
+        os.close(fd)
+    except OSError:
+        pass
     repo = str(Path(__file__).resolve().parent.parent)
-    code = f"import sys; sys.path.insert(0, {repo!r}); from agentic.usage import refresh_agy_usage; refresh_agy_usage(sync=True)"
+    code = (
+        f"import sys; from pathlib import Path; sys.path.insert(0, {repo!r}); "
+        f"from agentic.usage import refresh_agy_usage; "
+        f"refresh_agy_usage(sync=True, cache_file=Path({str(path)!r}))"
+    )
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
@@ -348,7 +423,9 @@ def get_provider_usage(
     if provider == "codex":
         live = read_codex_rollout_usage(home=home, now=ts)
         if live and (not cached or float(live.get("updated_at") or 0) >= float(cached.get("updated_at") or 0)):
-            _save_provider("codex", live, cache_file)
+            explicit_cache = cache_file is not None or bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
+            if explicit_cache or not _is_temp_path(home):
+                _save_provider("codex", live, cache_file)
             return live
         return cached
     if provider == "agy":
@@ -382,12 +459,14 @@ def evaluate_usage_alert(
     allow_bg_refresh: bool = True,
     now: float | None = None,
     cache_file: Path | None = None,
+    snap: dict | None = None,
 ) -> dict | None:
     """Evaluates quota threshold for the active provider/pool and builds a compact caution directive."""
     if is_usage_disabled():
         return None
     ts = time.time() if now is None else float(now)
-    snap = get_provider_usage(provider, home=home, allow_bg_refresh=allow_bg_refresh, now=ts, cache_file=cache_file)
+    if snap is None:
+        snap = get_provider_usage(provider, home=home, allow_bg_refresh=allow_bg_refresh, now=ts, cache_file=cache_file)
     if not snap:
         return None
     buckets = _active_buckets(list(snap.get("buckets") or []), ts, updated_at=snap.get("updated_at"))

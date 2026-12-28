@@ -346,26 +346,25 @@ def cmd_tools(args: argparse.Namespace, home: Path | None = None) -> int:
 def cmd_usage(args: argparse.Namespace, home: Path | None = None) -> int:
     from agentic.usage import evaluate_usage_alert, get_provider_usage, refresh_agy_usage
 
-    resolved_home = (home or Path.home()).resolve()
     providers = ("agy", "claude", "codex", "cursor") if args.provider == "all" else (args.provider,)
     if args.refresh and "agy" in providers:
         refresh_agy_usage(sync=True)
 
     rows: dict[str, dict] = {}
     for prov in providers:
-        snap = get_provider_usage(prov, home=resolved_home, allow_bg_refresh=False)
+        snap = get_provider_usage(prov, home=home, allow_bg_refresh=False)
         if prov == "agy":
-            gem = evaluate_usage_alert("agy", active_pool="gemini", home=resolved_home, allow_bg_refresh=False)
-            tp = evaluate_usage_alert("agy", active_pool="3p", home=resolved_home, allow_bg_refresh=False)
+            gem = evaluate_usage_alert("agy", active_pool="gemini", home=home, allow_bg_refresh=False, snap=snap)
+            tp = evaluate_usage_alert("agy", active_pool="3p", home=home, allow_bg_refresh=False, snap=snap)
             rows[prov] = {
-                "available": bool(snap),
+                "available": bool(gem or tp),
                 "pools": {
                     "gemini": gem,
                     "3p": {**tp, "note": "do not invoke/switch (extremely low 3p quota)"} if tp else None,
                 },
             }
         else:
-            alert = evaluate_usage_alert(prov, home=resolved_home, allow_bg_refresh=False)
+            alert = evaluate_usage_alert(prov, home=home, allow_bg_refresh=False, snap=snap)
             rows[prov] = {"available": bool(alert), "alert": alert}
 
     if args.json:

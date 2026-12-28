@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Regression tests for subscription usage provider readers, cache isolation, and hook wiring."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+HOOKS_DIR = REPO / "hooks"
+if str(HOOKS_DIR) not in sys.path:
+    sys.path.insert(0, str(HOOKS_DIR))
+
+from agentic import usage  # noqa: E402
+import session_start  # noqa: E402
+
+
+def test_parse_ts_normalizes_ms() -> None:
+    now = 1_760_000_000.0
+    assert abs((usage._parse_ts(now * 1000.0) or 0.0) - now) < 0.01
+    assert abs((usage._parse_ts(now) or 0.0) - now) < 0.01
+
+
+def test_spawn_bg_agy_refresh_passes_cache_file() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        custom_cache = Path(td) / "custom-cache.json"
+        captured: dict = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            return None
+
+        with mock.patch.object(usage.subprocess, "Popen", side_effect=fake_popen):
+            usage._spawn_bg_agy_refresh(cache_file=custom_cache)
+        code = captured["cmd"][3]
+        assert str(custom_cache) in code, f"missing cache_file in bg code: {code}"
+        assert "cache_file=Path(" in code
+
+
+def test_parse_agy_3p_model_re() -> None:
+    now = time.time()
+    raw = {
+        "command": {
+            "data": {
+                "groups": [
+                    {"name": "Anthropic Opus", "buckets": [{"id": "b1", "window": "5h", "remaining_fraction": 0.05, "reset_time": now + 3600}]},
+                    {"name": "Gemini", "buckets": [{"id": "gem_5h", "window": "5h", "remaining_fraction": 0.9, "reset_time": now + 3600}]},
+                ]
+            }
+        }
+    }
+    snap = usage.parse_agy_usage_json(raw, now=now)
+    assert snap is not None
+    pools = {b["pool"]: b["remaining_pct"] for b in snap["buckets"]}
+    assert pools == {"3p": 5.0, "gemini": 90.0}, pools
+
+
+def test_codex_isolation_mtime_fallback_and_env() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_xdg = tmp / "xdg"
+        cx_dir = tmp / "codex_home"
+        sess = cx_dir / "sessions" / "2026" / "12" / "28"
+        sess.mkdir(parents=True)
+        rollout = sess / "rollout-1.jsonl"
+        old_mtime = time.time() - 7200
+        row = {
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "rate_limits": {
+                    "primary": {"used_percent": 30.0, "resets_at": time.time() + 3600},
+                },
+            },
+        }
+        rollout.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        os.utime(rollout, (old_mtime, old_mtime))
+
+        # 1. Temp home must NOT persist into default XDG usage-cache.json
+        fake_home = tmp / "home"
+        fake_sess = fake_home / ".codex" / "sessions"
+        fake_sess.mkdir(parents=True)
+        fake_roll = fake_sess / "rollout-2.jsonl"
+        fake_roll.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        os.utime(fake_roll, (old_mtime, old_mtime))
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(fake_xdg)}, clear=False):
+            os.environ.pop("AGENTIC_USAGE_CACHE_FILE", None)
+            snap = usage.get_provider_usage("codex", home=fake_home, allow_bg_refresh=False)
+            assert snap is not None
+            assert abs(snap["updated_at"] - old_mtime) < 2.0, f"expected mtime fallback, got {snap['updated_at']} vs {old_mtime}"
+            assert not (fake_xdg / "agentic-context" / "usage-cache.json").exists(), "temp home polluted live cache"
+
+        # 2. cmd_usage must honor CODEX_HOME when --home is omitted
+        cache = tmp / "usage-cache.json"
+        env = dict(os.environ, CODEX_HOME=str(cx_dir), AGENTIC_USAGE_CACHE_FILE=str(cache))
+        r = subprocess.run(
+            [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py"), "usage", "--provider", "codex", "--json"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        data = json.loads(r.stdout)
+        assert data["codex"]["available"] is True
+        assert data["codex"]["alert"]["min_pct"] == 70.0
+
+        # 3. agy available=False when all buckets are expired
+        expired_snap = {"provider": "agy", "updated_at": time.time() - 9000, "buckets": [{"pool": "gemini", "window": "5h", "remaining_pct": 10.0, "resets_at": time.time() - 60}]}
+        usage._save_provider("agy", expired_snap, cache_file=cache)
+        r_agy = subprocess.run(
+            [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py"), "usage", "--provider", "agy", "--json"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert json.loads(r_agy.stdout)["agy"]["available"] is False
+
+
+def test_statusline_rejects_empty_cwd_and_expired_resets() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_xdg = tmp / "xdg"
+        env = dict(os.environ, XDG_STATE_HOME=str(fake_xdg))
+        env.pop("AGENTIC_USAGE_CACHE_FILE", None)
+        cache_path = fake_xdg / "agentic-context" / "usage-cache.json"
+
+        # Empty cwd with future resets_at must NOT write live cache
+        payload_empty_cwd = json.dumps({
+            "cwd": "",
+            "rate_limits": {"five_hour": {"used_percentage": 55, "resets_at": time.time() + 3600}},
+        })
+        subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "statusline.py")], input=payload_empty_cwd, env=env, text=True, check=True)
+        assert not cache_path.exists(), "empty cwd statusline polluted live cache"
+
+        # Expired resets_at even with explicit cache must NOT save
+        explicit = tmp / "explicit.json"
+        env_exp = dict(env, AGENTIC_USAGE_CACHE_FILE=str(explicit))
+        payload_expired = json.dumps({
+            "cwd": str(REPO),
+            "rate_limits": {"five_hour": {"used_percentage": 80, "resets_at": time.time() - 60}},
+        })
+        subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "statusline.py")], input=payload_expired, env=env_exp, text=True, check=True)
+        assert not explicit.exists(), "expired statusline bucket should not be saved"
+
+
+def test_session_start_skips_usage_in_temp_dir() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        env = dict(os.environ)
+        env.pop("AGENTIC_USAGE_CACHE_FILE", None)
+        with mock.patch.dict(env, clear=False), mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch("agentic.usage.evaluate_usage_alert", side_effect=AssertionError("should not run")):
+                assert session_start.usage_context_block("agy", {"workspacePath": td}, cwd=td) == ""
+
+
+def test_memory_recall_usage_when_jit_disabled_and_tier_reset() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        cache = tmp / "usage-cache.json"
+        dedup = tmp / "recall-dedup.json"
+        now = time.time()
+        low_snap = {"provider": "claude", "updated_at": now, "buckets": [{"pool": "default", "window": "5h", "remaining_pct": 15.0, "resets_at": now + 3600}]}
+        usage._save_provider("claude", low_snap, cache_file=cache)
+        env = dict(
+            os.environ,
+            AGENTIC_DISABLE_JIT_RECALL="1",
+            AGENTIC_USAGE_CACHE_FILE=str(cache),
+            AGENTIC_RECALL_DEDUP_FILE=str(dedup),
+        )
+        ev = json.dumps({"session_id": "s1", "cwd": str(REPO), "prompt": "hello"})
+
+        # First call warns even though JIT recall is disabled
+        r1 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "memory_recall.py"), "--target", "claude", "--event", "prompt"], input=ev, env=env, capture_output=True, text=True, check=True)
+        assert "Subscription quota low" in r1.stdout, r1.stdout
+
+        # Second call at same level deduplicates
+        r2 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "memory_recall.py"), "--target", "claude", "--event", "prompt"], input=ev, env=env, capture_output=True, text=True, check=True)
+        assert r2.stdout.strip() == "", r2.stdout
+
+        # Quota recovers to ok -> resets usage_tier
+        ok_snap = {"provider": "claude", "updated_at": now + 10, "buckets": [{"pool": "default", "window": "5h", "remaining_pct": 85.0, "resets_at": now + 3600}]}
+        usage._save_provider("claude", ok_snap, cache_file=cache)
+        r3 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "memory_recall.py"), "--target", "claude", "--event", "prompt"], input=ev, env=env, capture_output=True, text=True, check=True)
+        assert r3.stdout.strip() == "", r3.stdout
+
+        # Drops back to warn -> fires again!
+        low_snap2 = {"provider": "claude", "updated_at": now + 20, "buckets": [{"pool": "default", "window": "5h", "remaining_pct": 18.0, "resets_at": now + 3600}]}
+        usage._save_provider("claude", low_snap2, cache_file=cache)
+        r4 = subprocess.run([sys.executable, "-I", str(REPO / "hooks" / "memory_recall.py"), "--target", "claude", "--event", "prompt"], input=ev, env=env, capture_output=True, text=True, check=True)
+        assert "Subscription quota low" in r4.stdout, r4.stdout
+
+
+def main() -> None:
+    test_parse_ts_normalizes_ms()
+    test_spawn_bg_agy_refresh_passes_cache_file()
+    test_parse_agy_3p_model_re()
+    test_codex_isolation_mtime_fallback_and_env()
+    test_statusline_rejects_empty_cwd_and_expired_resets()
+    test_session_start_skips_usage_in_temp_dir()
+    test_memory_recall_usage_when_jit_disabled_and_tier_reset()
+    print("test_usage: ok (7 tests)")
+
+
+if __name__ == "__main__":
+    main()

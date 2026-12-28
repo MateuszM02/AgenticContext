@@ -268,7 +268,7 @@ def _fast_inprocess_dispatch(script_name: str, event: str, target: str, ev: dict
                 lambda: session_start.memory_context_block(cwd),
                 lambda: session_start.agents_context_block(False, target),
                 lambda: session_start.optional_tools_block(False),
-                lambda: session_start.usage_context_block(target, ev),
+                lambda: session_start.usage_context_block(target, ev, cwd=cwd),
             ):
                 try:
                     val = fn()
