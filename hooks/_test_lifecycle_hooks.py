@@ -319,3 +319,118 @@ def test_dispatch_stop() -> None:
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+
+def test_subscription_usage_alerts() -> None:
+    repo = HERE.parent
+    if str(repo) not in sys.path:
+        sys.path.insert(0, str(repo))
+    from agentic import usage
+
+    now = 2_000_000_000.0
+    future = now + 7200.0
+    past = now - 60.0
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        cache = tmp / "usage-cache.json"
+        dedup = tmp / "dedup.json"
+        store = tmp / "mem"
+        store.mkdir()
+
+        # 1. Exact live `agy usage --json` schema + active-pool isolation (3p low must NOT trigger gemini caution)
+        raw_agy = {
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.71, "reset_time": future + 86400},
+                                {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.95, "reset_time": future},
+                            ],
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.05, "reset_time": future + 86400},
+                                {"id": "3p-5h", "window": "5h", "remaining_fraction": 0.04, "reset_time": future},
+                            ],
+                        },
+                    ]
+                },
+            }
+        }
+        snap = usage.parse_agy_usage_json(raw_agy, now=now)
+        assert snap is not None and len(snap["buckets"]) == 4, snap
+        usage._save_provider("agy", snap, cache_file=cache)
+        gem_ok = usage.evaluate_usage_alert("agy", ev={"model": "gemini-neon"}, now=now, allow_bg_refresh=False, cache_file=cache)
+        tp_crit = usage.evaluate_usage_alert("agy", ev={"model": "claude-opus-5-5"}, now=now, allow_bg_refresh=False, cache_file=cache)
+        assert gem_ok and gem_ok["level"] == "ok" and gem_ok["pool"] == "gemini", gem_ok
+        assert tp_crit and tp_crit["level"] == "critical" and tp_crit["pool"] == "3p", tp_crit
+
+        # 2. statusline.py writes claude rate_limits without changing stdout; expired buckets dropped
+        sl_in = json.dumps({
+            "model": {"display_name": "Sonnet"},
+            "rate_limits": {
+                "five_hour": {"used_percentage": 80.0, "resets_at": future},
+                "seven_day": {"used_percentage": 99.0, "resets_at": past},
+            },
+        })
+        sl_env = {**os.environ, "AGENTIC_USAGE_CACHE_FILE": str(cache)}
+        r_sl = subprocess.run([sys.executable, "-I", str(repo / "scripts" / "statusline.py")], input=sl_in, env=sl_env, capture_output=True, text=True, check=True)
+        assert "Sonnet | 5h 80% | 7d 99%" in r_sl.stdout, r_sl.stdout
+        cl_alert = usage.evaluate_usage_alert("claude", now=now, allow_bg_refresh=False, cache_file=cache)
+        assert cl_alert and cl_alert["level"] == "warn" and len(cl_alert["buckets"]) == 1 and cl_alert["min_pct"] == 20.0, cl_alert
+
+        # 3. Codex rollout-*.jsonl tail parsing (skips rate_limits: null, reads newest valid)
+        cx_home = tmp / "cx_home"
+        sess = cx_home / ".codex" / "sessions" / "2026" / "12" / "28"
+        sess.mkdir(parents=True)
+        (sess / "rollout-1.jsonl").write_text(
+            "\n".join([
+                json.dumps({"timestamp": now - 10, "type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"primary": {"used_percent": 92.0, "resets_at": future}, "secondary": {"used_percent": 30.0, "resets_at": future + 86400}}}}),
+                json.dumps({"timestamp": now, "type": "event_msg", "payload": {"type": "token_count", "rate_limits": None}}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        cx_snap = usage.read_codex_rollout_usage(home=cx_home, now=now)
+        assert cx_snap and cx_snap["buckets"][0]["remaining_pct"] == 8.0, cx_snap
+
+        # 4. Cursor graceful no-op
+        assert usage.evaluate_usage_alert("cursor", now=now, allow_bg_refresh=False, cache_file=cache) is None
+
+        # 5. Healthy session_start emits 0 tokens; SHOW_HEALTHY=1 emits summary; low quota emits caution
+        base_env = {
+            "HOME": str(tmp),
+            "USERPROFILE": str(tmp),
+            "APPFORGE_MEMORY_DIR": str(store),
+            "AGENTIC_AGENTS_DIR": "",
+            "AGENTIC_DISABLE_TOOLS_HINT": "1",
+            "AGENTIC_USAGE_CACHE_FILE": str(cache),
+            "AGENTIC_RECALL_DEDUP_FILE": str(dedup),
+        }
+        ss_ok = run_hook("session_start.py", {"workspacePath": str(tmp)}, base_env, args=("--format", "agy"))
+        assert ss_ok == {}, ss_ok
+        ss_show = run_hook("session_start.py", {"workspacePath": str(tmp)}, {**base_env, "AGENTIC_USAGE_SHOW_HEALTHY": "1"}, args=("--format", "agy"))
+        assert "71%" in json.dumps(ss_show) or "95%" in json.dumps(ss_show), ss_show
+
+        # 6. memory_recall.py tier dedup: 0 tokens when healthy; warn once; silent on repeat; re-emits on warn -> critical
+        mr_ok = run_hook("memory_recall.py", {"conversationId": "u1", "lastUserInput": "Fix typo", "cwd": str(tmp)}, base_env, args=("--target", "agy", "--event", "prompt"))
+        assert mr_ok == {}, mr_ok
+        raw_agy["command"]["data"]["groups"][0]["buckets"][1]["remaining_fraction"] = 0.20
+        usage._save_provider("agy", usage.parse_agy_usage_json(raw_agy, now=time.time()), cache_file=cache)
+        mr_w1 = run_hook("memory_recall.py", {"conversationId": "u1", "lastUserInput": "Next prompt", "cwd": str(tmp)}, base_env, args=("--target", "agy", "--event", "prompt"))
+        assert "quota low" in json.dumps(mr_w1).lower(), mr_w1
+        mr_w2 = run_hook("memory_recall.py", {"conversationId": "u1", "lastUserInput": "Third prompt", "cwd": str(tmp)}, base_env, args=("--target", "agy", "--event", "prompt"))
+        assert mr_w2 == {}, mr_w2
+        raw_agy["command"]["data"]["groups"][0]["buckets"][1]["remaining_fraction"] = 0.07
+        usage._save_provider("agy", usage.parse_agy_usage_json(raw_agy, now=time.time()), cache_file=cache)
+        mr_c1 = run_hook("memory_recall.py", {"conversationId": "u1", "lastUserInput": "Fourth prompt", "cwd": str(tmp)}, base_env, args=("--target", "agy", "--event", "prompt"))
+        assert "quota critical" in json.dumps(mr_c1).lower(), mr_c1
+
+        # 7. CLI smoke test: agentic-context usage --json
+        cli_env = {**os.environ, "AGENTIC_USAGE_CACHE_FILE": str(cache)}
+        r_cli = subprocess.run([sys.executable, "-I", str(repo / "scripts" / "agentic_cli.py"), "usage", "--json"], env=cli_env, capture_output=True, text=True, check=True)
+        parsed = json.loads(r_cli.stdout)
+        assert parsed["agy"]["pools"]["gemini"]["level"] == "critical" and parsed["cursor"]["available"] is False, parsed

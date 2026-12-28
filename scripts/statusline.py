@@ -52,6 +52,18 @@ def format_status(d: dict) -> str:
         parts.append(f"free {round(max(0.0, (100.0 - used) - 16.5))}%")
 
     rl = d.get("rate_limits") if isinstance(d.get("rate_limits"), dict) else {}
+    if rl:
+        try:
+            from pathlib import Path
+
+            repo = str(Path(__file__).resolve().parent.parent)
+            if repo not in sys.path:
+                sys.path.insert(0, repo)
+            from agentic.usage import record_claude_rate_limits
+
+            record_claude_rate_limits(rl)
+        except Exception:
+            pass
     for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
         bucket = rl.get(key)
         if isinstance(bucket, dict):

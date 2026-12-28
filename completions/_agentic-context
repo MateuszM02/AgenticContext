@@ -9,6 +9,7 @@ _agentic_context_comp() {
     'status:show memory store, configs, plugins, and git hook'
     'doctor:run diagnostics (with --fix auto-repair)'
     'budget:measure startup token footprint and hook latency'
+    'usage:show subscription quota remaining (agy/claude/codex/cursor)'
     'tools:list/enable/disable optional plugins and MCP servers'
     'memory:manage shared memory store (agent-memory)'
     'scan:run offline Trivy + Opengrep security scan'
@@ -150,6 +151,14 @@ _agentic_context_comp() {
       fi
       flags=('--home:custom home dir' '--bench:run hook latency benchmarks' '--json:emit JSON report' '-h:show help' '--help:show help')
       _describe -t flags 'budget flag' flags
+      ;;
+    usage)
+      if [[ "$prev" == "--provider" ]]; then
+        local -a provs=('all' 'agy' 'claude' 'codex' 'cursor')
+        _describe -t providers 'provider' provs; return
+      fi
+      flags=('--provider:target provider' '--refresh:sync refresh agy quota' '--json:emit JSON report' '-h:show help' '--help:show help')
+      _describe -t flags 'usage flag' flags
       ;;
     tools)
       if (( CURRENT == 3 )); then

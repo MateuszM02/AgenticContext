@@ -343,6 +343,56 @@ def cmd_tools(args: argparse.Namespace, home: Path | None = None) -> int:
     return 0
 
 
+def cmd_usage(args: argparse.Namespace, home: Path | None = None) -> int:
+    from agentic.usage import evaluate_usage_alert, get_provider_usage, refresh_agy_usage
+
+    resolved_home = (home or Path.home()).resolve()
+    providers = ("agy", "claude", "codex", "cursor") if args.provider == "all" else (args.provider,)
+    if args.refresh and "agy" in providers:
+        refresh_agy_usage(sync=True)
+
+    rows: dict[str, dict] = {}
+    for prov in providers:
+        snap = get_provider_usage(prov, home=resolved_home, allow_bg_refresh=False)
+        if prov == "agy":
+            gem = evaluate_usage_alert("agy", active_pool="gemini", home=resolved_home, allow_bg_refresh=False)
+            tp = evaluate_usage_alert("agy", active_pool="3p", home=resolved_home, allow_bg_refresh=False)
+            rows[prov] = {
+                "available": bool(snap),
+                "pools": {
+                    "gemini": gem,
+                    "3p": {**tp, "note": "do not invoke/switch (extremely low 3p quota)"} if tp else None,
+                },
+            }
+        else:
+            alert = evaluate_usage_alert(prov, home=resolved_home, allow_bg_refresh=False)
+            rows[prov] = {"available": bool(alert), "alert": alert}
+
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    for prov in providers:
+        info = rows[prov]
+        if prov == "agy":
+            gem = info["pools"]["gemini"]
+            tp = info["pools"]["3p"]
+            if not gem and not tp:
+                print("agy: unavailable (run `agentic-context usage --refresh` while signed in)")
+                continue
+            if gem:
+                print(f"agy (gemini): [{gem['level']}] {gem['summary']}")
+            if tp:
+                print(f"agy (3p):     [{tp['level']}] {tp['summary']} — do not invoke Claude/GPT in Antigravity")
+        elif info["alert"]:
+            al = info["alert"]
+            print(f"{prov}: [{al['level']}] {al['summary']}")
+        elif prov == "cursor":
+            print("cursor: unavailable (no official CLI/hook quota source)")
+        else:
+            print(f"{prov}: unavailable (no cached quota snapshot yet)")
+    return 0
+
+
 def cmd_completion(args: argparse.Namespace, repo: Path = REPO) -> int:
     from agentic.installer.cli_meta import COMPLETION_FILES
 

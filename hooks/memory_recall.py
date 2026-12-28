@@ -36,6 +36,7 @@ from agentic.memory.recall import (  # noqa: E402
     jit_recall,
     record_recall_hits,
 )
+from agentic.usage import evaluate_usage_alert  # noqa: E402
 
 _ERR_SIGNAL_RE = re.compile(
     r"(?:exited with code [1-9]|exit status [1-9]|Traceback \(most recent call last\)|"
@@ -256,12 +257,33 @@ def main(argv: list[str] | None = None) -> None:
         seen_ids.update(new_ids)
         record_recall_hits(store, new_ids)
         dirty = True
+
+    usage_msg = ""
+    usage_tier = str(conv_state.get("usage_tier") or "")
+    usage_min_pct = conv_state.get("usage_min_pct")
+    if args.event == "prompt" and not _extract_prompt_text(ev, target).startswith("SYSTEM INSTRUCTIONS:"):
+        try:
+            alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
+        except Exception:
+            alert = None
+        if alert and alert["level"] in ("warn", "critical"):
+            prev_pct = float(usage_min_pct) if isinstance(usage_min_pct, (int, float)) else 101.0
+            tier_changed = alert["level"] != usage_tier
+            crit_drop = alert["level"] == "critical" and usage_tier == "critical" and alert["min_pct"] <= prev_pct - 5.0
+            if tier_changed or crit_drop:
+                usage_msg = alert["message"]
+                usage_tier = alert["level"]
+                usage_min_pct = alert["min_pct"]
+                dirty = True
+
     if dirty:
-        _save_dedup(
-            dedup_path, dedup_data, conv_id,
-            {"ids": sorted(seen_ids)[-200:], "last_prompt": last_prompt_h, "last_err": last_err_h},
-        )
-    _emit(target, args.event, format_recall_block(hits, header=header) if hits else "")
+        state_entry: dict = {"ids": sorted(seen_ids)[-200:], "last_prompt": last_prompt_h, "last_err": last_err_h}
+        if usage_tier:
+            state_entry["usage_tier"] = usage_tier
+            state_entry["usage_min_pct"] = usage_min_pct
+        _save_dedup(dedup_path, dedup_data, conv_id, state_entry)
+    blocks = [b for b in (format_recall_block(hits, header=header) if hits else "", usage_msg) if b]
+    _emit(target, args.event, "\n\n".join(blocks))
 
 
 if __name__ == "__main__":

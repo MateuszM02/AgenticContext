@@ -27,6 +27,7 @@ $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install 
 | `agentic-context status [--json]` | Show version, memory store, target configs, and git hook state |
 | `agentic-context doctor [--fix] [--json]` | Check rules, JSON/TOML configs, hooks, memory, and lockfile; `--fix` repairs safe drift |
 | `agentic-context budget [--bench] [--json]` | Measure startup token footprint and hook latency across all 5 agents |
+| `agentic-context usage [--refresh] [--json]` | Show cached subscription quota remaining (`agy`, `claude`, `codex`, `cursor`) |
 | `agentic-context tools [list\|enable\|disable]` | Inspect or toggle optional plugins (`cbm`, `fast-anything`, `egm`) and MCPs (`chrome-devtools`, `mcpls`, `context7`) |
 | `agentic-context update [--dry-run] [--force]` | Pull updates, re-run `install.py`, and print delta notes from `CHANGELOG.md` |
 | `agentic-context memory recall "<query>"` | Query the shared Markdown memory store (`write`, `update`, `sync`, `consolidate`) |
@@ -73,7 +74,7 @@ Uninstall removes managed configs, rules, skills, subagents, hooks, completions,
 | --- | --- | --- |
 | `install.sh`, `install.ps1`, `install.py` | Per-OS bootstrappers and cross-platform installer (writes install manifest) | `~/.local/state/agentic-context/install-manifest.json` |
 | `uninstall.sh`, `uninstall.ps1`, `uninstall.py` | Uninstallers reverting env vars, configs, launchers, caches, `node_modules/`, and tracked system deps | |
-| `agentic/` | Modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `tools_mgr`, `cli_commands`, `doctor_checks`, `guard/`, `memory/`, `plugin/`, `installer/` incl. `hooks_sync.py`) | |
+| `agentic/` | Modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `usage`, `tools_mgr`, `cli_commands`, `doctor_checks`, `guard/`, `memory/`, `plugin/`, `installer/` incl. `hooks_sync.py`) | |
 | `.rulesync/rules/` | Always-on `global.md` (< 6,000 chars) and generated OS `machine.md` (<= 15 lines) | `~/.claude/`, `~/.gemini/`, `~/.codex/AGENTS.md`, `~/.copilot/instructions/`, `~/.cursor/rules/` |
 | `.rulesync/skills/` | 12 skills (`check-repo`, `cross-os-cli-kit`, `find-repo`, `frontend-design`, `localhost-web-ui`, `memory-archive`, `readme-craft`, `repo-architect`, `sqlite-sync-safe`, `subscription-cli-llm`, `testing-workflow`, `upgrade-loop`) | `~/.claude/skills/`, `~/.gemini/*/skills/`, `~/.agents/skills/`, `~/.copilot/skills/`, `~/.cursor/skills/` |
 | `.rulesync/subagents/` | 13 shared subagents (`adversarial-verifier`, `ai-detector`, `cross-os-auditor`, `eval-regression-analyst`, `fast-explorer`, `repo-optimizer`, `repro-fixture-engineer`, `security-auditor`, `skill-plugin-packager`, `state-and-sync-auditor`, `text-humanizer`, `web-researcher`, `web-ui-verifier`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |

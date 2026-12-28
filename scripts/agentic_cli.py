@@ -19,6 +19,7 @@ from agentic.cli_commands import (  # noqa: E402
     cmd_status,
     cmd_tools,
     cmd_update as _cmd_update_impl,
+    cmd_usage,
     cmd_version,
     run_uninstall_subcmd,
 )
@@ -36,6 +37,7 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   status [--json]                show memory store, installed configs/plugins, git hook, and conflicts
   doctor [--fix] [--json]        run diagnostics (with --fix to auto-repair safe drift)
   budget [--bench] [--json]      measure startup token footprint and hook latency across 5 agents
+  usage [--refresh] [--json]     show cached subscription quota remaining (agy/claude/codex/cursor)
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
   memory <args...>               manage shared memory store (delegates to agent-memory)
   scan [PATH] [--all]            run offline Trivy + Opengrep scan (delegates to security-scan)
@@ -66,12 +68,13 @@ _PASS_THROUGH = {
 }
 _HELP_TOPICS = {
     "memory", "scan", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
-    "version", "update", "status", "budget", "tools", "completion",
+    "version", "update", "status", "budget", "usage", "tools", "completion",
 }
 _CMD_HANDLERS = {
     "version": cmd_version,
     "status": cmd_status,
     "budget": cmd_budget,
+    "usage": cmd_usage,
     "tools": cmd_tools,
     "completion": cmd_completion,
 }
@@ -119,6 +122,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bg.add_argument("--home", type=Path, help="inspect configs under this folder instead of HOME")
     p_bg.add_argument("--bench", action="store_true", help="run 3-iteration median hook latency benchmark")
     p_bg.add_argument("--json", action="store_true")
+
+    p_us = sub.add_parser("usage")
+    p_us.add_argument("--provider", choices=("all", "agy", "claude", "codex", "cursor"), default="all")
+    p_us.add_argument("--refresh", action="store_true", help="synchronously refresh Antigravity quota via `agy usage --json`")
+    p_us.add_argument("--json", action="store_true")
 
     p_tl = sub.add_parser("tools")
     p_tl.add_argument("action", nargs="?", choices=("list", "enable", "disable"), default="list")

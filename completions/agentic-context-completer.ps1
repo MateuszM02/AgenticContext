@@ -42,7 +42,7 @@ Register-ArgumentCompleter -Native -CommandName @(
         'forget'      = @('--store')
         'reindex'     = @('--store')
     }
-    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'tools', 'memory', 'scan', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
+    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'tools', 'memory', 'scan', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
 
     $memSub = if ($exeName -eq 'agent-memory' -and $tokens.Count -ge 2) { $tokens[1] } elseif ($tokens.Count -ge 3 -and $tokens[1] -eq 'memory') { $tokens[2] } else { '' }
     $candidates = @()
@@ -54,6 +54,8 @@ Register-ArgumentCompleter -Native -CommandName @(
         $candidates = @('true', 'false')
     } elseif ($prev -eq '--agent') {
         $candidates = @('all', 'agy', 'claude', 'codex', 'copilot', 'cursor')
+    } elseif ($prev -eq '--provider') {
+        $candidates = @('all', 'agy', 'claude', 'codex', 'cursor')
     } elseif ($prev -eq '--format') {
         $candidates = @('text', 'markdown', 'json')
     } elseif ($prev -eq '--lang') {
@@ -91,6 +93,7 @@ Register-ArgumentCompleter -Native -CommandName @(
                 'status'       { $candidates = @('--json', '-h', '--help') }
                 'doctor'       { $candidates = @('--fix', '--home', '--json', '-h', '--help') }
                 'budget'       { $candidates = @('--home', '--bench', '--json', '-h', '--help') }
+                'usage'        { $candidates = @('--provider', '--refresh', '--json', '-h', '--help') }
                 'tools'        {
                     if ($argIdx -le 2) {
                         $candidates = @('list', 'enable', 'disable', '-h', '--help')

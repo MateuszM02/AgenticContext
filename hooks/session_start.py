@@ -336,6 +336,20 @@ def optional_tools_block(is_agy: bool) -> str:
     return "On-demand tools (0-token until used): " + "; ".join(segs) + "."
 
 
+def usage_context_block(target: str, ev: dict | None = None) -> str:
+    """Returns compact subscription quota warning (0 tokens when healthy unless AGENTIC_USAGE_SHOW_HEALTHY=1)."""
+    from agentic.usage import evaluate_usage_alert
+
+    alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
+    if not alert:
+        return ""
+    if alert["level"] in ("warn", "critical"):
+        return alert["message"]
+    if alert["level"] == "ok" and os.environ.get("AGENTIC_USAGE_SHOW_HEALTHY") == "1":
+        return alert["message"]
+    return ""
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--format", choices=("auto", "claude", "agy"), default="auto")
@@ -376,7 +390,11 @@ def main() -> None:
         tools_block = optional_tools_block(is_agy)
     except Exception:
         tools_block = ""
-    parts = [p for p in (read_handoff(cwd), mem_block, agents_block, tools_block) if p]
+    try:
+        usage_block = usage_context_block(eff_target, ev)
+    except Exception:
+        usage_block = ""
+    parts = [p for p in (read_handoff(cwd), mem_block, agents_block, tools_block, usage_block) if p]
     msg = "\n\n".join(parts)
 
     if is_agy:

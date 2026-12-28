@@ -40,6 +40,7 @@ Apply every session. Project `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` or direct user 
 - Haiku / Gemini Flash-Lite or Flash: formatting, grammar, short translation, mechanical subagents.
 - Sonnet / Gemini Flash or Pro: medium complexity and bulk agentic calls.
 - Opus / Gemini Pro (Neon): complex reasoning, structured tool use, long context.
+- In Antigravity, never invoke or switch to Claude or GPT models (extremely low 3p quota); use Gemini models only.
 
 ## LLM-based tests
 
