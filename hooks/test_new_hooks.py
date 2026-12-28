@@ -16,6 +16,7 @@ from _test_guard_hooks import (  # noqa: E402
     test_agy_guard,
     test_commit_guard,
     test_dispatch_and_session_start_targets,
+    test_privacy_and_local_guards,
     test_v150_hardening_and_hooks,
 )
 from _test_lifecycle_hooks import (  # noqa: E402
@@ -37,8 +38,9 @@ if __name__ == "__main__":
     test_memory_recall_and_tracking()
     test_subscription_usage_alerts()
     test_v150_hardening_and_hooks()
+    test_privacy_and_local_guards()
     test_dispatch_stop()
     print(
         "PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, "
-        "session_start_optional_tools, dispatch_5agent, memory_recall, usage_alerts, v150, dispatch_stop)"
+        "session_start_optional_tools, dispatch_5agent, memory_recall, usage_alerts, v150, privacy, dispatch_stop)"
     )

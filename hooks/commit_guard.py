@@ -45,11 +45,11 @@ def _emit(decision: str, reason: str, is_agy: bool) -> None:
         if reason:
             out["reason"] = f"commit-guard: {reason}"
         print(json.dumps(out))
-    elif decision == "deny":
+    elif decision in ("deny", "ask"):
         print(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
+                "permissionDecision": decision,
                 "permissionDecisionReason": f"commit-guard: {reason}",
             }
         }))
@@ -330,11 +330,58 @@ def _dirty_files(root: Path) -> set[str]:
     return dirty
 
 
+def _check_staged_privacy(root: Path, staged: set[str], prefer_wt: set[str]) -> str | None:
+    if os.environ.get("AGENTIC_ALLOW_PRIVATE_DETAILS") == "1":
+        return None
+    try:
+        repo_root = str(HOOKS_DIR.parent)
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        from _dispatch_guards import _load_local_guards, check_privacy_text  # noqa: E402
+    except Exception:
+        return None
+    cfg = _load_local_guards()
+    allow_repos = {r.lower() for r in (cfg.get("private_allowlist_repos") or []) if isinstance(r, str)}
+    if root.name.lower() in allow_repos:
+        return None
+    diff_res = _git(root, "-c", "core.quotepath=false", "diff", "--cached", "-U0")
+    if diff_res.returncode == 0 and diff_res.stdout:
+        added_lines = [ln[1:] for ln in diff_res.stdout.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+        if added_lines:
+            hit = check_privacy_text("\n".join(added_lines), cfg)
+            if hit:
+                return f"privacy: {hit}"
+    for rel in sorted(prefer_wt):
+        fp = root / rel
+        if not fp.is_file():
+            continue
+        try:
+            if _git(root, "check-ignore", "-q", "--", rel).returncode == 0:
+                continue
+            hit = check_privacy_text(fp.read_text(encoding="utf-8", errors="replace")[:65536], cfg)
+            if hit:
+                return f"privacy ({rel}): {hit}"
+        except OSError:
+            continue
+    return None
+
+
+def _run_commit_checks(root: Path, staged: set[str], prefer_wt: set[str]) -> tuple[str, str] | None:
+    for check in (_check_versions, _check_shell_lint, _check_extra_lint):
+        err = check(root, staged, prefer_wt)
+        if err:
+            return ("deny", err)
+    priv = _check_staged_privacy(root, staged, prefer_wt)
+    if priv:
+        return ("ask", priv)
+    return None
+
+
 _IS_AGY = False
 
 
 def check_payload(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
-    """Checks a normalized PreToolUse tool payload; returns ('deny', reason) or None."""
+    """Checks a normalized PreToolUse tool payload; returns ('deny'|'ask', reason) or None."""
     if tool not in ("run_command", "Bash", "PowerShell"):
         return None
     cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
@@ -377,10 +424,9 @@ def check_payload(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
             staged |= prefer_wt
         if not staged:
             continue
-        for check in (_check_versions, _check_shell_lint, _check_extra_lint):
-            err = check(root, staged, prefer_wt)
-            if err:
-                return ("deny", err)
+        res = _run_commit_checks(root, staged, prefer_wt)
+        if res:
+            return res
     return None
 
 

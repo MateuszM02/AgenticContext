@@ -1,10 +1,12 @@
-"""Write-hygiene lint and live personal-data-dir guards for hooks/dispatch.py."""
+"""Write-hygiene lint, privacy-leak warnings, and live personal-data-dir guards for hooks/dispatch.py."""
 from __future__ import annotations
 
 import fnmatch
+import getpass
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from agentic.guard import norm
@@ -41,7 +43,76 @@ _LIVE_DATA_PATH_RE = re.compile(
     r"|%localappdata%[/\\]backup321|(?:~|\$HOME|\$\{HOME\}|/users/[^/\s'\"]+|/home/[^/\s'\"]+)[/\\]backup321)",
     re.I,
 )
-_SHARED_MEMORY_SUB = re.compile(r"backup321[/\\]common[/\\]agentic-memory(?:[/\\]|$)", re.I)
+
+_BASE_LIVE_DATA_ALLOWED = (r"agentic-memory",)
+_GENERIC_USERS = {"user", "root", "runner", "ubuntu", "admin", "administrator", "alice", "bob", "me", "default", "nobody", "guest", "test"}
+_LOCAL_GUARDS_CACHE: tuple[str, int, dict] | None = None
+_CONSUMER_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]+)@((?:gmail|googlemail|outlook|hotmail|icloud|protonmail|proton|pm|yahoo|live|wp|onet|o2|interia)\.[a-z]{2,})(?![A-Za-z0-9.-])",
+    re.I,
+)
+_PHONE_CTX_RE = re.compile(
+    r"(?i)\b(?:phone|tel|mobile|cell|whatsapp)\s*[:=]\s*[\"']?(\+?\d[\d\s().-]{7,}\d)",
+)
+_IBAN_RE = re.compile(r"\b([A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30})\b")
+_PESEL_CTX_RE = re.compile(r"(?i)\bpesel\b[^\n\d]{0,16}(\d{11})\b")
+_PRIVATE_IP_RE = re.compile(
+    r"(?<![\d.])((?:10(?:\.\d{1,3}){3}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|192\.168(?:\.\d{1,3}){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}))(?![\d.])"
+)
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
+_DB_URL_CREDS_RE = re.compile(
+    r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp|mssql)://[^:\s/'\"`<>]+:([^@\s/'\"`<>]{3,})@"
+)
+_INLINE_CRED_RE = re.compile(
+    r"(?im)\b[A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|DATABASE_URL|WEBHOOK_URL)\b\s*[:=]\s*([\"']?)([^\s\"'`,;)}#]{6,})\1"
+)
+_PLACEHOLDER_VAL_RE = re.compile(
+    r"(?i)^(?:<|\{|\$|your[_-]|changeme|example|dummy|sample|placeholder|redacted|none|null|true|false|process\.env|os\.environ|env\.|args\.)"
+)
+_CODE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*(?:\([^)]*\))?$")
+
+
+def _local_guards_path() -> Path:
+    override = os.environ.get("AGENTIC_LOCAL_GUARDS_FILE", "").strip()
+    if override:
+        return Path(override)
+    cfg_root = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    return cfg_root / "agentic-context" / "local-guards.json"
+
+
+def _load_local_guards() -> dict:
+    global _LOCAL_GUARDS_CACHE
+    p = _local_guards_path()
+    try:
+        st = p.stat()
+    except OSError:
+        return {}
+    key = str(p)
+    if _LOCAL_GUARDS_CACHE and _LOCAL_GUARDS_CACHE[0] == key and _LOCAL_GUARDS_CACHE[1] == st.st_mtime_ns:
+        return _LOCAL_GUARDS_CACHE[2]
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        cfg = data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        cfg = {}
+    _LOCAL_GUARDS_CACHE = (key, st.st_mtime_ns, cfg)
+    return cfg
+
+
+def _shared_memory_sub_re(cfg: dict | None = None) -> re.Pattern[str]:
+    data = _load_local_guards() if cfg is None else cfg
+    parts = list(_BASE_LIVE_DATA_ALLOWED)
+    raw_extra = data.get("live_data_allowed_subdirs")
+    if isinstance(raw_extra, list):
+        for item in raw_extra:
+            if not isinstance(item, str):
+                continue
+            cleaned = item.replace("\\", "/").strip("/")
+            if not cleaned:
+                continue
+            escaped = re.escape(cleaned).replace(r"/", r"[/\\]")
+            parts.append(escaped)
+    return re.compile(r"backup321[/\\]common[/\\](?:" + "|".join(parts) + r")(?:[/\\]|$)", re.I)
 
 
 def extract_target_and_text(ti: dict) -> tuple[str, str]:
@@ -54,7 +125,7 @@ def extract_target_and_text(ti: dict) -> tuple[str, str]:
         or ""
     )
     chunks: list[str] = [
-        ti[k] for k in ("content", "new_string", "Content", "CodeContent", "Replacement", "ReplacementContent")
+        ti[k] for k in ("content", "new_string", "new_source", "Content", "CodeContent", "Replacement", "ReplacementContent")
         if isinstance(ti.get(k), str) and ti.get(k)
     ]
     for k in ("edits", "ReplacementChunks"):
@@ -148,8 +219,176 @@ def check_write_hygiene(ti: dict, cwd: str, repo_root: Path) -> str | None:
     return _check_repo_lint_rules(raw_p, p_low, base, text, cwd)
 
 
+def _valid_iban(raw: str) -> bool:
+    s = raw.replace(" ", "").upper()
+    if not (15 <= len(s) <= 34) or not s[:2].isalpha() or not s[2:4].isdigit():
+        return False
+    rearranged = s[4:] + s[:4]
+    acc = 0
+    for ch in rearranged:
+        if ch.isdigit():
+            acc = (acc * 10 + ord(ch) - 48) % 97
+        elif "A" <= ch <= "Z":
+            acc = (acc * 100 + (ord(ch) - 55)) % 97
+        else:
+            return False
+    return acc == 1
+
+
+def _valid_pesel(digits: str) -> bool:
+    if len(digits) != 11 or not digits.isdigit():
+        return False
+    month = int(digits[2:4])
+    day = int(digits[4:6])
+    valid_month = any(lo <= month <= hi for lo, hi in ((1, 12), (21, 32), (41, 52), (61, 72), (81, 92)))
+    if not valid_month or not (1 <= day <= 31):
+        return False
+    weights = (1, 3, 7, 9, 1, 3, 7, 9, 1, 3)
+    s = sum(int(digits[i]) * weights[i] for i in range(10))
+    return (10 - (s % 10)) % 10 == int(digits[10])
+
+
+def _valid_private_ip(ip: str) -> bool:
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return False
+    if any(n < 0 or n > 255 for n in nums):
+        return False
+    if ip in ("127.0.0.1", "0.0.0.0"):
+        return False
+    return (nums[0], nums[1], nums[2]) not in ((192, 0, 2), (198, 51, 100), (203, 0, 113))
+
+
+def _os_usernames() -> list[str]:
+    names: list[str] = []
+    home_name = Path.home().name
+    if home_name and home_name.lower() not in _GENERIC_USERS and len(home_name) >= 3:
+        names.append(home_name)
+    try:
+        u = getpass.getuser()
+        if u and u.lower() not in _GENERIC_USERS and len(u) >= 3 and u.lower() not in {n.lower() for n in names}:
+            names.append(u)
+    except Exception:
+        pass
+    return names
+
+
+def check_privacy_text(text: str, cfg: dict | None = None) -> str | None:
+    """Scans newly written text for private paths, PII, LAN IPs, inline secrets, or local private_terms."""
+    if not text:
+        return None
+    data = _load_local_guards() if cfg is None else cfg
+    allow_strs = [s for s in (data.get("private_allowlist_strings") or []) if isinstance(s, str) and s]
+    lines: list[str] = []
+    for ln in text.splitlines():
+        if "privacy-ok" in ln.lower():
+            continue
+        for s in allow_strs:
+            if s in ln:
+                ln = ln.replace(s, "")
+        if ln.strip():
+            lines.append(ln)
+    if not lines:
+        return None
+    filtered = "\n".join(lines)
+
+    for uname in _os_usernames():
+        eu = re.escape(uname)
+        pat = rf"(?i)(?<![A-Za-z0-9_])(?:/(?:users|home)/{eu}|(?:/mnt)?/c/users/{eu}|c:[/\\]users[/\\]{eu})(?:[/\\]|$|[\s\"'`,;)])"
+        if re.search(pat, filtered):
+            return "local OS user path detected (add `privacy-ok` or AGENTIC_ALLOW_PRIVATE_DETAILS=1 if intended)."
+
+    for m in _CONSUMER_EMAIL_RE.finditer(filtered):
+        dom = m.group(2).lower()
+        if dom.endswith("users.noreply.github.com") or dom.startswith("example.") or dom == "localhost":
+            continue
+        return f"personal email address ({m.group(1)[:2]}***@{dom}) in non-ignored repo file (add `privacy-ok` if intended)."
+
+    if _PHONE_CTX_RE.search(filtered):
+        return "phone number detected in non-ignored repo file (add `privacy-ok` if intended)."
+
+    for m in _IBAN_RE.finditer(filtered):
+        if _valid_iban(m.group(1)):
+            return "valid IBAN detected in non-ignored repo file (add `privacy-ok` if intended)."
+
+    for m in _PESEL_CTX_RE.finditer(filtered):
+        if _valid_pesel(m.group(1)):
+            return "valid PESEL identifier detected in non-ignored repo file (add `privacy-ok` if intended)."
+
+    for m in _PRIVATE_IP_RE.finditer(filtered):
+        if _valid_private_ip(m.group(1)):
+            return f"private LAN IP ({m.group(1)}) in non-ignored repo file (add `privacy-ok` if intended)."
+
+    if _JWT_RE.search(filtered):
+        return "JWT token detected in non-ignored repo file (add `privacy-ok` if intended)."
+
+    if _DB_URL_CREDS_RE.search(filtered):
+        return "database URL with embedded password in non-ignored repo file (add `privacy-ok` if intended)."
+
+    for m in _INLINE_CRED_RE.finditer(filtered):
+        val = m.group(2)
+        if _PLACEHOLDER_VAL_RE.search(val):
+            continue
+        if not m.group(1) and _CODE_IDENT_RE.match(val):
+            continue
+        return "inline credential assignment detected in non-ignored repo file (add `privacy-ok` if intended)."
+
+    for term in (data.get("private_terms") or []):
+        if isinstance(term, str) and len(term.strip()) >= 3:
+            if re.search(rf"(?i)\b{re.escape(term.strip())}\b", filtered):
+                return "configured private_terms match in non-ignored repo file (add `privacy-ok` if intended)."
+    return None
+
+
+def _find_git_root(target_path: Path) -> Path | None:
+    cur = target_path if target_path.is_dir() else target_path.parent
+    for _ in range(16):
+        if (cur / ".git").exists():
+            return cur
+        if cur.parent == cur:
+            return None
+        cur = cur.parent
+    return None
+
+
+def check_privacy_leak(ti: dict, cwd: str) -> str | None:
+    """Warns (`ask`) when editing a non-ignored git repo file with private details or inline secrets."""
+    if os.environ.get("AGENTIC_ALLOW_PRIVATE_DETAILS") == "1":
+        return None
+    raw_p, text = extract_target_and_text(ti)
+    if not raw_p or not text:
+        return None
+    target = Path(norm(raw_p, cwd))
+    git_root = _find_git_root(target)
+    if git_root is None:
+        return None
+    cfg = _load_local_guards()
+    allow_repos = {r.lower() for r in (cfg.get("private_allowlist_repos") or []) if isinstance(r, str)}
+    if git_root.name.lower() in allow_repos:
+        return None
+    try:
+        rel = target.resolve().relative_to(git_root.resolve()).as_posix()
+    except (OSError, ValueError):
+        rel = str(target)
+    try:
+        chk = subprocess.run(
+            ["git", "-C", str(git_root), "check-ignore", "-q", "--", rel],
+            capture_output=True,
+            timeout=3,
+        )
+        if chk.returncode == 0:
+            return None
+    except Exception:
+        pass
+    return check_privacy_text(text, cfg)
+
+
 def is_protected_live_data(path_str: str) -> bool:
-    return bool(path_str and not _SHARED_MEMORY_SUB.search(path_str) and _LIVE_DATA_RE.search(path_str))
+    return bool(path_str and not _shared_memory_sub_re().search(path_str) and _LIVE_DATA_RE.search(path_str))
 
 
 def check_live_personal_data(tool: str, ti: dict, cwd: str) -> str | None:
@@ -164,9 +403,10 @@ def check_live_personal_data(tool: str, ti: dict, cwd: str) -> str | None:
     if tool not in CMD_TOOLS:
         return None
     cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
+    shared_re = _shared_memory_sub_re()
     for seg in re.split(r"(?:&&|\|\||[;|\n])+", cmd):
         if _LIVE_DATA_CMD_RE.search(seg) and _LIVE_DATA_PATH_RE.search(seg):
             # Allow mutations targeting the shared agentic-memory store explicitly.
-            if _LIVE_DATA_PATH_RE.search(_SHARED_MEMORY_SUB.sub("", seg)):
+            if _LIVE_DATA_PATH_RE.search(shared_re.sub("", seg)):
                 return "modifying live backup321 personal data dir via shell is blocked; set AGENTIC_ALLOW_LIVE_DATA=1 if intended."
     return None

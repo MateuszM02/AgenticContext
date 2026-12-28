@@ -296,3 +296,79 @@ def test_v150_hardening_and_hooks() -> None:
         pc_out = subprocess.run([sys.executable, "-I", str(HERE / "precompact.py")], input=json.dumps({"cwd": str(ps_repo)}), capture_output=True, text=True, timeout=5).stdout
         assert ".loop-state-demo.md" in pc_out and "pwsh -File tests/core.tests.ps1" in pc_out, pc_out
         assert subprocess.run([sys.executable, "-I", str(HERE / "worktree_setup.py")], input=json.dumps({"cwd": str(tmp)}), capture_output=True, text=True, timeout=5).returncode == 0
+
+
+def test_privacy_and_local_guards() -> None:
+    import getpass
+
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        lg = tmp / "local-guards.json"
+        env = dict(os.environ, AGENTIC_LOCAL_GUARDS_FILE=str(lg))
+        env.pop("AGENTIC_ALLOW_PRIVATE_DETAILS", None)
+
+        # 1. Without local-guards.json, personal backup321 subdir is blocked
+        cv_path = "~/backup321/common/Others/CV/resume.pdf"
+        r_blk = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": cv_path, "Content": "ok"}}}, env, args=("--target", "agy", "--event", "pre"))
+        assert r_blk.get("decision") == "deny", r_blk
+
+        # 2. Invalid JSON fails safe (still blocks)
+        lg.write_text("{broken", encoding="utf-8")
+        r_bad = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": cv_path, "Content": "ok"}}}, env, args=("--target", "agy", "--event", "pre"))
+        assert r_bad.get("decision") == "deny", r_bad
+
+        # 3. Valid local-guards.json enables custom subdir + private_terms
+        lg.write_text(json.dumps({
+            "live_data_allowed_subdirs": ["Others/CV"],
+            "private_terms": ["AcmeSecretProj"],
+            "private_allowlist_repos": [],
+            "private_allowlist_strings": [],
+        }), encoding="utf-8")
+        r_ok = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": cv_path, "Content": "ok"}}}, env, args=("--target", "agy", "--event", "pre"))
+        assert r_ok.get("decision") == "allow", r_ok
+
+        # 4. Privacy-leak warning (`ask`) on non-ignored repo files across extensions
+        repo = tmp / "privrepo"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        (repo / ".gitignore").write_text("ignored.md\n", encoding="utf-8")
+
+        def pre_write(rel: str, content: str, extra_env: dict | None = None) -> dict:
+            e = dict(env, **(extra_env or {}))
+            return run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": str(repo / rel), "Content": content}}}, e, args=("--target", "agy", "--event", "pre"))
+
+        email_sample = "contact" + "@" + "gmail.com"
+        iban_sample = "DE89" + " 3704 0044 0532 0130 00"
+        ip_sample = "192" + ".168.1.42"
+        db_sample = "postgres" + "://app:" + "s3cr3tPass@" + "db.internal/main"
+        jwt_sample = "eyJhbGciOiJIUzI1NiJ9" + "." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0" + "." + "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+        os_user = getpass.getuser()
+
+        assert pre_write("README.md", f"Mail: {email_sample}\n").get("decision") == "ask"
+        assert pre_write("cfg.json", f'{{"iban": "{iban_sample}"}}\n').get("decision") == "ask"
+        assert pre_write("net.md", f"host = {ip_sample}\n").get("decision") == "ask"
+        assert pre_write("db.md", f"url = {db_sample}\n").get("decision") == "ask"
+        assert pre_write("tok.md", f"t = {jwt_sample}\n").get("decision") == "ask"
+        assert pre_write("notes.md", "Project AcmeSecretProj details\n").get("decision") == "ask"
+        if os_user.lower() not in {"user", "root", "runner", "ubuntu", "admin", "alice", "bob", "me", "default"} and len(os_user) >= 3:
+            assert pre_write("path.md", "/" + "Users/" + os_user + "/work\n").get("decision") == "ask"
+
+        # 5. Low-FP suppressions and escapes
+        assert pre_write("ignored.md", f"Mail: {email_sample}\n").get("decision") == "allow"
+        outside = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": str(tmp / "scratch.md"), "Content": f"Mail: {email_sample}\n"}}}, env, args=("--target", "agy", "--event", "pre"))
+        assert outside.get("decision") == "allow", outside
+        assert pre_write("ok.md", "noreply: 123+bot@users.noreply.github.com\nlocal: 127.0.0.1\n").get("decision") == "allow"
+        assert pre_write("sup.md", f"Mail: {email_sample}  # privacy-" + "ok\n").get("decision") == "allow"
+        assert pre_write("esc.md", f"Mail: {email_sample}\n", {"AGENTIC_ALLOW_PRIVATE_DETAILS": "1"}).get("decision") == "allow"
+
+        # 6. commit_guard returns `ask` on staged `+` line with private email
+        git(repo, "config", "user.email", "test@example.com")
+        git(repo, "config", "user.name", "Test")
+        (repo / "leak.md").write_text(f"Mail: {email_sample}\n", encoding="utf-8")
+        git(repo, "add", "leak.md")
+        r_cg = run_hook("commit_guard.py", {"toolCall": {"name": "run_command", "args": {"CommandLine": f"cd {repo} && git commit -m leak"}}}, env)
+        assert r_cg.get("decision") == "ask" and "privacy:" in r_cg.get("reason", ""), r_cg
+        (repo / "leak.md").write_text("Clean note\n", encoding="utf-8")
+        git(repo, "add", "leak.md")
+        r_cg_ok = run_hook("commit_guard.py", {"toolCall": {"name": "run_command", "args": {"CommandLine": f"cd {repo} && git commit -m clean"}}}, env)
+        assert r_cg_ok.get("decision") == "allow", r_cg_ok

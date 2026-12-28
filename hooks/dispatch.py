@@ -26,6 +26,7 @@ from _dispatch_guards import (  # noqa: E402
     READ_TOOLS,
     WRITE_TOOLS,
     check_live_personal_data as _check_live_personal_data,
+    check_privacy_leak as _check_privacy_leak,
     check_write_hygiene as _check_write_hygiene_impl,
 )
 from agentic.guard import (  # noqa: E402
@@ -150,6 +151,9 @@ def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
         hyg_hit = _check_write_hygiene(ti, cwd)
         if hyg_hit:
             return eff_target, _format_decision(eff_target, "deny", f"hygiene: {hyg_hit}")
+        priv_hit = _check_privacy_leak(ti, cwd)
+        if priv_hit:
+            return eff_target, _format_decision(eff_target, "ask", f"privacy: {priv_hit}")
 
     sec_hit = _run_secondary_guards(tool, ti, cwd)
     if sec_hit:
