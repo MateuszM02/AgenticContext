@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from agentic.common import mcp_servers_of, read_json, write_json
+from agentic.common import mcp_servers_of, read_json, safe_is_file as _safe_is_file, write_json
 from agentic.installer.ecosystem import _bin_exe, _upsert_codex_mcp_block, strip_codex_mcp_block
 
 _TOOL_CATALOG = {
@@ -46,13 +46,6 @@ def _is_real_home(home: Path) -> bool:
             return os.path.normcase(os.path.realpath(str(home))) == os.path.normcase(os.path.realpath(real))
         return not str(home).lower().startswith(os.path.realpath(os.environ.get("TEMP") or "").lower() or "\0")
     except Exception:
-        return False
-
-
-def _safe_is_file(p: Path) -> bool:
-    try:
-        return p.is_file()
-    except OSError:
         return False
 
 

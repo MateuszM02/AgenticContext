@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 BACKUP_REPO = "MateuszM02/AgenticContext"
@@ -206,3 +208,57 @@ def remove_if_empty(path: Path) -> None:
         path.rmdir()
     except OSError:
         pass
+
+
+def atomic_write_json(path: Path, data: object, prefix: str = ".tmp-") -> None:
+    """Atomically writes JSON to `path`, cleaning up the temp file on failure."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_name = ""
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=prefix, delete=False) as tf:
+            tmp_name = tf.name
+            json.dump(data, tf)
+        os.replace(tmp_name, path)
+    except Exception:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise
+
+
+def is_temp_dir(path_str: str, empty_is_temp: bool = False) -> bool:
+    """Returns True when `path_str` resolves inside the system temp directory."""
+    if not path_str:
+        return empty_is_temp
+    try:
+        resolved = os.path.normcase(os.path.realpath(path_str))
+        temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
+    except OSError:
+        return empty_is_temp
+    for prefix in (temp_root, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"):
+        norm = prefix.rstrip("/\\")
+        if resolved == norm or resolved.startswith(norm + os.sep):
+            return True
+    return False
+
+
+def env_float(name: str, default: float, lo: float, hi: float) -> float:
+    """Reads a finite float env var clamped to [lo, hi], falling back to `default`."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+        return max(lo, min(hi, val)) if math.isfinite(val) else default
+    except ValueError:
+        return default
+
+
+def safe_is_file(path: Path) -> bool:
+    """Returns True if `path` is a regular file, treating OSError as False."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False

@@ -277,11 +277,7 @@ def _os_usernames() -> list[str]:
     return names
 
 
-def check_privacy_text(text: str, cfg: dict | None = None) -> str | None:
-    """Scans newly written text for private paths, PII, LAN IPs, inline secrets, or local private_terms."""
-    if not text:
-        return None
-    data = _load_local_guards() if cfg is None else cfg
+def _filter_privacy_lines(text: str, data: dict) -> str:
     allow_strs = [s for s in (data.get("private_allowlist_strings") or []) if isinstance(s, str) and s]
     lines: list[str] = []
     for ln in text.splitlines():
@@ -292,56 +288,56 @@ def check_privacy_text(text: str, cfg: dict | None = None) -> str | None:
                 ln = ln.replace(s, "")
         if ln.strip():
             lines.append(ln)
-    if not lines:
-        return None
-    filtered = "\n".join(lines)
+    return "\n".join(lines)
 
+
+def _check_privacy_pii(filtered: str) -> str | None:
     for uname in _os_usernames():
         eu = re.escape(uname)
         pat = rf"(?i)(?<![A-Za-z0-9_])(?:/(?:users|home)/{eu}|(?:/mnt)?/c/users/{eu}|c:[/\\]users[/\\]{eu})(?:[/\\]|$|[\s\"'`,;)])"
         if re.search(pat, filtered):
             return "local OS user path detected (add `privacy-ok` or AGENTIC_ALLOW_PRIVATE_DETAILS=1 if intended)."
-
     for m in _CONSUMER_EMAIL_RE.finditer(filtered):
         dom = m.group(2).lower()
-        if dom.endswith("users.noreply.github.com") or dom.startswith("example.") or dom == "localhost":
-            continue
-        return f"personal email address ({m.group(1)[:2]}***@{dom}) in non-ignored repo file (add `privacy-ok` if intended)."
-
+        if not (dom.endswith("users.noreply.github.com") or dom.startswith("example.") or dom == "localhost"):
+            return f"personal email address ({m.group(1)[:2]}***@{dom}) in non-ignored repo file (add `privacy-ok` if intended)."
     if _PHONE_CTX_RE.search(filtered):
         return "phone number detected in non-ignored repo file (add `privacy-ok` if intended)."
-
-    for m in _IBAN_RE.finditer(filtered):
-        if _valid_iban(m.group(1)):
-            return "valid IBAN detected in non-ignored repo file (add `privacy-ok` if intended)."
-
-    for m in _PESEL_CTX_RE.finditer(filtered):
-        if _valid_pesel(m.group(1)):
-            return "valid PESEL identifier detected in non-ignored repo file (add `privacy-ok` if intended)."
-
+    if any(_valid_iban(m.group(1)) for m in _IBAN_RE.finditer(filtered)):
+        return "valid IBAN detected in non-ignored repo file (add `privacy-ok` if intended)."
+    if any(_valid_pesel(m.group(1)) for m in _PESEL_CTX_RE.finditer(filtered)):
+        return "valid PESEL identifier detected in non-ignored repo file (add `privacy-ok` if intended)."
     for m in _PRIVATE_IP_RE.finditer(filtered):
         if _valid_private_ip(m.group(1)):
             return f"private LAN IP ({m.group(1)}) in non-ignored repo file (add `privacy-ok` if intended)."
+    return None
 
+
+def _check_privacy_secrets(filtered: str, data: dict) -> str | None:
     if _JWT_RE.search(filtered):
         return "JWT token detected in non-ignored repo file (add `privacy-ok` if intended)."
-
     if _DB_URL_CREDS_RE.search(filtered):
         return "database URL with embedded password in non-ignored repo file (add `privacy-ok` if intended)."
-
     for m in _INLINE_CRED_RE.finditer(filtered):
         val = m.group(2)
-        if _PLACEHOLDER_VAL_RE.search(val):
-            continue
-        if not m.group(1) and _CODE_IDENT_RE.match(val):
+        if _PLACEHOLDER_VAL_RE.search(val) or (not m.group(1) and _CODE_IDENT_RE.match(val)):
             continue
         return "inline credential assignment detected in non-ignored repo file (add `privacy-ok` if intended)."
-
     for term in (data.get("private_terms") or []):
-        if isinstance(term, str) and len(term.strip()) >= 3:
-            if re.search(rf"(?i)\b{re.escape(term.strip())}\b", filtered):
-                return "configured private_terms match in non-ignored repo file (add `privacy-ok` if intended)."
+        if isinstance(term, str) and len(term.strip()) >= 3 and re.search(rf"(?i)\b{re.escape(term.strip())}\b", filtered):
+            return "configured private_terms match in non-ignored repo file (add `privacy-ok` if intended)."
     return None
+
+
+def check_privacy_text(text: str, cfg: dict | None = None) -> str | None:
+    """Scans newly written text for private paths, PII, LAN IPs, inline secrets, or local private_terms."""
+    if not text:
+        return None
+    data = _load_local_guards() if cfg is None else cfg
+    filtered = _filter_privacy_lines(text, data)
+    if not filtered:
+        return None
+    return _check_privacy_pii(filtered) or _check_privacy_secrets(filtered, data)
 
 
 def _find_git_root(target_path: Path) -> Path | None:

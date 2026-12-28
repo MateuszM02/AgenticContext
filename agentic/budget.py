@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import mcp_servers_of, read_json
+from agentic.common import mcp_servers_of, read_json, safe_is_file as _safe_is_file
 from agentic.yaml_frontmatter import split_frontmatter
 
 TOKEN_WARN_THRESHOLD = 3000
@@ -70,13 +70,6 @@ _AGENT_PATHS = {
 
 def _est_tokens(chars: int) -> int:
     return round(chars / _CHARS_PER_TOKEN) if chars > 0 else 0
-
-
-def _safe_is_file(p: Path) -> bool:
-    try:
-        return p.is_file()
-    except OSError:
-        return False
 
 
 def _read_chars(paths: list[Path]) -> int:

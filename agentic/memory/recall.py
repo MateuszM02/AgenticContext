@@ -8,7 +8,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from agentic.common import write_lf
+from agentic.common import atomic_write_json as _atomic_write_json, write_lf
 from agentic.memory.paths import invalidate_db, now_iso
 from agentic.memory.scoring import BM25_B, BM25_K1, calculate_strength, tokenize
 from agentic.memory.store import load_entries, write_index
@@ -312,14 +312,6 @@ def _hits_file(state_file: Path | None = None) -> Path:
         return Path(tempfile.gettempdir()) / "agentic-pending-recall-hits.json"
 
 
-def _atomic_write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".rh-", delete=False) as tf:
-        json.dump(data, tf)
-        tmp_name = tf.name
-    os.replace(tmp_name, path)
-
-
 def record_recall_hits(store: Path, entry_ids: list[str] | tuple[str, ...], state_file: Path | None = None) -> int:
     """Debounces recall/read hits into an external state file without mutating the memory store mid-turn."""
     if os.environ.get("AGENTIC_DISABLE_RECALL_TRACKING") == "1" or not entry_ids:
@@ -342,7 +334,7 @@ def record_recall_hits(store: Path, entry_ids: list[str] | tuple[str, ...], stat
             added += 1
         if added:
             data[store_key] = bucket
-            _atomic_write_json(hf, data)
+            _atomic_write_json(hf, data, prefix=".rh-")
         return added
     except Exception:
         return 0

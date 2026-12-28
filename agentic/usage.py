@@ -13,6 +13,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from agentic.common import atomic_write_json as _atomic_write_json, env_float as _env_float, is_temp_dir as _is_temp_dir
+
 DEFAULT_WARN_PCT = 25.0
 DEFAULT_CRIT_PCT = 10.0
 HEALTHY_TTL_S = 300
@@ -20,17 +22,6 @@ LOW_TTL_S = 120
 LOCK_TTL_S = 30
 _CODEX_TAIL_BYTES = 65536
 _3P_MODEL_RE = re.compile(r"\b(claude|opus|sonnet|haiku|gpt|codex|o[134])\b", re.I)
-
-
-def _env_float(name: str, default: float, lo: float, hi: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = float(raw)
-        return max(lo, min(hi, val)) if math.isfinite(val) else default
-    except ValueError:
-        return default
 
 
 def is_usage_disabled() -> bool:
@@ -49,38 +40,6 @@ def usage_cache_path() -> Path:
         return state_root / "usage-cache.json"
     except OSError:
         return Path(tempfile.gettempdir()) / "agentic-usage-cache.json"
-
-
-def _atomic_write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_name = ""
-    try:
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".uc-", delete=False) as tf:
-            tmp_name = tf.name
-            json.dump(data, tf)
-        os.replace(tmp_name, path)
-    except Exception:
-        if tmp_name:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-        raise
-
-
-def _is_temp_path(path: Path | None) -> bool:
-    if path is None:
-        return False
-    try:
-        resolved = os.path.normcase(os.path.realpath(str(path)))
-        temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
-    except OSError:
-        return False
-    for prefix in (temp_root, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"):
-        norm = prefix.rstrip("/\\")
-        if resolved == norm or resolved.startswith(norm + os.sep):
-            return True
-    return False
 
 
 def _load_cache(cache_file: Path | None = None) -> tuple[Path, dict]:
@@ -129,7 +88,7 @@ def _save_provider(provider: str, snap: dict, cache_file: Path | None = None) ->
         _, data = _load_cache(path)
         data[provider] = snap
         try:
-            _atomic_write_json(path, data)
+            _atomic_write_json(path, data, prefix=".uc-")
         except OSError:
             pass
     finally:
@@ -424,7 +383,7 @@ def get_provider_usage(
         live = read_codex_rollout_usage(home=home, now=ts)
         if live and (not cached or float(live.get("updated_at") or 0) >= float(cached.get("updated_at") or 0)):
             explicit_cache = cache_file is not None or bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
-            if explicit_cache or not _is_temp_path(home):
+            if explicit_cache or not (home is not None and _is_temp_dir(str(home))):
                 _save_provider("codex", live, cache_file)
             return live
         return cached

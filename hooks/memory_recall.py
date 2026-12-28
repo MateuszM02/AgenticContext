@@ -27,6 +27,7 @@ if str(HOOKS_DIR) not in sys.path:
     sys.path.insert(0, str(HOOKS_DIR))
 
 from _hook_io import atomic_write_json, is_temp_dir, read_stdin_json, state_path  # noqa: E402
+from agentic.common import env_float as _env_float  # noqa: E402
 from agentic.memory.paths import resolve_store  # noqa: E402
 from agentic.memory.recall import (  # noqa: E402
     DEFAULT_ERROR_MIN_SCORE,
@@ -175,16 +176,6 @@ def _env_int(name: str, default: int, lo: int, hi: int) -> int:
         return default
 
 
-def _env_float(name: str, default: float, lo: float, hi: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return max(lo, min(hi, float(raw)))
-    except ValueError:
-        return default
-
-
 def _resolve_recall_hits(
     store: Path,
     ev: dict,
@@ -224,6 +215,42 @@ def _resolve_recall_hits(
     return [], "Relevant memory (JIT):", last_prompt_h, last_err_h, False
 
 
+def _resolve_target_and_cwd(ev: dict, target_arg: str) -> tuple[str, str, str]:
+    target = target_arg
+    if target == "auto":
+        target = "agy" if any(k in ev for k in ("conversationId", "invocationNum", "lastUserInput")) else "claude"
+    cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
+    conv_id = str(ev.get("conversationId") or ev.get("session_id") or ev.get("transcriptPath") or ev.get("transcript_path") or "default")
+    return target, cwd, conv_id
+
+
+def _evaluate_usage_update(
+    target: str,
+    ev: dict,
+    usage_enabled: bool,
+    usage_tier: str,
+    usage_min_pct: object,
+) -> tuple[str, str, object, bool]:
+    if not usage_enabled:
+        return "", usage_tier, usage_min_pct, False
+    try:
+        alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
+    except Exception:
+        alert = None
+    if not alert:
+        return "", usage_tier, usage_min_pct, False
+    if alert["level"] == "ok" and usage_tier:
+        return "", "", None, True
+    if alert["level"] not in ("warn", "critical"):
+        return "", usage_tier, usage_min_pct, False
+    prev_pct = float(usage_min_pct) if isinstance(usage_min_pct, (int, float)) else 101.0
+    tier_changed = alert["level"] != usage_tier
+    crit_drop = alert["level"] == "critical" and usage_tier == "critical" and alert["min_pct"] <= prev_pct - 5.0
+    if tier_changed or crit_drop:
+        return alert["message"], alert["level"], alert["min_pct"], True
+    return "", usage_tier, usage_min_pct, False
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Precision-gated JIT memory recall hook.")
     ap.add_argument("--target", choices=("auto", "agy", "claude", "codex", "copilot", "cursor"), default="auto")
@@ -231,69 +258,37 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     ev = read_stdin_json()
-    target = args.target
-    if target == "auto":
-        target = "agy" if any(k in ev for k in ("conversationId", "invocationNum", "lastUserInput")) else "claude"
-    cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
-    explicit_store = bool(os.environ.get("APPFORGE_MEMORY_DIR", "").strip())
-    explicit_cache = bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
+    target, cwd, conv_id = _resolve_target_and_cwd(ev, args.target)
     in_temp = is_temp_dir(cwd, empty_is_temp=False)
-    recall_enabled = os.environ.get("AGENTIC_DISABLE_JIT_RECALL") != "1" and (not in_temp or explicit_store)
-    store = resolve_store(None) if recall_enabled else None
-    if store is not None and not store.is_dir():
-        store = None
-    usage_enabled = args.event == "prompt" and (not in_temp or explicit_cache) and not _extract_prompt_text(ev, target).startswith("SYSTEM INSTRUCTIONS:")
-    if store is None and not usage_enabled:
+    recall_ok = os.environ.get("AGENTIC_DISABLE_JIT_RECALL") != "1" and (not in_temp or bool(os.environ.get("APPFORGE_MEMORY_DIR", "").strip()))
+    store = resolve_store(None) if recall_ok else None
+    store = store if (store is not None and store.is_dir()) else None
+    usage_ok = args.event == "prompt" and (not in_temp or bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())) and not _extract_prompt_text(ev, target).startswith("SYSTEM INSTRUCTIONS:")
+    if store is None and not usage_ok:
         _emit(target, args.event, "")
         return
 
-    conv_id = str(ev.get("conversationId") or ev.get("session_id") or ev.get("transcriptPath") or ev.get("transcript_path") or "default")
     dedup_path, dedup_data = _load_dedup()
     conv_state = dedup_data.get(conv_id) if isinstance(dedup_data.get(conv_id), dict) else {}
     seen_ids = set(conv_state.get("ids") or [])
-    last_prompt_h = str(conv_state.get("last_prompt") or "")
-    last_err_h = str(conv_state.get("last_err") or "")
-    hits: list[dict] = []
-    header = ""
-    dirty = False
+    last_prompt_h, last_err_h = str(conv_state.get("last_prompt") or ""), str(conv_state.get("last_err") or "")
+    hits, header, dirty = [], "", False
     if store is not None:
-        hits, header, last_prompt_h, last_err_h, dirty = _resolve_recall_hits(
-            store, ev, target, args.event, cwd, seen_ids, last_prompt_h, last_err_h,
-        )
+        hits, header, last_prompt_h, last_err_h, dirty = _resolve_recall_hits(store, ev, target, args.event, cwd, seen_ids, last_prompt_h, last_err_h)
         if hits:
             new_ids = [h["id"] for h in hits]
             seen_ids.update(new_ids)
             record_recall_hits(store, new_ids)
             dirty = True
 
-    usage_msg = ""
-    usage_tier = str(conv_state.get("usage_tier") or "")
-    usage_min_pct = conv_state.get("usage_min_pct")
-    if usage_enabled:
-        try:
-            alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
-        except Exception:
-            alert = None
-        if alert and alert["level"] == "ok" and usage_tier:
-            usage_tier = ""
-            usage_min_pct = None
-            dirty = True
-        elif alert and alert["level"] in ("warn", "critical"):
-            prev_pct = float(usage_min_pct) if isinstance(usage_min_pct, (int, float)) else 101.0
-            tier_changed = alert["level"] != usage_tier
-            crit_drop = alert["level"] == "critical" and usage_tier == "critical" and alert["min_pct"] <= prev_pct - 5.0
-            if tier_changed or crit_drop:
-                usage_msg = alert["message"]
-                usage_tier = alert["level"]
-                usage_min_pct = alert["min_pct"]
-                dirty = True
-
-    if dirty:
-        state_entry: dict = {"ids": sorted(seen_ids)[-200:], "last_prompt": last_prompt_h, "last_err": last_err_h}
+    usage_msg, usage_tier, usage_min_pct, usage_dirty = _evaluate_usage_update(
+        target, ev, usage_ok, str(conv_state.get("usage_tier") or ""), conv_state.get("usage_min_pct"),
+    )
+    if dirty or usage_dirty:
+        entry: dict = {"ids": sorted(seen_ids)[-200:], "last_prompt": last_prompt_h, "last_err": last_err_h}
         if usage_tier:
-            state_entry["usage_tier"] = usage_tier
-            state_entry["usage_min_pct"] = usage_min_pct
-        _save_dedup(dedup_path, dedup_data, conv_id, state_entry)
+            entry.update({"usage_tier": usage_tier, "usage_min_pct": usage_min_pct})
+        _save_dedup(dedup_path, dedup_data, conv_id, entry)
     blocks = [b for b in (format_recall_block(hits, header=header) if hits else "", usage_msg) if b]
     _emit(target, args.event, "\n\n".join(blocks))
 
