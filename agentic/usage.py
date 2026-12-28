@@ -110,7 +110,7 @@ def _fmt_reset(resets_at: float | None, now: float) -> str:
     return f"{days}d{rem_h}h" if rem_h else f"{days}d"
 
 
-def _active_buckets(buckets: list[dict], now: float) -> list[dict]:
+def _active_buckets(buckets: list[dict], now: float, updated_at: float | None = None) -> list[dict]:
     out: list[dict] = []
     for b in buckets:
         if not isinstance(b, dict):
@@ -118,12 +118,17 @@ def _active_buckets(buckets: list[dict], now: float) -> list[dict]:
         pct = b.get("remaining_pct")
         if not isinstance(pct, (int, float)) or isinstance(pct, bool) or not math.isfinite(pct):
             continue
+        win = str(b.get("window") or "5h")
         rt = _parse_ts(b.get("resets_at"))
         if rt is not None and rt <= now:
             continue
+        if rt is None and updated_at is not None:
+            max_age = (7 * 86400) if win == "weekly" else (5 * 3600)
+            if now - float(updated_at) > max_age:
+                continue
         out.append({
             "pool": str(b.get("pool") or "default"),
-            "window": str(b.get("window") or "5h"),
+            "window": win,
             "remaining_pct": round(max(0.0, min(100.0, float(pct))), 1),
             "resets_at": rt,
         })
@@ -350,7 +355,7 @@ def get_provider_usage(
         if allow_bg_refresh:
             warn_pct = _env_float("AGENTIC_USAGE_WARN_PCT", DEFAULT_WARN_PCT, 1.0, 95.0)
             age = ts - float(cached.get("updated_at") or 0) if cached else float("inf")
-            active = _active_buckets(list(cached.get("buckets") or []), ts) if cached else []
+            active = _active_buckets(list(cached.get("buckets") or []), ts, updated_at=cached.get("updated_at")) if cached else []
             is_low = any(b["remaining_pct"] <= warn_pct for b in active)
             if not cached or age > (LOW_TTL_S if is_low else HEALTHY_TTL_S):
                 refresh_agy_usage(sync=False, cache_file=cache_file)
@@ -385,7 +390,7 @@ def evaluate_usage_alert(
     snap = get_provider_usage(provider, home=home, allow_bg_refresh=allow_bg_refresh, now=ts, cache_file=cache_file)
     if not snap:
         return None
-    buckets = _active_buckets(list(snap.get("buckets") or []), ts)
+    buckets = _active_buckets(list(snap.get("buckets") or []), ts, updated_at=snap.get("updated_at"))
     pool = "default"
     if provider == "agy":
         pool = active_pool or detect_agy_pool(ev)

@@ -434,3 +434,20 @@ def test_subscription_usage_alerts() -> None:
         r_cli = subprocess.run([sys.executable, "-I", str(repo / "scripts" / "agentic_cli.py"), "usage", "--json"], env=cli_env, capture_output=True, text=True, check=True)
         parsed = json.loads(r_cli.stdout)
         assert parsed["agy"]["pools"]["gemini"]["level"] == "critical" and parsed["cursor"]["available"] is False, parsed
+
+        # 8. Temp-dir / reset-less synthetic statusline run must NOT pollute usage-cache.json
+        xdg_tmp = tmp / "xdg_state"
+        no_pollute_env = {k: v for k, v in os.environ.items() if k != "AGENTIC_USAGE_CACHE_FILE"}
+        no_pollute_env["XDG_STATE_HOME"] = str(xdg_tmp)
+        syn_in = json.dumps({
+            "model": {"display_name": "Claude Sonnet"},
+            "workspace": {"current_dir": str(tmp)},
+            "rate_limits": {"five_hour": {"used_percentage": 42}, "seven_day": {"used_percentage": 18}},
+        })
+        subprocess.run([sys.executable, "-I", str(repo / "scripts" / "statusline.py")], input=syn_in, env=no_pollute_env, capture_output=True, text=True, check=True)
+        assert not (xdg_tmp / "agentic-context" / "usage-cache.json").exists(), "synthetic statusline polluted cache"
+
+        # 9. resets_at=None buckets expire after window duration (5h / 7d)
+        stale_5h = [{"pool": "default", "window": "5h", "remaining_pct": 20.0, "resets_at": None}]
+        assert usage._active_buckets(stale_5h, now=now, updated_at=now - (5 * 3600 + 10)) == []
+        assert len(usage._active_buckets(stale_5h, now=now, updated_at=now - 600)) == 1

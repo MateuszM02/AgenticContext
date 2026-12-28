@@ -7,6 +7,22 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
+
+
+def _is_temp_dir(path_str: str) -> bool:
+    if not path_str:
+        return False
+    try:
+        resolved = os.path.normcase(os.path.realpath(path_str))
+        temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
+    except OSError:
+        return False
+    for prefix in (temp_root, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"):
+        norm = prefix.rstrip("/\\")
+        if resolved == norm or resolved.startswith(norm + os.sep):
+            return True
+    return False
 
 
 def git_branch(cwd: str) -> str:
@@ -52,7 +68,9 @@ def format_status(d: dict) -> str:
         parts.append(f"free {round(max(0.0, (100.0 - used) - 16.5))}%")
 
     rl = d.get("rate_limits") if isinstance(d.get("rate_limits"), dict) else {}
-    if rl:
+    has_reset = any(isinstance(rl.get(k), dict) and rl[k].get("resets_at") is not None for k in ("five_hour", "seven_day"))
+    explicit_cache = bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
+    if rl and (explicit_cache or (not _is_temp_dir(str(cwd)) and has_reset)):
         try:
             from pathlib import Path
 
