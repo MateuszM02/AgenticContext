@@ -2,9 +2,9 @@ lesson, 2026-10-28
 
 Shopping research with AppForge browser: compact sources that work
 
-Price/hardware comparison research (e.g., PSU benchmarks & aggregators):
-- Ceneo: Python urllib with a desktop browser User-Agent works without the browser. Search URL ceneo.pl/<Category>;szukaj-<words+joined>;0112-0.htm sorts cheapest first. Each listing row has data-productid, data-Price and data-product-name. A product page /<id> carries JSON-LD with lowPrice, highPrice and offerCount (number of shops). When a category has no match, Ceneo falls back to all categories (cosmetics etc.), which means the item is not sold.
-- hwbusters.com: fetchable with urllib. The tier list is at /best_picks/best-atxv3-pcie5-ready-psus-picks-hardware-busters/. Reviews are /psus/<slug>/ with numbered pages; the last page has Pros/Cons and page 1 has Warranty/Cooling.
-- Web search: html.duckduckgo.com through the AppForge stealth browser gives compact results. Plain urllib to it hits a CAPTCHA after 2-3 queries. Do not solve the CAPTCHA.
-- x-kom: price filter params work, but its spec panel does not expand in snapshots, so use the manufacturer spec page instead.
-- psutierlist.org: its search box matches series names, not brand+series. Wait for the data to load (the list shows 0/0 until then).
+Price/hardware comparison research:
+- Price aggregators: Python urllib with a desktop browser User-Agent often works without a browser; check JSON-LD product metadata (`lowPrice`, `highPrice`, `offerCount`) and watch for fallback results when a category has no match.
+- Review/benchmark sites: static pages are often fetchable with urllib; inspect paginated specs/pros/cons directly.
+- Web search: HTML search endpoints through a browser give compact results; plain urllib hits CAPTCHAs after 2-3 queries. Do not solve CAPTCHAs.
+- Retailers with dynamic spec panels: use the manufacturer spec page when snapshot drawers do not expand.
+- Tier-list search boxes: search by series name rather than brand+series, and wait for async table hydration before reading.

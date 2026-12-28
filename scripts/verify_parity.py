@@ -1,6 +1,6 @@
 """Frozen mechanical verification suite for AgenticContext Claude + Antigravity/Gemini parity.
 
-Run: PATH="$HOME/.gemini/antigravity/scratch/tools/node/bin:$PATH" python3 -I scripts/verify_parity.py
+Run: python3 -I scripts/verify_parity.py
 """
 import importlib.util
 import json

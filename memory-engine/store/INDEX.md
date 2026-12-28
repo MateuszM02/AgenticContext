@@ -1,6 +1,6 @@
 # AppForge memory index
 
-Generated 2026-12-28T11:21:43.896Z. 63 active memories (limit 500 entries / 5 MB).
+Generated 2026-12-28T13:27:20.195Z. 63 active memories (limit 500 entries / 5 MB).
 Each line: [kind] title, id, strength (0-1), file. The format of the files is described in FORMAT.md.
 
 ## Global

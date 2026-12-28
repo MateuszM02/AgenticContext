@@ -37,6 +37,7 @@ $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install 
 ## Table of Contents
 
 - [What `install.py` configures](#what-installpy-configures)
+- [Local customization](#local-customization)
 - [Update and uninstall](#update-and-uninstall)
 - [Layout](#layout)
 - [Other agents](#other-agents)
@@ -56,6 +57,23 @@ $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install 
 - Removes tracked retired items (`RETIRED_SKILLS` / `RETIRED_AGENTS`) despite `rulesync` using `"delete": false`, merges `claude/settings.json`, and installs enabled Claude Code plugins.
 
 After installing, restart Claude Code and Antigravity (or run `source ~/.zshrc`), sign in to `agensi` via `/mcp`, and paste `chat/preferences.md` into claude.ai profile preferences.
+
+## Local customization
+
+Keep personal folder names and private terms out of git by storing them in `~/.config/agentic-context/local-guards.json` (override path with `AGENTIC_LOCAL_GUARDS_FILE`; preserved across updates and uninstalls):
+
+```json
+{
+  "live_data_allowed_subdirs": ["Personal/Docs"],
+  "private_terms": ["internal-codename"],
+  "private_allowlist_repos": [],
+  "private_allowlist_strings": []
+}
+```
+
+- `live_data_allowed_subdirs`: extra writable subpaths under `~/backup321/common/` (only `agentic-memory` is allowed by default).
+- `private_terms`: literal case-insensitive terms that trigger a privacy-leak `ask` warning on edits to non-ignored files in any git repo.
+- `private_allowlist_repos` / `private_allowlist_strings`: opt-out repos or intentional example strings. You can also add `privacy-ok` on a specific line or set `AGENTIC_ALLOW_PRIVATE_DETAILS=1`.
 
 ## Update and uninstall
 
@@ -80,8 +98,8 @@ Uninstall removes managed configs, rules, skills, subagents, hooks, completions,
 | `.rulesync/subagents/` | 13 shared subagents (`adversarial-verifier`, `ai-detector`, `cross-os-auditor`, `eval-regression-analyst`, `fast-explorer`, `repo-optimizer`, `repro-fixture-engineer`, `security-auditor`, `skill-plugin-packager`, `state-and-sync-auditor`, `text-humanizer`, `web-researcher`, `web-ui-verifier`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |
 | `.rulesync/permissions.jsonc`, `.aiignore` | Cross-agent secret-read and destructive-command deny rules and ignore list | `permissions.deny` in Claude / AGY CLI; `~/.gemini/.geminiignore` |
 | `.rulesync/mcp.jsonc`, `hooks.jsonc` | Shared MCP (`agensi`) and 7-target hook registrations | Agent MCP configs and hooks JSON |
-| `hooks/` | `dispatch.py` (+ `_dispatch_guards.py`), `pretool.py`, `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py`, `memory_commit.py`, `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `precompact.py`, `git_precommit.py`, `quiet.py`, split hook tests | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
-| `scripts/` | CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `statusline.py`, `build_plugin.py`, `build_archive.py`, `update_deps.py`, `sync_chat_prefs.py`) and test/parity suites | `~/.local/bin/` launchers |
+| `hooks/` | `dispatch.py` (+ `_dispatch_guards.py`, `_hook_io.py`), `pretool.py`, `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py`, `memory_commit.py`, `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `precompact.py`, `git_precommit.py`, `quiet.py`, split hook tests | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
+| `scripts/` | CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `statusline.py`, `build_plugin.py`, `build_archive.py`, `update_deps.py`, `sync_chat_prefs.py`) and test/parity suites (incl. `test_usage.py`) | `~/.local/bin/` launchers |
 | `completions/` | Tab completions for `zsh`, `bash`, and `pwsh` | `~/.local/share/agentic-context/completions/` |
 | `claude/settings.json`, `chat/preferences.md` | Claude-only settings and claude.ai chat-safe rule copy | `~/.claude/settings.json`; pasted by hand |
 | `memory-engine/store/` | Fallback/seed Markdown memory store (synced hosts auto-use `~/backup321/common/agentic-memory`) | |
@@ -96,21 +114,21 @@ Rules, skills, and MCP configs compile via `rulesync` to each runtime's native f
 Verify after any change (or run `agentic-doctor`):
 
 ```bash
-python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 -I scripts/test_modular.py && python3 -I scripts/test_ecosystem.py && python3 -I scripts/test_ai_text.py && python3 -I scripts/verify_parity.py && python3 -I scripts/verify_improvements.py && python3 -I scripts/verify_7_9.py && python3 -I scripts/verify_10_15.py
+python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 -I scripts/test_usage.py && python3 -I scripts/test_modular.py && python3 -I scripts/test_ecosystem.py && python3 -I scripts/test_ai_text.py && python3 -I scripts/verify_parity.py && python3 -I scripts/verify_improvements.py && python3 -I scripts/verify_7_9.py && python3 -I scripts/verify_10_15.py
 ```
 
 <details>
 <summary>All hook scripts and triggers</summary>
 
-- `dispatch.py` (`PreToolUse` + `Stop`, all 5 agents): runs `agentic.guard` (same fail-closed rules as `pretool.py`), write-hygiene lint, live `backup321` data-dir guard, `commit_guard`, and `agy_guard` in one Python VM (~85-105 ms median). On `Stop`, runs `verify_stop.evaluate()` first and skips `session_end.evaluate()` reflection/watermark on fail or timeout.
+- `dispatch.py` (`PreToolUse` + `Stop`, all 5 agents): runs `agentic.guard` (same fail-closed rules as `pretool.py`), write-hygiene lint, live `backup321` data-dir guard (extended via `local-guards.json`), privacy-leak `ask` warnings on non-ignored repo edits (all text extensions, public and private repos), `commit_guard`, and `agy_guard` in one Python VM (~85-105 ms median). On `Stop`, runs `verify_stop.evaluate()` first and skips `session_end.evaluate()` reflection/watermark on fail or timeout.
 - `pretool.py` (standalone self-protected guard): denies secrets, destructive shell commands, pipe-to-shell downloads, force pushes, `--no-verify`, and edits to live guard/hook files (`AGENTIC_ALLOW_SELF_EDIT=1` overrides). Fails closed (`exit 2`).
-- `commit_guard.py` (on `git commit`): enforces manifest version parity, opt-in app version bumps, `CHANGELOG.md` headings, BOM/CRLF/syntax lint on `.sh`/`.ps1`/`completions/`, and check-only `ruff`/`actionlint` when installed.
+- `commit_guard.py` (on `git commit`): enforces manifest version parity, opt-in app version bumps, `CHANGELOG.md` headings, BOM/CRLF/syntax lint on `.sh`/`.ps1`/`completions/`, check-only `ruff`/`actionlint` when installed, and staged `+` diff privacy-leak `ask` warnings.
 - `agy_guard.py`: blocks invalid `agy --mode default` / legacy Gemini `<=3` slugs and asks before launching LLM eval harnesses (`AGENTIC_ALLOW_LLM_EVAL=1` overrides).
 - `git_precommit.py` (optional `--with-git-hook`): checks noreply email, secret paths, and staged diffs on manual terminal commits.
 - `rtk hook claude` (`PreToolUse`, Claude Code): compresses `git`, `grep`, `cat`, `ls`, `npm`, `tsc`, `pytest`, and `gh` output via [RTK](https://github.com/rtk-ai/rtk).
 - `precompact.py` (`PreCompact`, Claude Code): preserves active plan/state paths, verify commands, decisions, and dirty git files in compaction summaries.
-- `session_start.py` (`SessionStart`, all 5 agents): injects secret-scanned handoff files, top active-project memory snippets, up to 2 global titles, installed subagent directory, and a 1-line pointer to on-demand CLIs and disabled plugins.
-- `memory_recall.py` (`PreInvocation` / `UserPromptSubmit` / `PostToolUseFailure`): precision-gated BM25 recall injecting up to 2 memories on matching prompts or 1 `pitfall` on command failure; deduplicated per conversation with 0-token silence on misses.
+- `session_start.py` (`SessionStart`, all 5 agents): injects secret-scanned handoff files, top active-project memory snippets, up to 2 global titles, installed subagent directory, a 1-line pointer to on-demand CLIs and disabled plugins, and low-quota caution notices (`0` tokens when healthy; `warn <= 25%`, `critical <= 10%`).
+- `memory_recall.py` (`PreInvocation` / `UserPromptSubmit` / `PostToolUseFailure`): threshold-gated BM25 recall injecting `0..10` memories (`AGENTIC_JIT_MAX_MEMORIES`, `AGENTIC_JIT_MIN_SCORE`) on matching prompts or up to 3 `pitfall` entries on failure, plus mid-session subscription quota caution alerts (independent of JIT recall; resets when quota recovers). Deduplicated per conversation with 0-token silence on misses.
 - `memory_commit.py` (`PostToolUse`): commits git-tracked memory stores after MCP or `agent-memory` CLI mutations.
 - `session_end.py` (`SessionEnd` / `Stop`): flushes retrieval-hit counters, merges `*.conflict*` files, rebuilds `INDEX.md`, commits store changes, and prompts memory reflection only after edits or >=2 command/search calls.
 - `verify_stop.py` (`Stop` / `TaskCompleted`): runs change-gated offline tests only when source files changed (capped at 2 blocks per 60s; skips subagents and temp dirs).
@@ -142,7 +160,7 @@ Claude Code uses `typescript-lsp` and `pyright-lsp` from `claude-plugins-officia
 | `codebase-memory-mcp` | `DeusData/codebase-memory-mcp` release, pinned in `deps.json` | MIT |
 | `typescript-lsp`, `pyright-lsp` | `anthropics/claude-plugins-official` | Anthropic |
 
-Pinned files are mirrored on this repo's private [`deps` release](https://github.com/MateuszM02/AgenticContext/releases/tag/deps) and SHA-256 verified against `deps.json`. Run `python3 scripts/update_deps.py` to test, bump, and republish backups (`--keep` re-tests and republishes current pins).
+Pinned files (`node_modules`, Windows + macOS/Linux `arm64`/`x86_64` tool binaries, and `opengrep-rules`) are mirrored on this repo's [`deps` release](https://github.com/MateuszM02/AgenticContext/releases/tag/deps) and SHA-256 verified against `deps.json`. Run `python3 scripts/update_deps.py` to test, bump, and republish backups (`--keep` re-tests and republishes current pins).
 
 ## Known gaps
 
