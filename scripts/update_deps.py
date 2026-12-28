@@ -24,7 +24,14 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from agentic.common import BACKUP_REPO, SERVERS, out_cmd as out, run_cmd as run, sha256  # noqa: E402
-from agentic.installer.deps import bin_path, ensure_node_modules, extract_rules  # noqa: E402
+from agentic.installer.deps import (  # noqa: E402
+    bin_path,
+    ensure_node_modules,
+    extract_rules,
+    extract_tar_binary,
+    linux_asset,
+    macos_asset,
+)
 
 RELEASE = "deps"
 MAJORS = {"rulesync": None, "typescript-language-server": None, "typescript": "5", "pyright": None}  # TS 7 has no tsserver
@@ -85,6 +92,86 @@ def fetch_tool(name, tag, folder, current):
     return entry, path.rename(Path(folder) / entry["backup"])
 
 
+def fetch_posix_backups(name, tag, folder, current):
+    """Downloads and SHA-256-verifies macOS/Linux (arm64/x86_64) assets for `name` at `tag`."""
+    repo, _ = TOOLS[name]
+    existing_map = current.get("posix_backup") if isinstance(current, dict) and isinstance(current.get("posix_backup"), dict) else {}
+    host_asset = (
+        macos_asset(name, tag)
+        if sys.platform == "darwin"
+        else linux_asset(name, tag)
+        if sys.platform.startswith("linux")
+        else None
+    )
+    wanted_assets: list[str] = []
+    for asset in (
+        macos_asset(name, tag, "arm64"),
+        macos_asset(name, tag, "x86_64"),
+        linux_asset(name, tag, "arm64"),
+        linux_asset(name, tag, "x86_64"),
+    ):
+        if asset and asset not in wanted_assets:
+            wanted_assets.append(asset)
+    posix_map: dict[str, dict[str, str]] = {}
+    uploads: list[Path] = []
+    host_file: Path | None = None
+    for asset in wanted_assets:
+        try:
+            digest = out("gh", "api", f"repos/{repo}/releases/tags/{tag}", "--jq", f'.assets[] | select(.name=="{asset}") | .digest')
+            run("gh", "release", "download", tag, "-R", repo, "-p", asset, "-D", folder, "--clobber")
+        except subprocess.CalledProcessError:
+            if asset in existing_map:
+                posix_map[asset] = existing_map[asset]
+            print(f"{name} {tag} ({asset}): not reachable, skipping")
+            continue
+        raw_path = Path(folder) / asset
+        actual = sha256(raw_path)
+        if digest.startswith("sha256:") and digest != f"sha256:{actual}":
+            sys.exit(f"{name} {tag} ({asset}): checksum mismatch")
+        backup_name = f"{name}-{tag}-{asset}"
+        bk_path = raw_path.rename(Path(folder) / backup_name)
+        posix_map[asset] = {"asset": backup_name, "sha256": actual}
+        uploads.append(bk_path)
+        if asset == host_asset:
+            host_file = bk_path
+    return posix_map, uploads, host_file
+
+
+def _install_temp_binary(name: str, f: Path, bin_dir: Path) -> Path:
+    ext = ".exe" if os.name == "nt" else ""
+    target = bin_dir / f"{name}{ext}"
+    if f.name.endswith(".tar.gz"):
+        extract_tar_binary(f, name, target)
+    elif f.suffix == ".zip":
+        with zipfile.ZipFile(f) as z:
+            member = next((n for n in z.namelist() if Path(n).name in (name, f"{name}{ext}")), f"{name}{ext}")
+            target.write_bytes(z.read(member))
+    else:
+        target.write_bytes(f.read_bytes())
+    if os.name != "nt":
+        target.chmod(0o755)
+    return target
+
+
+def verify_native_tools(host_files: dict[str, Path], tool_tags: dict[str, str]) -> None:
+    """Extracts each native host binary into a temp dir and verifies `--version` exits 0."""
+    if not host_files:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        bin_dir = Path(d)
+        for name, f in host_files.items():
+            exe = _install_temp_binary(name, f, bin_dir)
+            r = subprocess.run([str(exe), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+            if r.returncode != 0:
+                sys.exit(f"{name} --version failed (rc={r.returncode}): {r.stderr.strip()}")
+            out_txt = (r.stdout + r.stderr).strip()
+            expected_ver = tool_tags.get(name, "").lstrip("v")
+            if expected_ver and expected_ver not in out_txt:
+                print(f"warning: {name} --version output ({out_txt.splitlines()[0] if out_txt else ''}) did not include {expected_ver}")
+            else:
+                print(f"verified {name}: {out_txt.splitlines()[0] if out_txt else 'ok'}")
+
+
 def fetch_rules(commit, folder, current):
     """Downloads opengrep-rules at `commit` (newest when None) and repacks the RULE_DIRS YAML; returns (entry, zip)."""
     try:
@@ -134,17 +221,8 @@ def scan_finds_planted_problems(tool_files, rules_zip):
         bin_dir, rules, project = Path(d, "bin"), Path(d, "rules"), Path(d, "project")
         bin_dir.mkdir()
         project.mkdir()
-        ext = ".exe" if os.name == "nt" else ""
         for name, f in tool_files.items():
-            target = bin_dir / f"{name}{ext}"
-            if f.suffix == ".zip":
-                with zipfile.ZipFile(f) as z:
-                    member = next((n for n in z.namelist() if Path(n).name in (name, f"{name}{ext}")), f"{name}{ext}")
-                    target.write_bytes(z.read(member))
-            else:
-                target.write_bytes(f.read_bytes())
-            if os.name != "nt":
-                target.chmod(0o755)
+            _install_temp_binary(name, f, bin_dir)
         env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
         if rules_zip:
             extract_rules(rules_zip, rules, RULE_DIRS)
@@ -156,7 +234,7 @@ def scan_finds_planted_problems(tool_files, rules_zip):
         return r.returncode == 1 and "AWS" in r.stdout and "shell" in r.stdout.lower()
 
 
-def test(tool_files, rules_zip):
+def test(tool_files, rules_zip, tool_tags=None):
     ensure_node_modules()
     run(sys.executable, "-I", str(REPO / "hooks" / "test_hooks.py"))
     with tempfile.TemporaryDirectory() as home:
@@ -173,6 +251,7 @@ def test(tool_files, rules_zip):
     for command, package in SERVERS.items():
         if not answers_initialize(command, package):
             sys.exit(f"{command} did not answer an LSP initialize request")
+    verify_native_tools(tool_files, tool_tags or {})
     if not scan_finds_planted_problems(tool_files, rules_zip):
         sys.exit("security-scan missed the planted AWS key or shell=True call")
 
@@ -207,24 +286,35 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         if not args.keep:
             newest_npm()
-        tools, files = {}, {}
+        tools, uploads, host_files, tool_tags = {}, [], {}, {}
         for name in TOOLS:
             pin = current.get("tools", {}).get(name)
-            tools[name], f = fetch_tool(name, pin["tag"] if args.keep and pin else None, d, pin)
-            if f:
-                files[name] = f
+            entry, win_f = fetch_tool(name, pin["tag"] if args.keep and pin else None, d, pin)
+            if win_f:
+                uploads.append(win_f)
+            if entry:
+                posix_map, p_uploads, p_host = fetch_posix_backups(name, entry["tag"], d, pin)
+                if posix_map:
+                    entry = dict(entry, posix_backup=posix_map)
+                uploads.extend(p_uploads)
+                tool_tags[name] = entry["tag"]
+                if os.name == "nt" and win_f:
+                    host_files[name] = win_f
+                elif os.name != "nt" and p_host:
+                    host_files[name] = p_host
+            tools[name] = entry
         for name, pin in current.get("tools", {}).items():
             if name not in tools:
                 tools[name] = pin
         pin = current.get("opengrep_rules")
         rules, rules_zip = fetch_rules(pin["commit"] if args.keep and pin else None, d, pin)
         try:
-            test(files, rules_zip)
+            test(host_files, rules_zip, tool_tags)
         except (subprocess.CalledProcessError, SystemExit, subprocess.TimeoutExpired) as e:
             run("git", "checkout", "--", "package.json", "package-lock.json", cwd=REPO)
             ensure_node_modules()
             sys.exit(f"tests failed ({e}); the old pins are restored and nothing was published")
-        node_modules = publish(d, [*files.values(), *([rules_zip] if rules_zip else [])])
+        node_modules = publish(d, [*uploads, *([rules_zip] if rules_zip else [])])
     deps_file.write_bytes((json.dumps({"release": RELEASE, "node_modules": node_modules, "tools": tools,
                                        "opengrep_rules": rules}, indent=2) + "\n").encode("utf-8"))
     print("Tested and published. Commit package.json, package-lock.json and deps.json, then run install.py.")

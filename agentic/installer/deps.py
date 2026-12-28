@@ -69,10 +69,16 @@ def ensure_node_modules() -> None:
     marker.write_text(lock, encoding="utf-8")
 
 
-def macos_asset(name: str, tag: str) -> str | None:
-    """Maps a tool name and tag to the macOS asset filename matching host CPU arch."""
+def macos_asset(name: str, tag: str, machine: str | None = None) -> str | None:
+    """Maps a tool name and tag to the macOS asset filename matching CPU arch (arm64 or x86_64)."""
     v = tag.lstrip("v")
-    arm = platform.machine().lower() in ("arm64", "aarch64")
+    arch = (machine or platform.machine()).lower()
+    if arch in ("arm64", "aarch64"):
+        arm = True
+    elif arch in ("x86_64", "amd64"):
+        arm = False
+    else:
+        return None
     return {
         "rtk": "rtk-oss-aarch64-apple-darwin.tar.gz" if arm else "rtk-oss-x86_64-apple-darwin.tar.gz",
         "trivy": f"trivy_{v}_macOS-ARM64.tar.gz" if arm else f"trivy_{v}_macOS-64bit.tar.gz",
@@ -99,7 +105,7 @@ def linux_asset(name: str, tag: str, machine: str | None = None) -> str | None:
         else ("opengrep_manylinux_aarch64" if arm else "opengrep_manylinux_x86")
     )
     return {
-        "rtk": "rtk-oss-aarch64-unknown-linux-gnu.tar.gz" if arm else "rtk-oss-x86_64-unknown-linux-gnu.tar.gz",
+        "rtk": "rtk-oss-aarch64-unknown-linux-gnu.tar.gz" if arm else "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
         "trivy": f"trivy_{v}_Linux-ARM64.tar.gz" if arm else f"trivy_{v}_Linux-64bit.tar.gz",
         "opengrep": og,
         "mcpls": "mcpls-aarch64-unknown-linux-gnu.tar.gz" if arm else "mcpls-x86_64-unknown-linux-gnu.tar.gz",

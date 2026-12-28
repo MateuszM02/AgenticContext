@@ -1,9 +1,9 @@
 {
   "release": "deps",
   "node_modules": {
-    "asset": "node_modules-cbd2fb19b9c1.zip",
-    "sha256": "18fcfeb3dfc33353761c94c485fbbefacac8114e85143191fc727b01dc5ee643",
-    "lock_sha256": "cbd2fb19b9c11da46c28cbccff250272686c24b343a78cea4b55cc0469d7a0b9"
+    "asset": "node_modules-62662acd36eb.zip",
+    "sha256": "41c8b9cf3499efb8a98bb73d69302cf5d198c2280e0ea334e9eb777c319de1ef",
+    "lock_sha256": "62662acd36eb282adb57cd89f78a15a241dd854fc93aee58200f13494d4b2cfe"
   },
   "tools": {
     "rtk": {
@@ -11,35 +11,125 @@
       "tag": "v1.2.0",
       "asset": "rtk-oss-x86_64-pc-windows-msvc.zip",
       "sha256": "d105aaaa55822252f04ac28989e9069c1ea61755ca561940d887cb0b89c785fc",
-      "backup": "rtk-v1.2.0-rtk-oss-x86_64-pc-windows-msvc.zip"
+      "backup": "rtk-v1.2.0-rtk-oss-x86_64-pc-windows-msvc.zip",
+      "posix_backup": {
+        "rtk-oss-aarch64-apple-darwin.tar.gz": {
+          "asset": "rtk-v1.2.0-rtk-oss-aarch64-apple-darwin.tar.gz",
+          "sha256": "1959bd6d89a729ccdee176b7141490bbe750820f032c74f29a752576f2495254"
+        },
+        "rtk-oss-x86_64-apple-darwin.tar.gz": {
+          "asset": "rtk-v1.2.0-rtk-oss-x86_64-apple-darwin.tar.gz",
+          "sha256": "48f8cee63ae0b4853f9a77d7839e62ffcca18ef88c408f8a93d4e69986b1ab82"
+        },
+        "rtk-oss-aarch64-unknown-linux-gnu.tar.gz": {
+          "asset": "rtk-v1.2.0-rtk-oss-aarch64-unknown-linux-gnu.tar.gz",
+          "sha256": "6d176358458801879b445f1b420e3a9b47d2f0898b4c590f99ff94518654091c"
+        },
+        "rtk-oss-x86_64-unknown-linux-musl.tar.gz": {
+          "asset": "rtk-v1.2.0-rtk-oss-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "a28407dc13038bdc9c2a1f5a047b0c636e0c1d495b15523576e2adb992a06a17"
+        }
+      }
     },
     "trivy": {
       "repo": "aquasecurity/trivy",
       "tag": "v0.76.2",
       "asset": "trivy_0.76.2_windows-64bit.zip",
       "sha256": "691f737a7e5566a673c3a74dab9160552ec32101e953b659e5c77443d16dddb6",
-      "backup": "trivy-v0.76.2-trivy_0.76.2_windows-64bit.zip"
+      "backup": "trivy-v0.76.2-trivy_0.76.2_windows-64bit.zip",
+      "posix_backup": {
+        "trivy_0.76.2_macOS-ARM64.tar.gz": {
+          "asset": "trivy-v0.76.2-trivy_0.76.2_macOS-ARM64.tar.gz",
+          "sha256": "ae7ea358326960406b703c77b2ac490190797d80b306b5b50c2a27221da0a5b8"
+        },
+        "trivy_0.76.2_macOS-64bit.tar.gz": {
+          "asset": "trivy-v0.76.2-trivy_0.76.2_macOS-64bit.tar.gz",
+          "sha256": "e08bb9ea449ecf66c6bfb03cbb8697c503ff33d35fc585c9747e3eaeb7ed4c7b"
+        },
+        "trivy_0.76.2_Linux-ARM64.tar.gz": {
+          "asset": "trivy-v0.76.2-trivy_0.76.2_Linux-ARM64.tar.gz",
+          "sha256": "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3"
+        },
+        "trivy_0.76.2_Linux-64bit.tar.gz": {
+          "asset": "trivy-v0.76.2-trivy_0.76.2_Linux-64bit.tar.gz",
+          "sha256": "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+        }
+      }
     },
     "opengrep": {
       "repo": "opengrep/opengrep",
       "tag": "v1.33.1",
       "asset": "opengrep_windows_x86.exe",
       "sha256": "132e606e071bdd3928286fddc893198a6106a90820d46e21197e0ace1a23e0c1",
-      "backup": "opengrep-v1.33.1-opengrep_windows_x86.exe"
+      "backup": "opengrep-v1.33.1-opengrep_windows_x86.exe",
+      "posix_backup": {
+        "opengrep_osx_arm64": {
+          "asset": "opengrep-v1.33.1-opengrep_osx_arm64",
+          "sha256": "a17c1881bb40e3214266a7a291cf4f2ae3bc56c1715628b5712d2ec816bc3e2d"
+        },
+        "opengrep_osx_x86": {
+          "asset": "opengrep-v1.33.1-opengrep_osx_x86",
+          "sha256": "c3bd18e0d898d44e28419d95dad57c8928bb46ab32889a0ee1f72a87ad9627af"
+        },
+        "opengrep_manylinux_aarch64": {
+          "asset": "opengrep-v1.33.1-opengrep_manylinux_aarch64",
+          "sha256": "d1433f63a90b8bc0b6ad4b498a13b372b856ce9a754a43484ba4920fe2d76dcf"
+        },
+        "opengrep_manylinux_x86": {
+          "asset": "opengrep-v1.33.1-opengrep_manylinux_x86",
+          "sha256": "46e8133cc490f9f50518061590ce2f6be5a08afaeda034471c0ceda4b3899808"
+        }
+      }
     },
     "mcpls": {
       "repo": "bug-ops/mcpls",
       "tag": "v0.11.0",
       "asset": "mcpls-x86_64-pc-windows-msvc.zip",
       "sha256": "ff7e41c9c0eeb0ff7a243c6e770b80c1bb16448c640bbac4258c786b775a9485",
-      "backup": "mcpls-v0.11.0-mcpls-x86_64-pc-windows-msvc.zip"
+      "backup": "mcpls-v0.11.0-mcpls-x86_64-pc-windows-msvc.zip",
+      "posix_backup": {
+        "mcpls-aarch64-apple-darwin.tar.gz": {
+          "asset": "mcpls-v0.11.0-mcpls-aarch64-apple-darwin.tar.gz",
+          "sha256": "53eb5fb77c8b598525a5d35d75835045646d5bb670df4bff4bc50ffbea9c6744"
+        },
+        "mcpls-x86_64-apple-darwin.tar.gz": {
+          "asset": "mcpls-v0.11.0-mcpls-x86_64-apple-darwin.tar.gz",
+          "sha256": "b6d629a42ae3f8f01f6a51accb96f14c3ad0ecc12cb7d1d794daa184fcb9d096"
+        },
+        "mcpls-aarch64-unknown-linux-gnu.tar.gz": {
+          "asset": "mcpls-v0.11.0-mcpls-aarch64-unknown-linux-gnu.tar.gz",
+          "sha256": "7218a43deda434b983453f47ab4dd52a9d9d61043c30c3dedd31e229e0c55853"
+        },
+        "mcpls-x86_64-unknown-linux-gnu.tar.gz": {
+          "asset": "mcpls-v0.11.0-mcpls-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "7d9e6d79ebea01b7ae071583652e28be9ae63bfa85fb29f184508f435f92db87"
+        }
+      }
     },
     "codebase-memory-mcp": {
       "repo": "DeusData/codebase-memory-mcp",
       "tag": "v0.13.0",
       "asset": "codebase-memory-mcp-windows-amd64.zip",
       "sha256": "8b73424bf60e94f74ab8a87476d69f999c6285400ef9e3e42cf391e7ad5f5f1e",
-      "backup": "codebase-memory-mcp-v0.13.0-codebase-memory-mcp-windows-amd64.zip"
+      "backup": "codebase-memory-mcp-v0.13.0-codebase-memory-mcp-windows-amd64.zip",
+      "posix_backup": {
+        "codebase-memory-mcp-darwin-arm64.tar.gz": {
+          "asset": "codebase-memory-mcp-v0.13.0-codebase-memory-mcp-darwin-arm64.tar.gz",
+          "sha256": "c4ec889c02b6d002173090ac12edd4e4070186b09375650bdf42336be63093ba"
+        },
+        "codebase-memory-mcp-darwin-amd64.tar.gz": {
+          "asset": "codebase-memory-mcp-v0.13.0-codebase-memory-mcp-darwin-amd64.tar.gz",
+          "sha256": "b09ecd25a5c48c2488372cb499ede085375eb3fd5832b6eb4560051234eab2ca"
+        },
+        "codebase-memory-mcp-linux-arm64.tar.gz": {
+          "asset": "codebase-memory-mcp-v0.13.0-codebase-memory-mcp-linux-arm64.tar.gz",
+          "sha256": "22343bfbdb9736aee4ea86d210c0340109ac342f8dafc9ef7339be4d0a18393a"
+        },
+        "codebase-memory-mcp-linux-amd64.tar.gz": {
+          "asset": "codebase-memory-mcp-v0.13.0-codebase-memory-mcp-linux-amd64.tar.gz",
+          "sha256": "599b1acb8330842e7a696265e33fbf00b9a251a52feb7e95fbb8fc84c9d20b89"
+        }
+      }
     }
   },
   "opengrep_rules": {
@@ -53,6 +143,6 @@
       "typescript"
     ],
     "backup": "opengrep-rules-f1d2b562b414.zip",
-    "sha256": "8b2fe0d7006afa1904e5e9e271b060e88180e42028140f4129be2a2a49183bd7"
+    "sha256": "964ef43f393dd6b28ad0ed47ed3971a0c26f5b10646f45e36b26cadadc005777"
   }
 }
