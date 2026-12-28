@@ -188,7 +188,7 @@ def test_guard_wrappers_self_protect_and_fail_closed() -> None:
             "sudo -Eu root rm -rf /",
             "sudo -Eu root rm agentic/guard/shell.py",
             "nice -n 10 rm -rf ~",
-            "rm -rf C:\\Users\\mateusz",
+            "rm -rf C:\\Users\\alice",
             "rm agentic/guard/shell.py",
             "rm agentic/security.py",
             'echo "import sys" > agentic/__init__.py',

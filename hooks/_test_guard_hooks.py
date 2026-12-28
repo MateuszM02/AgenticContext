@@ -308,7 +308,7 @@ def test_privacy_and_local_guards() -> None:
         env.pop("AGENTIC_ALLOW_PRIVATE_DETAILS", None)
 
         # 1. Without local-guards.json, personal backup321 subdir is blocked
-        cv_path = "~/backup321/common/Others/CV/resume.pdf"
+        cv_path = "~/backup321/common/Personal/Docs/resume.pdf"
         r_blk = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": cv_path, "Content": "ok"}}}, env, args=("--target", "agy", "--event", "pre"))
         assert r_blk.get("decision") == "deny", r_blk
 
@@ -319,7 +319,7 @@ def test_privacy_and_local_guards() -> None:
 
         # 3. Valid local-guards.json enables custom subdir + private_terms
         lg.write_text(json.dumps({
-            "live_data_allowed_subdirs": ["Others/CV"],
+            "live_data_allowed_subdirs": ["Personal/Docs"],
             "private_terms": ["AcmeSecretProj"],
             "private_allowlist_repos": [],
             "private_allowlist_strings": [],

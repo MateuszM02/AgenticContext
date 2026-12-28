@@ -34,7 +34,7 @@ origin_project: ""
 
 Shopping research with AppForge browser: compact sources that work
 
-Shopping research in Poland (PSU etc.):
+Price/hardware comparison research (e.g., PSU benchmarks & aggregators):
 - Ceneo: Python urllib with a desktop browser User-Agent works without the browser. Search URL ceneo.pl/<Category>;szukaj-<words+joined>;0112-0.htm sorts cheapest first. Each listing row has data-productid, data-Price and data-product-name. A product page /<id> carries JSON-LD with lowPrice, highPrice and offerCount (number of shops). When a category has no match, Ceneo falls back to all categories (cosmetics etc.), which means the item is not sold.
 - hwbusters.com: fetchable with urllib. The tier list is at /best_picks/best-atxv3-pcie5-ready-psus-picks-hardware-busters/. Reviews are /psus/<slug>/ with numbered pages; the last page has Pros/Cons and page 1 has Warranty/Cooling.
 - Web search: html.duckduckgo.com through the AppForge stealth browser gives compact results. Plain urllib to it hits a CAPTCHA after 2-3 queries. Do not solve the CAPTCHA.

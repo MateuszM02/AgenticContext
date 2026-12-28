@@ -52,4 +52,4 @@ Apply every session. Project `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` or direct user 
 
 - Project facts: native auto memory. General rules: this file (`MateuszM02/AgenticContext/.rulesync/rules/global.md`, installed via `install.py`).
 - Live shared store (`APPFORGE_MEMORY_DIR`) via `agent-memory` CLI or `memory_*` MCP; `memory_commit.py` commits writes. JIT hooks recall on matching prompts/errors; run `agent-memory recall "<topic>"` for recurring errors or unfamiliar areas if nothing surfaced.
-- `memory-archive` skill holds fallback AppForge lessons (setup, `repo_search`, rerankers, repo-finder, Agensi, Haiku evals, Polish shopping).
+- `memory-archive` skill holds fallback AppForge lessons (setup, `repo_search`, rerankers, repo-finder, Agensi, Haiku evals).

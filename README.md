@@ -146,7 +146,7 @@ Pinned files are mirrored on this repo's private [`deps` release](https://github
 
 ## Known gaps
 
-- `check-repo` and `find-repo` come from `MateuszM02/Agensi`; copy `repo-finder/skills/<name>/` manually if the build warns about missing source.
+- `check-repo` and `find-repo` come from the companion Agensi repo (`../Agensi` or `AGENSI_DIR`); copy `repo-finder/skills/<name>/` manually if the build warns about missing source.
 - Inside the Agensi repo, its local-scope `agensi` MCP overrides the global one.
 - Cloud sessions and claude.ai chat do not load local hooks or files; chat uses `chat/preferences.md`.
 - Binary auto-downloads cover Windows (`x86_64`), macOS (`arm64`/`x86_64`), and Linux (`x86_64`/`arm64`).

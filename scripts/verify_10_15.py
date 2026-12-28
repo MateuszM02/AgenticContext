@@ -1,6 +1,6 @@
 """Frozen mechanical verification suite for AgenticContext Improvements 10, 11, 12, 13, and 15.
 
-Run: PATH="/Users/mateusz/.gemini/antigravity/scratch/tools/node/bin:$PATH" python3 -I scripts/verify_10_15.py
+Run: PATH="$HOME/.gemini/antigravity/scratch/tools/node/bin:$PATH" python3 -I scripts/verify_10_15.py
 """
 from __future__ import annotations
 
