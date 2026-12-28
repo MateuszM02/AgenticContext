@@ -338,7 +338,8 @@ def _check_staged_privacy(root: Path, staged: set[str], prefer_wt: set[str]) -> 
         if repo_root not in sys.path:
             sys.path.insert(0, repo_root)
         from _dispatch_guards import _load_local_guards, check_privacy_text  # noqa: E402
-    except Exception:
+    except Exception as e:
+        print(f"commit-guard privacy import error: {e!r}", file=sys.stderr)
         return None
     cfg = _load_local_guards()
     allow_repos = {r.lower() for r in (cfg.get("private_allowlist_repos") or []) if isinstance(r, str)}

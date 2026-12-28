@@ -159,6 +159,27 @@ def test_session_start_skips_usage_in_temp_dir() -> None:
             with mock.patch("agentic.usage.evaluate_usage_alert", side_effect=AssertionError("should not run")):
                 assert session_start.usage_context_block("agy", {"workspacePath": td}, cwd=td) == ""
 
+        # Standalone `python3 -I hooks/session_start.py` with XDG_STATE_HOME (no AGENTIC_USAGE_CACHE_FILE)
+        xdg = Path(td) / "xdg"
+        cache = xdg / "agentic-context" / "usage-cache.json"
+        now = time.time()
+        usage._save_provider(
+            "claude",
+            {"provider": "claude", "updated_at": now, "buckets": [{"pool": "default", "window": "5h", "remaining_pct": 8.0, "resets_at": now + 3600}]},
+            cache_file=cache,
+        )
+        sub_env = dict(os.environ, XDG_STATE_HOME=str(xdg), AGENTIC_DISABLE_AGENTS_HINT="1", AGENTIC_DISABLE_TOOLS_HINT="1")
+        sub_env.pop("AGENTIC_USAGE_CACHE_FILE", None)
+        r = subprocess.run(
+            [sys.executable, "-I", str(REPO / "hooks" / "session_start.py"), "--format", "claude"],
+            input=json.dumps({"cwd": str(REPO)}),
+            env=sub_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "Subscription quota critical" in r.stdout, f"missing alert under python3 -I: {r.stdout!r} {r.stderr!r}"
+
 
 def test_memory_recall_usage_when_jit_disabled_and_tier_reset() -> None:
     with tempfile.TemporaryDirectory() as td:

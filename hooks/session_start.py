@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from agentic.common import strip_jsonc  # noqa: E402
+from agentic.common import is_temp_dir, strip_jsonc  # noqa: E402
 from agentic.memory.paths import resolve_store  # noqa: E402
 from agentic.memory.recall import _truncate_body, matching_project_keys  # noqa: E402
 from agentic.memory.store import load_entries  # noqa: E402
@@ -340,11 +340,8 @@ def usage_context_block(target: str, ev: dict | None = None, cwd: str = "") -> s
     """Returns compact subscription quota warning (0 tokens when healthy unless AGENTIC_USAGE_SHOW_HEALTHY=1)."""
     explicit_cache = bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
     eff_cwd = cwd or str((ev or {}).get("workspacePath") or (ev or {}).get("cwd") or "")
-    if eff_cwd and not explicit_cache:
-        from _hook_io import is_temp_dir
-
-        if is_temp_dir(eff_cwd, empty_is_temp=False):
-            return ""
+    if eff_cwd and not explicit_cache and is_temp_dir(eff_cwd, empty_is_temp=False):
+        return ""
     from agentic.usage import evaluate_usage_alert
 
     alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
