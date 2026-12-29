@@ -51,7 +51,8 @@ function Confirm-Step([string]$question) {
     return -not ($answer -match '^\s*n(o)?\s*$')
 }
 
-$ManifestPath = Join-Path $HOME '.local\state\agentic-context\install-manifest.json'
+$EffectiveHome = if ($TargetHome) { $TargetHome } else { $HOME }
+$ManifestPath = Join-Path $EffectiveHome '.local\state\agentic-context\install-manifest.json'
 $SystemPkgs = @()
 if (Test-Path $ManifestPath) {
     $data = Get-Content $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -67,7 +68,7 @@ if ($TargetHome) { $pyArgs += @('--home', $TargetHome) }
 if ($KeepNodeModules) { $pyArgs += '--keep-node-modules' }
 if ($KeepTools) {
     $pyArgs += '--keep-tools'
-} elseif (-not (Confirm-Step 'Remove shared CLI tools installed by AgenticContext (rtk, trivy, opengrep, mcpls, codebase-memory-mcp, web-research, optional CLIs)?')) {
+} elseif (-not $TargetHome -and -not (Confirm-Step 'Remove shared CLI tools installed by AgenticContext (rtk, trivy, opengrep, mcpls, codebase-memory-mcp, web-research, optional CLIs)?')) {
     $pyArgs += '--keep-tools'
     Write-Host 'Kept shared CLI tools.'
 }
@@ -79,7 +80,7 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
 & python @pyArgs
 if ($LASTEXITCODE -ne 0) { throw "uninstall.py failed with exit code $LASTEXITCODE" }
 
-if (-not $KeepSystemDeps -and $SystemPkgs.Count -gt 0 -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+if (-not $TargetHome -and -not $KeepSystemDeps -and $SystemPkgs.Count -gt 0 -and (Get-Command winget -ErrorAction SilentlyContinue)) {
     $pkgList = $SystemPkgs -join ', '
     if (Confirm-Step "Uninstall tracked winget packages ($pkgList)?") {
         foreach ($id in $SystemPkgs) {

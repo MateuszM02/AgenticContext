@@ -125,7 +125,7 @@ Register-ArgumentCompleter -Native -CommandName @(
 
     $isPathFallback = ($wordToComplete -notlike '-*') -and (
         $exeName -in @('security-scan', 'ai-text-detect') -or
-        ($exeName -eq 'agentic-context' -and $tokens.Count -ge 2 -and $tokens[1] -eq 'scan')
+        ($exeName -eq 'agentic-context' -and $argIdx -ge 2 -and $tokens.Count -ge 2 -and $tokens[1] -eq 'scan')
     )
     if ($isPathFallback) {
         Get-ChildItem -Path "$wordToComplete*" -ErrorAction SilentlyContinue | ForEach-Object {
