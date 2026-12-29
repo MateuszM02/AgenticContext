@@ -21,7 +21,7 @@ HEALTHY_TTL_S = 300
 LOW_TTL_S = 120
 LOCK_TTL_S = 30
 _CODEX_TAIL_BYTES = 65536
-_3P_MODEL_RE = re.compile(r"\b(claude|opus|sonnet|haiku|gpt|codex|o[134])\b", re.I)
+_3P_MODEL_RE = re.compile(r"(?:^|[^a-z])(claude|opus|sonnet|haiku|gpt|codex|o[134])(?=$|[^a-z])", re.I)
 
 
 def is_usage_disabled() -> bool:
@@ -84,6 +84,8 @@ def _save_provider(provider: str, snap: dict, cache_file: Path | None = None) ->
         if fd is not None:
             break
         time.sleep(0.02)
+    if fd is None:
+        return
     try:
         _, data = _load_cache(path)
         data[provider] = snap
@@ -92,15 +94,14 @@ def _save_provider(provider: str, snap: dict, cache_file: Path | None = None) ->
         except OSError:
             pass
     finally:
-        if fd is not None:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            try:
-                lock.unlink(missing_ok=True)
-            except OSError:
-                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            lock.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _parse_ts(val: object) -> float | None:
@@ -137,7 +138,8 @@ def _fmt_reset(resets_at: float | None, now: float) -> str:
     return f"{days}d{rem_h}h" if rem_h else f"{days}d"
 
 
-def _active_buckets(buckets: list[dict], now: float, updated_at: float | None = None) -> list[dict]:
+def _active_buckets(buckets: list[dict], now: float, updated_at: object = None) -> list[dict]:
+    upd_ts = _parse_ts(updated_at)
     out: list[dict] = []
     for b in buckets:
         if not isinstance(b, dict):
@@ -149,9 +151,9 @@ def _active_buckets(buckets: list[dict], now: float, updated_at: float | None = 
         rt = _parse_ts(b.get("resets_at"))
         if rt is not None and rt <= now:
             continue
-        if rt is None and updated_at is not None:
+        if rt is None and upd_ts is not None:
             max_age = (7 * 86400) if win == "weekly" else (5 * 3600)
-            if now - float(updated_at) > max_age:
+            if now - upd_ts > max_age:
                 continue
         out.append({
             "pool": str(b.get("pool") or "default"),
@@ -348,13 +350,14 @@ def _spawn_bg_agy_refresh(cache_file: Path | None = None) -> None:
 
 def refresh_agy_usage(sync: bool = False, cache_file: Path | None = None, timeout: int = 12) -> dict | None:
     """Refreshes Antigravity quota via `agy usage --json` (sync or detached background)."""
-    if not shutil.which("agy"):
+    agy_exe = shutil.which("agy")
+    if not agy_exe:
         return None
     if not sync:
         _spawn_bg_agy_refresh(cache_file)
         return None
     try:
-        res = subprocess.run(["agy", "usage", "--json"], capture_output=True, text=True, timeout=timeout, check=False)
+        res = subprocess.run([agy_exe, "usage", "--json"], capture_output=True, text=True, timeout=timeout, check=False)
         if res.returncode != 0 or not res.stdout.strip():
             return None
         parsed = json.loads(res.stdout)

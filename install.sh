@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -z "$DIR" ]; then
-  if [ -d "$SCRIPT_DIR/.git" ]; then
+  if [ -d "$SCRIPT_DIR/.git" ] && [ -f "$SCRIPT_DIR/install.py" ]; then
     DIR="$SCRIPT_DIR"
   else
     DIR="$HOME/AgenticContext"
@@ -141,4 +141,4 @@ else
   gh repo clone MateuszM02/AgenticContext "$DIR"
 fi
 
-python3 -I "$DIR/install.py" "${INSTALL_ARGS[@]}"
+python3 -I "$DIR/install.py" ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}

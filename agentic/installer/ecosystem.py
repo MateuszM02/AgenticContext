@@ -141,10 +141,11 @@ def ensure_optional_clis() -> list[str]:
     installed: list[str] = []
 
     def _try_install(label: str, bin_name: str, cmd: list[str]) -> None:
-        if shutil.which(bin_name) or not shutil.which(cmd[0]):
+        exe = shutil.which(cmd[0])
+        if shutil.which(bin_name) or not exe:
             return
         try:
-            r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=60)
+            r = subprocess.run([exe, *cmd[1:]], check=False, capture_output=True, text=True, timeout=60)
             if r.returncode == 0:
                 installed.append(label)
                 print(f"installed optional CLI: {label}")

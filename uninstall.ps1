@@ -12,6 +12,7 @@
 #   AGENTIC_CONTEXT_AUTO_UNINSTALL=1   answer yes to every question (remove everything managed)
 param(
     [string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
+    [Alias('Home')][string]$TargetHome = '',
     [switch]$Yes,
     [switch]$KeepSystemDeps,
     [switch]$KeepNodeModules,
@@ -62,6 +63,7 @@ if (Test-Path $ManifestPath) {
 Write-Host 'Uninstalling AgenticContext...'
 
 $pyArgs = @('-I', (Join-Path $Dir 'uninstall.py'), '--keep-manifest')
+if ($TargetHome) { $pyArgs += @('--home', $TargetHome) }
 if ($KeepNodeModules) { $pyArgs += '--keep-node-modules' }
 if ($KeepTools) {
     $pyArgs += '--keep-tools'
@@ -83,6 +85,7 @@ if (-not $KeepSystemDeps -and $SystemPkgs.Count -gt 0 -and (Get-Command winget -
         foreach ($id in $SystemPkgs) {
             Write-Host "Uninstalling $id"
             winget uninstall -e --id $id --silent --accept-source-agreements *> $null
+            if ($LASTEXITCODE -ne 0) { Write-Warning "winget uninstall $id exited with code $LASTEXITCODE" }
         }
     } else {
         Write-Host "Kept winget packages: $pkgList"

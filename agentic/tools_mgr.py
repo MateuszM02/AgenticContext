@@ -189,9 +189,10 @@ def set_tool_state(
         meta["disabled"] = not enabled
         write_json(pj, meta)
         changed.append(f"agy plugin.json ({'enabled' if enabled else 'disabled'})")
-        if real_home and shutil.which("agy"):
+        agy_exe = shutil.which("agy") if real_home else None
+        if agy_exe:
             action = "enable" if enabled else "disable"
-            subprocess.run(["agy", "plugin", action, name], check=False, capture_output=True)
+            subprocess.run([agy_exe, "plugin", action, name], check=False, capture_output=True)
             changed.append(f"agy plugin {action} {name}")
         return {"name": name, "enabled": enabled, "changed": changed}
 

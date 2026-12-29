@@ -149,13 +149,14 @@ def _configure_antigravity_plugin_state(home: Path, as_plugin: bool) -> Path | N
 
 
 def _install_claude_plugins(plugins: list[str]) -> list[str]:
-    if not shutil.which("claude"):
+    claude_exe = shutil.which("claude")
+    if not claude_exe:
         return []
-    installed = out("claude", "plugin", "list")
+    installed = out(claude_exe, "plugin", "list")
     added: list[str] = []
     for p in plugins:
         if p not in installed:
-            run("claude", "plugin", "install", p)
+            run(claude_exe, "plugin", "install", p)
             added.append(p)
     return added
 

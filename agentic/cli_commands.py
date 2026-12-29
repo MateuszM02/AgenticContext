@@ -443,7 +443,8 @@ def run_uninstall_subcmd(rest: list[str], repo: Path = REPO) -> int:
         print(UNINSTALL_HELP)
         return 0
     if "--home" in rest or any(a.startswith("--home=") for a in rest):
-        return subprocess.run([sys.executable, "-I", str(repo / "uninstall.py"), *rest], cwd=repo).returncode
+        py_args = [a for a in rest if a not in ("-y", "--yes", "--keep-system-deps")]
+        return subprocess.run([sys.executable, "-I", str(repo / "uninstall.py"), *py_args], cwd=repo).returncode
     if os.name == "nt":
         ps_args = [_WIN_UNINSTALL_FLAGS.get(a, a) for a in rest]
         return subprocess.run(

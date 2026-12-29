@@ -60,6 +60,18 @@ def test_parse_agy_3p_model_re() -> None:
     assert snap is not None
     pools = {b["pool"]: b["remaining_pct"] for b in snap["buckets"]}
     assert pools == {"3p": 5.0, "gemini": 90.0}, pools
+    assert usage.detect_agy_pool({"model": "anthropic_claude"}) == "3p"
+    assert usage.detect_agy_pool({"model": "claude4"}) == "3p"
+    assert usage.detect_agy_pool({"model": "gemini-neon"}) == "gemini"
+    # Invalid updated_at must not raise
+    assert len(usage._active_buckets([{"pool": "default", "window": "5h", "remaining_pct": 50.0, "resets_at": None}], now=now, updated_at="bad")) == 1
+    # Lock acquisition failure must skip write (no clobber)
+    with tempfile.TemporaryDirectory() as td:
+        cache = Path(td) / "usage-cache.json"
+        cache.write_text('{"agy": {"keep": true}}', encoding="utf-8")
+        with mock.patch.object(usage, "_acquire_lock", return_value=None), mock.patch.object(usage.time, "sleep"):
+            usage._save_provider("claude", {"overwrite": True}, cache_file=cache)
+        assert json.loads(cache.read_text(encoding="utf-8")) == {"agy": {"keep": True}}
 
 
 def test_codex_isolation_mtime_fallback_and_env() -> None:

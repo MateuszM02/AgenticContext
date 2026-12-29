@@ -355,12 +355,15 @@ def clean_claude_plugins(manifest: dict) -> None:
     )
     if not targets:
         return
-    installed = subprocess.run(["claude", "plugin", "list"], capture_output=True, text=True, check=False)
+    claude_exe = shutil.which("claude")
+    if not claude_exe:
+        return
+    installed = subprocess.run([claude_exe, "plugin", "list"], capture_output=True, text=True, check=False)
     if installed.returncode != 0:
         return
     for p in targets:
         if p in installed.stdout:
-            subprocess.run(["claude", "plugin", "uninstall", p], check=False)
+            subprocess.run([claude_exe, "plugin", "uninstall", p], check=False)
 
 
 def clean_optional_clis(manifest: dict, keep_tools: bool) -> None:
@@ -370,13 +373,14 @@ def clean_optional_clis(manifest: dict, keep_tools: bool) -> None:
     npm_pkgs = {"fast-anything": "@el4cteo/fast-anything", "agent-browser": "agent-browser"}
     uv_pkgs = {"skillspector", "ruff", "sqlite-utils", "ast-grep-cli", "mcp2cli"}
     brew_pkgs = {"actionlint", "hurl"}
+    npm_exe, uv_exe, brew_exe = shutil.which("npm"), shutil.which("uv"), shutil.which("brew")
     for name in manifest.get("optional_clis", []):
-        if name in npm_pkgs and shutil.which("npm"):
-            subprocess.run(["npm", "uninstall", "-g", npm_pkgs[name]], check=False)
-        elif name in uv_pkgs and shutil.which("uv"):
-            subprocess.run(["uv", "tool", "uninstall", name], check=False)
-        elif name in brew_pkgs and shutil.which("brew"):
-            subprocess.run(["brew", "uninstall", name], check=False)
+        if name in npm_pkgs and npm_exe:
+            subprocess.run([npm_exe, "uninstall", "-g", npm_pkgs[name]], check=False)
+        elif name in uv_pkgs and uv_exe:
+            subprocess.run([uv_exe, "tool", "uninstall", name], check=False)
+        elif name in brew_pkgs and brew_exe:
+            subprocess.run([brew_exe, "uninstall", name], check=False)
 
 
 def clean_repo_pycache() -> None:

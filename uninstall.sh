@@ -68,6 +68,11 @@ while [ $# -gt 0 ]; do
       PY_ARGS+=("--home" "$2")
       shift 2
       ;;
+    --home=*)
+      HOME_OVERRIDE="${1#--home=}"
+      PY_ARGS+=("$1")
+      shift
+      ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done

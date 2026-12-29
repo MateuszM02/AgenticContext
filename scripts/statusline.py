@@ -77,7 +77,7 @@ def _format_rate_limits(d: dict, cwd: str) -> list[str]:
         if isinstance(bucket, dict):
             pct = num(bucket.get("used_percentage"))
             if pct is not None:
-                out.append(f"{label} {round(max(0.0, pct))}%")
+                out.append(f"{label} {round(min(100.0, max(0.0, pct)))}%")
     return out
 
 
