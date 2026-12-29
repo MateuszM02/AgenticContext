@@ -23,7 +23,8 @@ Register-ArgumentCompleter -Native -CommandName @(
             Get-ChildItem -Path "$wordToComplete*" -ErrorAction SilentlyContinue
         }
         $items | ForEach-Object {
-            [System.Management.Automation.CompletionResult]::new($_.FullName, $_.Name, 'ProviderItem', $_.FullName)
+            $val = if ($_.FullName -match '\s') { "'" + $_.FullName.Replace("'", "''") + "'" } else { $_.FullName }
+            [System.Management.Automation.CompletionResult]::new($val, $_.Name, 'ProviderItem', $_.FullName)
         }
         return
     }
@@ -120,6 +121,18 @@ Register-ArgumentCompleter -Native -CommandName @(
                 }
             }
         }
+    }
+
+    $isPathFallback = ($wordToComplete -notlike '-*') -and (
+        $exeName -in @('security-scan', 'ai-text-detect') -or
+        ($exeName -eq 'agentic-context' -and $tokens.Count -ge 2 -and $tokens[1] -eq 'scan')
+    )
+    if ($isPathFallback) {
+        Get-ChildItem -Path "$wordToComplete*" -ErrorAction SilentlyContinue | ForEach-Object {
+            $val = if ($_.FullName -match '\s') { "'" + $_.FullName.Replace("'", "''") + "'" } else { $_.FullName }
+            [System.Management.Automation.CompletionResult]::new($val, $_.Name, 'ProviderItem', $_.FullName)
+        }
+        return
     }
 
     $candidates | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {

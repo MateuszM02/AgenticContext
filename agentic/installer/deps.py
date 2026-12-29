@@ -151,49 +151,43 @@ def extract_tar_binary(archive_path: Path, name: str, dest: Path) -> None:
     sys.exit(f"{name}: binary not found in {archive_path.name}")
 
 
-def ensure_tool(name: str, bin_dir: Path) -> str | None:
-    """Installs a pinned tool binary from deps.json (Windows, macOS, or Linux) from its GitHub release."""
-    tool = load_deps()["tools"][name]
-    if shutil.which(name):
+def _install_tool_windows(name: str, tool: dict, bin_dir: Path) -> str:
+    with tempfile.TemporaryDirectory() as d:
         try:
-            if tool["tag"].lstrip("v") in out_cmd(name, "--version"):
-                return None
-        except (subprocess.SubprocessError, OSError):
-            pass
-    if os.name == "nt":
-        with tempfile.TemporaryDirectory() as d:
-            try:
-                run_cmd("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", tool["asset"], "-D", d)
-                path = Path(d) / tool["asset"]
-            except subprocess.CalledProcessError:
-                print(f"{name} release not reachable; using the backup copy from the deps release")
-                path = fetch_backup(tool["backup"], tool["sha256"], d)
-            if sha256(path) != tool["sha256"]:
-                sys.exit(f"{name}: checksum mismatch for {path.name}")
-            if path.suffix == ".zip":
-                with zipfile.ZipFile(path) as z:
-                    match = next((n for n in z.namelist() if Path(n).name == f"{name}.exe"), None)
-                    if not match:
-                        sys.exit(f"{name}: {name}.exe not found in {path.name}")
-                    (bin_dir / f"{name}.exe").write_bytes(z.read(match))
-            else:
-                shutil.copyfile(path, bin_dir / f"{name}.exe")
-        print(f"installed {name} {tool['tag']} to {bin_dir}")
-        return f"{name}.exe"
+            run_cmd("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", tool["asset"], "-D", d)
+            path = Path(d) / tool["asset"]
+        except subprocess.CalledProcessError:
+            print(f"{name} release not reachable; using the backup copy from the deps release")
+            path = fetch_backup(tool["backup"], tool["sha256"], d)
+        if sha256(path) != tool["sha256"]:
+            sys.exit(f"{name}: checksum mismatch for {path.name}")
+        if path.suffix == ".zip":
+            with zipfile.ZipFile(path) as z:
+                match = next((n for n in z.namelist() if Path(n).name == f"{name}.exe"), None)
+                if not match:
+                    sys.exit(f"{name}: {name}.exe not found in {path.name}")
+                (bin_dir / f"{name}.exe").write_bytes(z.read(match))
+        else:
+            shutil.copyfile(path, bin_dir / f"{name}.exe")
+    print(f"installed {name} {tool['tag']} to {bin_dir}")
+    return f"{name}.exe"
 
-    asset = (
-        macos_asset(name, tool["tag"])
-        if sys.platform == "darwin"
-        else linux_asset(name, tool["tag"])
-        if sys.platform.startswith("linux")
-        else None
-    )
+
+def _posix_asset_for_platform(name: str, tag: str) -> str | None:
+    if sys.platform == "darwin":
+        return macos_asset(name, tag)
+    if sys.platform.startswith("linux"):
+        return linux_asset(name, tag)
+    return None
+
+
+def _install_tool_posix(name: str, tool: dict, bin_dir: Path) -> str | None:
+    asset = _posix_asset_for_platform(name, tool["tag"])
     if not asset or not shutil.which("gh"):
         print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
         return None
     with tempfile.TemporaryDirectory() as d:
         digest = ""
-        path: Path | None = None
         try:
             digest = out_cmd(
                 "gh",
@@ -207,13 +201,12 @@ def ensure_tool(name: str, bin_dir: Path) -> str | None:
         except (subprocess.CalledProcessError, OSError):
             backup_map = tool.get("posix_backup") if isinstance(tool.get("posix_backup"), dict) else {}
             bk = backup_map.get(asset)
-            if isinstance(bk, dict) and bk.get("asset") and bk.get("sha256"):
-                print(f"{name} release not reachable; using the backup copy from the deps release")
-                path = fetch_backup(bk["asset"], bk["sha256"], d)
-                digest = f"sha256:{bk['sha256']}"
-            else:
+            if not (isinstance(bk, dict) and bk.get("asset") and bk.get("sha256")):
                 print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
                 return None
+            print(f"{name} release not reachable; using the backup copy from the deps release")
+            path = fetch_backup(bk["asset"], bk["sha256"], d)
+            digest = f"sha256:{bk['sha256']}"
         if digest.startswith("sha256:"):
             if sha256(path) != digest.split(":", 1)[1]:
                 sys.exit(f"{name}: checksum mismatch for {path.name}")
@@ -227,6 +220,20 @@ def ensure_tool(name: str, bin_dir: Path) -> str | None:
         target.chmod(0o755)
     print(f"installed {name} {tool['tag']} to {bin_dir}")
     return target.name
+
+
+def ensure_tool(name: str, bin_dir: Path) -> str | None:
+    """Installs a pinned tool binary from deps.json (Windows, macOS, or Linux) from its GitHub release."""
+    tool = load_deps()["tools"][name]
+    if shutil.which(name):
+        try:
+            if tool["tag"].lstrip("v") in out_cmd(name, "--version"):
+                return None
+        except (subprocess.SubprocessError, OSError):
+            pass
+    if os.name == "nt":
+        return _install_tool_windows(name, tool, bin_dir)
+    return _install_tool_posix(name, tool, bin_dir)
 
 
 def extract_rules(zip_path: Path, dest: Path, dirs: list[str] | tuple[str, ...]) -> None:

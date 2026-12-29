@@ -134,26 +134,22 @@ def _detect_verify_cmd(root: Path) -> tuple[list[str], int] | None:
     return _read_verify_config(root) or _detect_stack_verify_cmd(root)
 
 
-def evaluate(ev: dict, is_agy: bool) -> dict | None:
-    """Evaluates verify-before-done Stop hook and returns decision payload or None."""
-    if not isinstance(ev, dict):
-        ev = {}
-    if (
+def _should_skip(ev: dict, is_agy: bool) -> bool:
+    return bool(
         os.environ.get("AGENTIC_DISABLE_VERIFY_STOP") == "1"
         or ev.get("continuationActive")
         or ev.get("stop_hook_active")
         or ev.get("fullyIdle") is False
         or ev.get("agentId")
         or (is_agy and ev.get("terminationReason") != "NO_TOOL_CALL")
-    ):
-        return None
+    )
 
-    cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
+
+def _resolve_git_root(cwd: str) -> Path | None:
     if _is_temp_dir(cwd) and os.environ.get("AGENTIC_VERIFY_ALLOW_TEMP") != "1":
         return None
     if not cwd or not Path(cwd).is_dir():
         return None
-
     top = subprocess.run(
         ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
         capture_output=True,
@@ -162,21 +158,11 @@ def evaluate(ev: dict, is_agy: bool) -> dict | None:
         errors="replace",
         timeout=5,
     )
-    if top.returncode != 0:
-        return None
-    root = Path(top.stdout.strip())
-    key = os.path.normcase(os.path.realpath(str(root)))
+    return Path(top.stdout.strip()) if top.returncode == 0 else None
 
-    if _recent_block_count(key) >= MAX_BLOCKS_IN_WINDOW:
-        return None
-    if not _has_dirty_source_files(root):
-        return None
 
-    detected = _detect_verify_cmd(root)
-    if not detected:
-        return None
-    cmd, timeout = detected
-
+def _run_verify_cmd(cmd: list[str], root: Path, timeout: int, key: str, is_agy: bool) -> dict | None:
+    decision = "continue" if is_agy else "block"
     try:
         res = subprocess.run(
             cmd,
@@ -189,7 +175,6 @@ def evaluate(ev: dict, is_agy: bool) -> dict | None:
         )
     except subprocess.TimeoutExpired:
         _record_block(key)
-        decision = "continue" if is_agy else "block"
         return {
             "decision": decision,
             "reason": f"Verify-before-done timed out after {timeout}s (`{' '.join(cmd)}`).",
@@ -203,11 +188,30 @@ def evaluate(ev: dict, is_agy: bool) -> dict | None:
     _record_block(key)
     combined = "\n".join(ln for ln in (f"{res.stdout}\n{res.stderr}").splitlines() if ln.strip())
     tail = "\n".join(combined.splitlines()[-25:])
-    decision = "continue" if is_agy else "block"
     return {
         "decision": decision,
         "reason": f"Verify-before-done failed (`{' '.join(cmd)}` exit {res.returncode}):\n{tail}",
     }
+
+
+def evaluate(ev: dict, is_agy: bool) -> dict | None:
+    """Evaluates verify-before-done Stop hook and returns decision payload or None."""
+    if not isinstance(ev, dict):
+        ev = {}
+    if _should_skip(ev, is_agy):
+        return None
+    cwd = str(ev.get("cwd") or (ev.get("workspacePaths") or [""])[0] or ev.get("workspacePath") or "")
+    root = _resolve_git_root(cwd)
+    if root is None:
+        return None
+    key = os.path.normcase(os.path.realpath(str(root)))
+    if _recent_block_count(key) >= MAX_BLOCKS_IN_WINDOW or not _has_dirty_source_files(root):
+        return None
+    detected = _detect_verify_cmd(root)
+    if not detected:
+        return None
+    cmd, timeout = detected
+    return _run_verify_cmd(cmd, root, timeout, key, is_agy)
 
 
 def main() -> None:

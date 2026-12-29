@@ -93,14 +93,14 @@ Uninstall removes managed configs, rules, skills, subagents, hooks, completions,
 | --- | --- | --- |
 | `install.sh`, `install.ps1`, `install.py` | Per-OS bootstrappers and cross-platform installer (writes install manifest) | `~/.local/state/agentic-context/install-manifest.json` |
 | `uninstall.sh`, `uninstall.ps1`, `uninstall.py` | Uninstallers reverting env vars, configs, launchers, caches, `node_modules/`, and tracked system deps | |
-| `agentic/` | Modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `usage`, `tools_mgr`, `cli_commands`, `doctor_checks`, `guard/`, `memory/`, `plugin/`, `installer/` incl. `hooks_sync.py`) | |
+| `agentic/` | Modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `usage`, `repo_harden`, `tools_mgr`, `cli_commands`, `doctor_checks`, `guard/`, `memory/`, `plugin/`, `installer/` incl. `hooks_sync.py`) | |
 | `.rulesync/rules/` | Always-on `global.md` (< 6,000 chars) and generated OS `machine.md` (<= 15 lines) | `~/.claude/`, `~/.gemini/`, `~/.codex/AGENTS.md`, `~/.copilot/instructions/`, `~/.cursor/rules/` |
 | `.rulesync/skills/` | 12 skills (`check-repo`, `cross-os-cli-kit`, `find-repo`, `frontend-design`, `localhost-web-ui`, `memory-archive`, `readme-craft`, `repo-architect`, `sqlite-sync-safe`, `subscription-cli-llm`, `testing-workflow`, `upgrade-loop`) | `~/.claude/skills/`, `~/.gemini/*/skills/`, `~/.agents/skills/`, `~/.copilot/skills/`, `~/.cursor/skills/` |
 | `.rulesync/subagents/` | 13 shared subagents (`adversarial-verifier`, `ai-detector`, `cross-os-auditor`, `eval-regression-analyst`, `fast-explorer`, `repo-optimizer`, `repro-fixture-engineer`, `security-auditor`, `skill-plugin-packager`, `state-and-sync-auditor`, `text-humanizer`, `web-researcher`, `web-ui-verifier`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |
 | `.rulesync/permissions.jsonc`, `.aiignore` | Cross-agent secret-read and destructive-command deny rules and ignore list | `permissions.deny` in Claude / AGY CLI; `~/.gemini/.geminiignore` |
 | `.rulesync/mcp.jsonc`, `hooks.jsonc` | Shared MCP (`agensi`) and 7-target hook registrations | Agent MCP configs and hooks JSON |
 | `hooks/` | `dispatch.py` (+ `_dispatch_guards.py`, `_hook_io.py`), `pretool.py`, `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py`, `memory_commit.py`, `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `precompact.py`, `git_precommit.py`, `quiet.py`, split hook tests | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
-| `scripts/` | CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `statusline.py`, `build_plugin.py`, `build_archive.py`, `update_deps.py`, `sync_chat_prefs.py`) and test/parity suites (incl. `test_usage.py`) | `~/.local/bin/` launchers |
+| `scripts/` | CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `statusline.py`, `build_plugin.py`, `build_archive.py`, `update_deps.py`, `sync_chat_prefs.py`) and test/parity suites (incl. `test_usage.py`, `test_harden_repo.py`) | `~/.local/bin/` launchers |
 | `completions/` | Tab completions for `zsh`, `bash`, and `pwsh` | `~/.local/share/agentic-context/completions/` |
 | `claude/settings.json`, `chat/preferences.md` | Claude-only settings and claude.ai chat-safe rule copy | `~/.claude/settings.json`; pasted by hand |
 | `memory-engine/store/` | Fallback/seed Markdown memory store (synced hosts auto-use `~/backup321/common/agentic-memory`) | |
@@ -145,7 +145,7 @@ Claude Code uses `typescript-lsp` and `pyright-lsp` from `claude-plugins-officia
 
 ## Security scan
 
-`security-scan [PATH] [--all]` runs Trivy (lockfile CVEs, secrets, misconfigurations) and Opengrep (code patterns) without any LLM. Default mode prints Opengrep `ERROR` rules; `--all` adds `WARNING`. `node_modules` is skipped. Exit codes: `0` clean, `1` findings, `2` scanner failure.
+`security-scan [PATH] [--all]` runs Trivy (lockfile CVEs, secrets, misconfigurations) and Opengrep (code patterns) without any LLM. Default mode prints Opengrep `ERROR` rules; `--all` adds `WARNING`. `node_modules` and `__pycache__` are skipped. Exit codes: `0` clean, `1` findings, `2` scanner failure.
 
 ## Dependencies
 

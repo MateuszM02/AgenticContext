@@ -268,3 +268,16 @@ def safe_is_file(path: Path) -> bool:
         return path.is_file()
     except OSError:
         return False
+
+
+def is_real_user_home(home: Path) -> bool:
+    """Returns True when `home` matches the current OS user's real home directory."""
+    try:
+        if os.name == "posix":
+            import pwd
+
+            real = pwd.getpwuid(os.getuid()).pw_dir
+            return os.path.normcase(os.path.realpath(str(home))) == os.path.normcase(os.path.realpath(real))
+        return not str(home).lower().startswith(os.path.realpath(os.environ.get("TEMP") or "").lower() or "\0")
+    except Exception:
+        return False

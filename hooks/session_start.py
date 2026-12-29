@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from agentic.common import is_temp_dir, strip_jsonc  # noqa: E402
+from agentic.common import is_real_user_home as _is_real_user_home, is_temp_dir, strip_jsonc  # noqa: E402
 from agentic.memory.paths import resolve_store  # noqa: E402
 from agentic.memory.recall import _truncate_body, matching_project_keys  # noqa: E402
 from agentic.memory.store import load_entries  # noqa: E402
@@ -282,18 +282,6 @@ def agents_context_block(is_agy: bool, target: str = "") -> str:
     else:
         lines = [header, *(f"- {n}: {d}" for n, d in agents)]
     return "\n".join(lines)
-
-
-def _is_real_user_home(home: Path) -> bool:
-    try:
-        if os.name == "posix":
-            import pwd
-
-            real = pwd.getpwuid(os.getuid()).pw_dir
-            return os.path.normcase(os.path.realpath(str(home))) == os.path.normcase(os.path.realpath(real))
-        return not str(home).lower().startswith(os.path.realpath(os.environ.get("TEMP") or "").lower() or "\0")
-    except Exception:
-        return False
 
 
 def discover_optional_tools(is_agy: bool) -> tuple[list[tuple[str, str]], list[str]]:

@@ -165,50 +165,39 @@ def merge_archive_conflict(base: Path, conflict: Path) -> str:
     return "merged"
 
 
-def sync_store(store: Path) -> dict:
-    """Reconciles backup321 *.conflict* files without losing distinct edits, invalidates stale DBs, refreshes INDEX.md."""
-    counts = {"reconciled": 0, "merged": 0, "distinct": 0, "promoted": 0, "invalidated_dbs": 0, "reindexed": False}
-    if not store.is_dir():
-        return counts
+def _reconcile_conflict(store: Path, cpath: Path, counts: dict) -> None:
+    m = re.match(r"^(.+)\.conflict[^/]*$", cpath.name)
+    if not m:
+        return
+    base = cpath.with_name(m.group(1))
+    bname = base.name
+    if bname == "INDEX.md":
+        cpath.unlink(missing_ok=True)
+        counts["reindexed"] = True
+    elif bname.startswith("hippo.db"):
+        cpath.unlink(missing_ok=True)
+        invalidate_db(cpath.parent)
+        counts["invalidated_dbs"] += 1
+    elif bname == "stats.json":
+        merge_stats_file(base, cpath)
+    elif bname == "PROJECT.json":
+        if merge_project_conflict(base, cpath) == "promoted":
+            counts["promoted"] += 1
+    elif re.fullmatch(r"mem_.+\.md", bname):
+        res = merge_conflict_memory(store, base, cpath)
+        if res in counts:
+            counts[res] += 1
+    elif cpath.parent.name == "archive" and bname.endswith(".md"):
+        counts[merge_archive_conflict(base, cpath)] += 1
+    elif not base.exists():
+        cpath.replace(base)
+        counts["promoted"] += 1
+    else:
+        quarantine_conflict(store, cpath)
+    counts["reconciled"] += 1
 
-    quarantine_dir = (store / "archive" / "unparsed-conflicts").resolve()
-    conflicts = sorted(
-        p for p in store.rglob("*.conflict*")
-        if p.is_file() and quarantine_dir not in p.resolve().parents
-    )
-    for cpath in conflicts:
-        m = re.match(r"^(.+)\.conflict[^/]*$", cpath.name)
-        if not m:
-            continue
-        base = cpath.with_name(m.group(1))
-        bname = base.name
-        if bname == "INDEX.md":
-            cpath.unlink(missing_ok=True)
-            counts["reindexed"] = True
-        elif bname.startswith("hippo.db"):
-            cpath.unlink(missing_ok=True)
-            invalidate_db(cpath.parent)
-            counts["invalidated_dbs"] += 1
-        elif bname == "stats.json":
-            merge_stats_file(base, cpath)
-        elif bname == "PROJECT.json":
-            if merge_project_conflict(base, cpath) == "promoted":
-                counts["promoted"] += 1
-        elif re.fullmatch(r"mem_.+\.md", bname):
-            res = merge_conflict_memory(store, base, cpath)
-            if res in counts:
-                counts[res] += 1
-        elif cpath.parent.name == "archive" and bname.endswith(".md"):
-            outcome = merge_archive_conflict(base, cpath)
-            counts[outcome] += 1
-        else:
-            if not base.exists():
-                cpath.replace(base)
-                counts["promoted"] += 1
-            else:
-                quarantine_conflict(store, cpath)
-        counts["reconciled"] += 1
 
+def _invalidate_stale_dbs(store: Path, counts: dict) -> float:
     newest_md = 0.0
     for _, _, root in iter_roots(store):
         root_md = 0.0
@@ -223,7 +212,24 @@ def sync_store(store: Path) -> dict:
             if db.is_file() and root_md > db.stat().st_mtime:
                 db.unlink(missing_ok=True)
                 counts["invalidated_dbs"] += 1
+    return newest_md
 
+
+def sync_store(store: Path) -> dict:
+    """Reconciles backup321 *.conflict* files without losing distinct edits, invalidates stale DBs, refreshes INDEX.md."""
+    counts = {"reconciled": 0, "merged": 0, "distinct": 0, "promoted": 0, "invalidated_dbs": 0, "reindexed": False}
+    if not store.is_dir():
+        return counts
+
+    quarantine_dir = (store / "archive" / "unparsed-conflicts").resolve()
+    conflicts = sorted(
+        p for p in store.rglob("*.conflict*")
+        if p.is_file() and quarantine_dir not in p.resolve().parents
+    )
+    for cpath in conflicts:
+        _reconcile_conflict(store, cpath, counts)
+
+    newest_md = _invalidate_stale_dbs(store, counts)
     idx = store / "INDEX.md"
     if counts["reconciled"] or not idx.is_file() or (newest_md and newest_md > idx.stat().st_mtime):
         write_index(store)

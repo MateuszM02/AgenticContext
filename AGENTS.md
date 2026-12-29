@@ -4,7 +4,7 @@ Cross-agent source (`rulesync`, hooks, skills, subagents, MCP, shared memory) in
 
 ## Layout
 
-- `agentic/` — modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `usage`, `tools_mgr`, `cli_commands`, `doctor_checks`, `guard/`, `memory/`, `plugin/`, `installer/` incl. `hooks_sync.py`)
+- `agentic/` — modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `usage`, `repo_harden`, `tools_mgr`, `cli_commands`, `doctor_checks`, `guard/`, `memory/`, `plugin/`, `installer/` incl. `hooks_sync.py`)
 - `hooks/` — `dispatch.py` (+ `_dispatch_guards.py`; unified in-process `PreToolUse` + `Stop` dispatcher for all 5 agents), `_hook_io.py`, `pretool.py` (self-protected standalone guard), `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py` (JIT prompt/error recall), `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `memory_commit.py`, `precompact.py`, `git_precommit.py`, `quiet.py`, split tests (`test_new_hooks.py`, `_test_guard_hooks.py`, `_test_lifecycle_hooks.py`)
 - `.rulesync/` — rules (`global.md`, `machine.md`), 12 skills (incl. `readme-craft`), 13 subagents (incl. `cross-os-auditor`), `hooks.jsonc`, `mcp.jsonc`, `permissions.jsonc`, `.aiignore`
 - `scripts/` — CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `statusline.py`, `update_deps.py`, `build_plugin.py`, `build_archive.py`, `sync_chat_prefs.py`) and split verification suites (`_test_modular_core.py`, `_test_modular_cli.py`, `_test_ecosystem_roundtrip.py`)
@@ -14,7 +14,7 @@ Cross-agent source (`rulesync`, hooks, skills, subagents, MCP, shared memory) in
 ## Verify
 
 ```sh
-python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 -I scripts/test_modular.py && python3 -I scripts/test_ecosystem.py && python3 -I scripts/test_ai_text.py && python3 -I scripts/verify_parity.py && python3 -I scripts/verify_improvements.py && python3 -I scripts/verify_7_9.py && python3 -I scripts/verify_10_15.py
+python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 -I scripts/test_usage.py && python3 -I scripts/test_harden_repo.py && python3 -I scripts/test_modular.py && python3 -I scripts/test_ecosystem.py && python3 -I scripts/test_ai_text.py && python3 -I scripts/verify_parity.py && python3 -I scripts/verify_improvements.py && python3 -I scripts/verify_7_9.py && python3 -I scripts/verify_10_15.py
 ```
 
 Also run `python3 -I scripts/doctor.py` and `python3 -I scripts/build_plugin.py --out /tmp/ac-plug --validate && rm -rf /tmp/ac-plug`.
