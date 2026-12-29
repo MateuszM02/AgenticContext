@@ -1,15 +1,10 @@
 """Shared filesystem, JSON/JSONC, managed-block, and subprocess utilities."""
 from __future__ import annotations
 
-import hashlib
 import json
-import math
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 BACKUP_REPO = "MateuszM02/AgenticContext"
@@ -56,6 +51,9 @@ def ensure_homebrew_path() -> None:
 
 def run_cmd(*cmd, **kw):
     """Runs an executable located on PATH with check=True."""
+    import shutil
+    import subprocess
+
     exe = shutil.which(cmd[0]) or sys.exit(
         f"{cmd[0]} not found on PATH; run install.ps1 (Windows) or install.sh (macOS) first"
     )
@@ -69,6 +67,8 @@ def out_cmd(*cmd) -> str:
 
 def sha256(path, text: bool = False) -> str:
     """Computes SHA-256 hex digest, normalizing CRLF to LF when text=True."""
+    import hashlib
+
     data = Path(path).read_bytes()
     return hashlib.sha256(data.replace(b"\r\n", b"\n") if text else data).hexdigest()
 
@@ -212,6 +212,8 @@ def remove_if_empty(path: Path) -> None:
 
 def atomic_write_json(path: Path, data: object, prefix: str = ".tmp-") -> None:
     """Atomically writes JSON to `path`, cleaning up the temp file on failure."""
+    import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_name = ""
     try:
@@ -232,6 +234,8 @@ def is_temp_dir(path_str: str, empty_is_temp: bool = False) -> bool:
     """Returns True when `path_str` resolves inside the system temp directory."""
     if not path_str:
         return empty_is_temp
+    import tempfile
+
     try:
         resolved = os.path.normcase(os.path.realpath(path_str))
         temp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
@@ -249,6 +253,8 @@ def env_float(name: str, default: float, lo: float, hi: float) -> float:
     raw = os.environ.get(name, "").strip()
     if not raw:
         return default
+    import math
+
     try:
         val = float(raw)
         return max(lo, min(hi, val)) if math.isfinite(val) else default

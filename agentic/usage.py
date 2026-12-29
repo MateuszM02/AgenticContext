@@ -293,23 +293,70 @@ def _parse_codex_tail(path: Path, fallback_ts: float) -> dict | None:
     return None
 
 
+def _sorted_num_dirs(parent: Path, width: int) -> list[Path]:
+    try:
+        dirs = [p for p in parent.iterdir() if p.is_dir() and len(p.name) == width and p.name.isdigit()]
+    except OSError:
+        return []
+    dirs.sort(key=lambda p: p.name, reverse=True)
+    return dirs
+
+
+def _collect_newest_codex_rollouts(sessions_dir: Path, limit: int = 3) -> list[tuple[float, Path]]:
+    candidates: list[tuple[float, Path]] = []
+    try:
+        for p in sessions_dir.glob("rollout-*.jsonl"):
+            try:
+                candidates.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+    except OSError:
+        return []
+    saw_date_dir = False
+    for ydir in _sorted_num_dirs(sessions_dir, 4):
+        saw_date_dir = True
+        for mdir in _sorted_num_dirs(ydir, 2):
+            for ddir in _sorted_num_dirs(mdir, 2):
+                day_files: list[tuple[float, Path]] = []
+                try:
+                    for p in ddir.glob("rollout-*.jsonl"):
+                        try:
+                            day_files.append((p.stat().st_mtime, p))
+                        except OSError:
+                            continue
+                except OSError:
+                    continue
+                if day_files:
+                    day_files.sort(key=lambda item: item[0], reverse=True)
+                    candidates.extend(day_files[:limit])
+                    if len(candidates) >= limit:
+                        break
+            if len(candidates) >= limit:
+                break
+        if len(candidates) >= limit:
+            break
+    if not candidates and saw_date_dir:
+        return []
+    if not candidates:
+        try:
+            for p in sessions_dir.rglob("rollout-*.jsonl"):
+                try:
+                    candidates.append((p.stat().st_mtime, p))
+                except OSError:
+                    continue
+        except OSError:
+            return []
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[:limit]
+
+
 def read_codex_rollout_usage(home: Path | None = None, now: float | None = None) -> dict | None:
     """Reads the latest non-null rate_limits from Codex rollout-*.jsonl logs."""
     codex_home = Path(os.environ["CODEX_HOME"]) if os.environ.get("CODEX_HOME", "").strip() and home is None else (home or Path.home()) / ".codex"
     sessions_dir = codex_home / "sessions"
     if not sessions_dir.is_dir():
         return None
-    timed: list[tuple[float, Path]] = []
-    try:
-        for p in sessions_dir.rglob("rollout-*.jsonl"):
-            try:
-                timed.append((p.stat().st_mtime, p))
-            except OSError:
-                continue
-    except OSError:
-        return None
-    timed.sort(key=lambda item: item[0], reverse=True)
-    for mtime, fp in timed[:3]:
+    for mtime, fp in _collect_newest_codex_rollouts(sessions_dir, limit=3):
         snap = _parse_codex_tail(fp, mtime)
         if snap:
             return snap

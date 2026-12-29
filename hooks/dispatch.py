@@ -21,14 +21,6 @@ HOOKS_DIR = Path(__file__).resolve().parent
 if str(HOOKS_DIR) not in sys.path:
     sys.path.insert(0, str(HOOKS_DIR))
 
-from _dispatch_guards import (  # noqa: E402
-    CMD_TOOLS,
-    READ_TOOLS,
-    WRITE_TOOLS,
-    check_live_personal_data as _check_live_personal_data,
-    check_privacy_leak as _check_privacy_leak,
-    check_write_hygiene as _check_write_hygiene_impl,
-)
 from agentic.guard import (  # noqa: E402
     GuardDeny,
     check_bash,
@@ -37,6 +29,20 @@ from agentic.guard import (  # noqa: E402
     rtk_rewrite_cmd,
     scan_text,
 )
+
+READ_TOOLS = {"Read", "read_file", "view_file"}
+WRITE_TOOLS = {
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "write_file",
+    "write_to_file",
+    "edit_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+}
+CMD_TOOLS = {"Bash", "PowerShell", "Monitor", "run_command"}
 
 _MCP_WRITE_RE = re.compile(r"write|edit|create|push|update|send|post|upload|submit|delete|remove|reply|set_|review", re.I)
 
@@ -49,8 +55,22 @@ __all__ = [
 ]
 
 
+def _check_live_personal_data(tool: str, ti: dict, cwd: str) -> str | None:
+    from _dispatch_guards import check_live_personal_data
+
+    return check_live_personal_data(tool, ti, cwd)
+
+
+def _check_privacy_leak(ti: dict, cwd: str) -> str | None:
+    from _dispatch_guards import check_privacy_leak
+
+    return check_privacy_leak(ti, cwd)
+
+
 def _check_write_hygiene(ti: dict, cwd: str) -> str | None:
-    return _check_write_hygiene_impl(ti, cwd, REPO)
+    from _dispatch_guards import check_write_hygiene
+
+    return check_write_hygiene(ti, cwd, REPO)
 
 
 def _format_decision(target: str, decision: str, reason: str, updated: tuple[dict, str, str] | None = None) -> str:
@@ -143,9 +163,10 @@ def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
     if guard_err:
         return eff_target, _format_decision(eff_target, "deny", guard_err)
 
-    live_hit = _check_live_personal_data(tool, ti, cwd)
-    if live_hit:
-        return eff_target, _format_decision(eff_target, "deny", f"guard: {live_hit}")
+    if tool in WRITE_TOOLS or tool in CMD_TOOLS:
+        live_hit = _check_live_personal_data(tool, ti, cwd)
+        if live_hit:
+            return eff_target, _format_decision(eff_target, "deny", f"guard: {live_hit}")
 
     if tool in WRITE_TOOLS:
         hyg_hit = _check_write_hygiene(ti, cwd)

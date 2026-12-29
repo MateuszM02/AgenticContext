@@ -230,15 +230,40 @@ def test_memory_recall_usage_when_jit_disabled_and_tier_reset() -> None:
         assert "Subscription quota low" in r4.stdout, r4.stdout
 
 
+def test_codex_newest_first_date_walk() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        home = Path(td)
+        now = time.time()
+        older = home / ".codex" / "sessions" / "2026" / "11" / "01"
+        newer = home / ".codex" / "sessions" / "2026" / "12" / "29"
+        older.mkdir(parents=True)
+        newer.mkdir(parents=True)
+        old_row = {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"primary": {"used_percent": 90.0, "resets_at": now + 3600}}}}
+        new_row = {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"primary": {"used_percent": 20.0, "resets_at": now + 3600}}}}
+        (older / "rollout-old.jsonl").write_text(json.dumps(old_row) + "\n", encoding="utf-8")
+        # Even if an older folder has a newer mtime, YYYY/MM/DD newest-first finds newer date first.
+        (newer / "rollout-new.jsonl").write_text(json.dumps(new_row) + "\n", encoding="utf-8")
+        (newer / "rollout-a.jsonl").write_text('{"type":"other"}\n', encoding="utf-8")
+        (newer / "rollout-b.jsonl").write_text('{"type":"other"}\n', encoding="utf-8")
+        os.utime(older / "rollout-old.jsonl", (now, now))
+        os.utime(newer / "rollout-new.jsonl", (now - 100, now - 100))
+        os.utime(newer / "rollout-a.jsonl", (now - 50, now - 50))
+        os.utime(newer / "rollout-b.jsonl", (now - 40, now - 40))
+        with mock.patch.object(Path, "rglob", side_effect=AssertionError("should not rglob YYYY/MM/DD sessions")):
+            snap = usage.read_codex_rollout_usage(home=home, now=now)
+        assert snap is not None and snap["buckets"][0]["remaining_pct"] == 80.0, snap
+
+
 def main() -> None:
     test_parse_ts_normalizes_ms()
     test_spawn_bg_agy_refresh_passes_cache_file()
     test_parse_agy_3p_model_re()
     test_codex_isolation_mtime_fallback_and_env()
+    test_codex_newest_first_date_walk()
     test_statusline_rejects_empty_cwd_and_expired_resets()
     test_session_start_skips_usage_in_temp_dir()
     test_memory_recall_usage_when_jit_disabled_and_tier_reset()
-    print("test_usage: ok (7 tests)")
+    print("test_usage: ok (8 tests)")
 
 
 if __name__ == "__main__":

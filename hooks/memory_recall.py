@@ -12,7 +12,6 @@ Always fails open (exit 0) so recall never blocks work.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -28,16 +27,6 @@ if str(HOOKS_DIR) not in sys.path:
 
 from _hook_io import atomic_write_json, is_temp_dir, read_stdin_json, state_path  # noqa: E402
 from agentic.common import env_float as _env_float  # noqa: E402
-from agentic.memory.paths import resolve_store  # noqa: E402
-from agentic.memory.recall import (  # noqa: E402
-    DEFAULT_ERROR_MIN_SCORE,
-    DEFAULT_JIT_LIMIT,
-    DEFAULT_MIN_SCORE,
-    format_recall_block,
-    jit_recall,
-    record_recall_hits,
-)
-from agentic.usage import evaluate_usage_alert  # noqa: E402
 
 _ERR_SIGNAL_RE = re.compile(
     r"(?:exited with code [1-9]|exit status [1-9]|Traceback \(most recent call last\)|"
@@ -49,6 +38,8 @@ _MAX_CONVS = 150
 
 
 def _short_hash(text: str) -> str:
+    import hashlib
+
     return hashlib.sha256((text or "").encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
@@ -186,6 +177,13 @@ def _resolve_recall_hits(
     last_prompt_h: str,
     last_err_h: str,
 ) -> tuple[list[dict], str, str, str, bool]:
+    from agentic.memory.recall import (
+        DEFAULT_ERROR_MIN_SCORE,
+        DEFAULT_JIT_LIMIT,
+        DEFAULT_MIN_SCORE,
+        jit_recall,
+    )
+
     max_mem = _env_int("AGENTIC_JIT_MAX_MEMORIES", DEFAULT_JIT_LIMIT, 1, DEFAULT_JIT_LIMIT)
     min_score = _env_float("AGENTIC_JIT_MIN_SCORE", DEFAULT_MIN_SCORE, 1.0, 50.0)
     err_limit = min(3, max_mem)
@@ -234,6 +232,8 @@ def _evaluate_usage_update(
     if not usage_enabled:
         return "", usage_tier, usage_min_pct, False
     try:
+        from agentic.usage import evaluate_usage_alert
+
         alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
     except Exception:
         alert = None
@@ -261,8 +261,12 @@ def main(argv: list[str] | None = None) -> None:
     target, cwd, conv_id = _resolve_target_and_cwd(ev, args.target)
     in_temp = is_temp_dir(cwd, empty_is_temp=False)
     recall_ok = os.environ.get("AGENTIC_DISABLE_JIT_RECALL") != "1" and (not in_temp or bool(os.environ.get("APPFORGE_MEMORY_DIR", "").strip()))
-    store = resolve_store(None) if recall_ok else None
-    store = store if (store is not None and store.is_dir()) else None
+    store = None
+    if recall_ok:
+        from agentic.memory.paths import resolve_store
+
+        cand = resolve_store(None)
+        store = cand if cand.is_dir() else None
     usage_ok = args.event == "prompt" and (not in_temp or bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())) and not _extract_prompt_text(ev, target).startswith("SYSTEM INSTRUCTIONS:")
     if store is None and not usage_ok:
         _emit(target, args.event, "")
@@ -272,13 +276,16 @@ def main(argv: list[str] | None = None) -> None:
     conv_state = dedup_data.get(conv_id) if isinstance(dedup_data.get(conv_id), dict) else {}
     seen_ids = set(conv_state.get("ids") or [])
     last_prompt_h, last_err_h = str(conv_state.get("last_prompt") or ""), str(conv_state.get("last_err") or "")
-    hits, header, dirty = [], "", False
+    hits, header, dirty, recall_block = [], "", False, ""
     if store is not None:
         hits, header, last_prompt_h, last_err_h, dirty = _resolve_recall_hits(store, ev, target, args.event, cwd, seen_ids, last_prompt_h, last_err_h)
         if hits:
+            from agentic.memory.recall import format_recall_block, record_recall_hits
+
             new_ids = [h["id"] for h in hits]
             seen_ids.update(new_ids)
             record_recall_hits(store, new_ids)
+            recall_block = format_recall_block(hits, header=header)
             dirty = True
 
     usage_msg, usage_tier, usage_min_pct, usage_dirty = _evaluate_usage_update(
@@ -289,7 +296,7 @@ def main(argv: list[str] | None = None) -> None:
         if usage_tier:
             entry.update({"usage_tier": usage_tier, "usage_min_pct": usage_min_pct})
         _save_dedup(dedup_path, dedup_data, conv_id, entry)
-    blocks = [b for b in (format_recall_block(hits, header=header) if hits else "", usage_msg) if b]
+    blocks = [b for b in (recall_block, usage_msg) if b]
     _emit(target, args.event, "\n\n".join(blocks))
 
 

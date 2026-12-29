@@ -1,6 +1,7 @@
 """Startup context token budget auditor and optional hook latency benchmark across all 5 agents."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import statistics
@@ -185,10 +186,71 @@ def _count_mcp_servers(home: Path, spec: dict) -> int | None:
     return 0
 
 
-def _session_start_chars(repo: Path, target_flag: str, cwd: Path) -> int:
+_SESSION_START_MODS: dict[Path, object] = {}
+
+
+def _load_session_start(repo: Path):
+    ss = repo / "hooks" / "session_start.py"
+    if not ss.is_file():
+        return None
+    if ss in _SESSION_START_MODS:
+        return _SESSION_START_MODS[ss]
+    try:
+        spec = importlib.util.spec_from_file_location("_ac_budget_session_start", ss)
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _SESSION_START_MODS[ss] = mod
+        return mod
+    except Exception:
+        return None
+
+
+def _session_start_chars(
+    repo: Path,
+    target_flag: str,
+    cwd: Path,
+    shared_cache: dict[Path, tuple[str, str]] | None = None,
+) -> int:
     ss = repo / "hooks" / "session_start.py"
     if not ss.is_file():
         return 0
+    mod = _load_session_start(repo)
+    if mod is not None:
+        try:
+            is_agy = target_flag == "agy"
+            cwd_s = str(cwd)
+            if shared_cache is not None and cwd in shared_cache:
+                handoff, mem_block = shared_cache[cwd]
+            else:
+                handoff = mod.read_handoff(cwd_s)
+                try:
+                    mem_block = mod.memory_context_block(cwd_s)
+                except Exception:
+                    mem_block = ""
+                if shared_cache is not None:
+                    shared_cache[cwd] = (handoff, mem_block)
+            if target_flag in ("claude", "agy"):
+                agents_block = ""
+            else:
+                try:
+                    agents_block = mod.agents_context_block(is_agy, target_flag)
+                except Exception:
+                    agents_block = ""
+            try:
+                tools_block = mod.optional_tools_block(is_agy)
+            except Exception:
+                tools_block = ""
+            ev = {"workspacePath": cwd_s} if is_agy else {"cwd": cwd_s}
+            try:
+                usage_block = mod.usage_context_block(target_flag, ev, cwd=cwd_s)
+            except Exception:
+                usage_block = ""
+            parts = [p for p in (handoff, mem_block, agents_block, tools_block, usage_block) if p]
+            return len("\n\n".join(parts))
+        except Exception:
+            pass
     fmt = "agy" if target_flag == "agy" else "claude"
     ev = json.dumps({"workspacePath": str(cwd)} if fmt == "agy" else {"cwd": str(cwd)}).encode("utf-8")
     cmd = [sys.executable, "-I", str(ss), "--format", fmt, "--target", target_flag]
@@ -226,11 +288,12 @@ def compute_budget(home: Path, repo: Path = REPO, run_bench: bool = False) -> di
     """Computes per-agent startup context token estimates and optional hook latency benchmarks."""
     agents_out: dict[str, dict] = {}
     warnings: list[str] = []
+    ss_cache: dict[Path, tuple[str, str]] = {}
 
     for name, spec in _AGENT_PATHS.items():
         rules_chars = _read_rules_chars(home, spec)
         machine_chars = _read_chars([home / r for r in spec["machine"]])
-        ss_chars = _session_start_chars(repo, spec["target_flag"], repo)
+        ss_chars = _session_start_chars(repo, spec["target_flag"], repo, shared_cache=ss_cache)
         skills_n, skills_chars = _skills_meta_chars([home / d for d in spec["skills"]])
         agents_n, agents_chars = _agents_meta_chars([home / d for d in spec["agents"]], spec["agent_glob"])
         mcp_n = _count_mcp_servers(home, spec)
