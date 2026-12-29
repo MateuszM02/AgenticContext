@@ -372,3 +372,16 @@ def test_privacy_and_local_guards() -> None:
         git(repo, "add", "leak.md")
         r_cg_ok = run_hook("commit_guard.py", {"toolCall": {"name": "run_command", "args": {"CommandLine": f"cd {repo} && git commit -m clean"}}}, env)
         assert r_cg_ok.get("decision") == "allow", r_cg_ok
+
+        # 7. Wave 2 hardening: JSON keys, os.getenv FP fix, cd-split live-data guard, untracked dir -uall, quoted git -C
+        cred_val = "live_" + "9876543210abcdef"
+        phone_val = "+48" + " 123 456 789"
+        assert pre_write("cfg2.json", '{"API_' + 'KEY": "' + cred_val + '"}\n').get("decision") == "ask"
+        assert pre_write("tel.json", '{"pho' + 'ne": "' + phone_val + '"}\n').get("decision") == "ask"
+        assert pre_write("ok_env.py", "API_KEY = os." + 'getenv("API_KEY")\ntoken = cfg.' + 'get("tok")\n').get("decision") == "allow"
+        r_cd_live = run_hook("dispatch.py", {"toolCall": {"name": "run_command", "args": {"CommandLine": "cd ~/backup321 && rm -rf notes"}}}, env, args=("--target", "agy", "--event", "pre"))
+        assert r_cd_live.get("decision") == "deny" and "backup321" in r_cd_live.get("reason", ""), r_cd_live
+        (repo / "newdir").mkdir()
+        (repo / "newdir" / "leak2.md").write_text(f"Mail: {email_sample}\n", encoding="utf-8")
+        r_untracked = run_hook("commit_guard.py", {"toolCall": {"name": "run_command", "args": {"CommandLine": f'git -C "{repo}" add -A && git -C "{repo}" commit -m sub'}}}, env)
+        assert r_untracked.get("decision") == "ask" and "leak2.md" in r_untracked.get("reason", ""), r_untracked

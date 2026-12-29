@@ -86,8 +86,11 @@ def fetch_tool(name, tag, folder, current):
         print(f"{name}: not reachable, keeping {current and current['tag']}")
         return current, None
     path = Path(folder) / asset
-    if digest != f"sha256:{sha256(path)}":
-        sys.exit(f"{name} {tag}: checksum mismatch")
+    if digest.startswith("sha256:"):
+        if digest != f"sha256:{sha256(path)}":
+            sys.exit(f"{name} {tag}: checksum mismatch")
+    else:
+        print(f"warning: {name} {tag} ({asset}) has no GitHub sha256 digest; skipped digest check")
     entry = {"repo": repo, "tag": tag, "asset": asset, "sha256": sha256(path), "backup": f"{name}-{tag}-{asset}"}
     return entry, path.rename(Path(folder) / entry["backup"])
 
@@ -234,7 +237,28 @@ def scan_finds_planted_problems(tool_files, rules_zip):
         return r.returncode == 1 and "AWS" in r.stdout and "shell" in r.stdout.lower()
 
 
-def test(tool_files, rules_zip, tool_tags=None):
+def verify_uploaded_archives(uploads: list[Path], tool_tags: dict[str, str]) -> None:
+    """Checks that every uploaded .zip or .tar.gz tool archive contains the expected executable name."""
+    import tarfile
+
+    for f in uploads:
+        tool_name = next((n for n, tag in tool_tags.items() if f.name.startswith(f"{n}-{tag}-")), None)
+        if not tool_name:
+            continue
+        wanted = {tool_name, f"{tool_name}.exe"}
+        if f.suffix == ".zip":
+            with zipfile.ZipFile(f) as z:
+                found = any(Path(n).name in wanted for n in z.namelist())
+        elif f.name.endswith(".tar.gz"):
+            with tarfile.open(f, "r:gz") as tf:
+                found = any(m.isfile() and Path(m.name).name in wanted for m in tf.getmembers())
+        else:
+            continue
+        if not found:
+            sys.exit(f"archive {f.name} is missing expected binary {sorted(wanted)}")
+
+
+def test(tool_files, rules_zip, tool_tags=None, uploads=None):
     ensure_node_modules()
     run(sys.executable, "-I", str(REPO / "hooks" / "test_hooks.py"))
     with tempfile.TemporaryDirectory() as home:
@@ -251,6 +275,7 @@ def test(tool_files, rules_zip, tool_tags=None):
     for command, package in SERVERS.items():
         if not answers_initialize(command, package):
             sys.exit(f"{command} did not answer an LSP initialize request")
+    verify_uploaded_archives(uploads or [], tool_tags or {})
     verify_native_tools(tool_files, tool_tags or {})
     if not scan_finds_planted_problems(tool_files, rules_zip):
         sys.exit("security-scan missed the planted AWS key or shell=True call")
@@ -309,8 +334,12 @@ def main():
         pin = current.get("opengrep_rules")
         rules, rules_zip = fetch_rules(pin["commit"] if args.keep and pin else None, d, pin)
         try:
-            test(host_files, rules_zip, tool_tags)
-        except (subprocess.CalledProcessError, SystemExit, subprocess.TimeoutExpired) as e:
+            test(host_files, rules_zip, tool_tags, uploads=uploads)
+        except Exception as e:
+            run("git", "checkout", "--", "package.json", "package-lock.json", cwd=REPO)
+            ensure_node_modules()
+            sys.exit(f"tests failed ({e}); the old pins are restored and nothing was published")
+        except SystemExit as e:
             run("git", "checkout", "--", "package.json", "package-lock.json", cwd=REPO)
             ensure_node_modules()
             sys.exit(f"tests failed ({e}); the old pins are restored and nothing was published")

@@ -284,3 +284,18 @@ def test_memory_edge_cases() -> None:
         assert len(cres["merged"]) == 1 and {cres["merged"][0]["kept"], cres["merged"][0]["removed"]} == {cid1, cid2}, cres
         remaining_ids = {it["id"] for it in mem_store.load_entries(cstore)}
         assert cid3 in remaining_ids and len(remaining_ids) == 2, remaining_ids
+
+        # safe_extract_zip blocks ZipSlip traversal entries
+        import zipfile
+        from agentic.installer import deps as inst_deps
+
+        bad_zip = tmp / "evil.zip"
+        with zipfile.ZipFile(bad_zip, "w") as z:
+            z.writestr("../escape.txt", "nope")
+        dest_dir = tmp / "extract_dest"
+        dest_dir.mkdir()
+        try:
+            inst_deps.safe_extract_zip(bad_zip, dest_dir)
+            raise AssertionError("safe_extract_zip allowed ZipSlip")
+        except SystemExit:
+            assert not (tmp / "escape.txt").exists()

@@ -55,7 +55,7 @@ def _record_block(key: str) -> None:
 
 def _has_dirty_source_files(root: Path) -> bool:
     r = subprocess.run(
-        ["git", "-C", str(root), "-c", "core.quotepath=false", "status", "--porcelain"],
+        ["git", "-C", str(root), "-c", "core.quotepath=false", "status", "--porcelain", "-uall"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -121,12 +121,12 @@ def _detect_stack_verify_cmd(root: Path) -> tuple[list[str], int] | None:
     ):
         if (root / manifest).is_file() and shutil.which(bin_name):
             return (cmd, 45)
-    tests_dir, pwsh_bin = root / "tests", shutil.which("pwsh")
-    if tests_dir.is_dir() and pwsh_bin:
+    tests_dir, ps_bin = root / "tests", (shutil.which("pwsh") or shutil.which("powershell"))
+    if tests_dir.is_dir() and ps_bin:
         core_ps = tests_dir / "core.tests.ps1"
         ps_target = core_ps if core_ps.is_file() else next(iter(sorted(tests_dir.glob("*.tests.ps1"))), None)
         if ps_target is not None:
-            return ([pwsh_bin, "-NoProfile", "-File", str(ps_target)], 45)
+            return ([ps_bin, "-NoProfile", "-File", str(ps_target)], 45)
     return None
 
 

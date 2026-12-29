@@ -4,7 +4,7 @@
 
 Trivy reports vulnerable dependencies (from lockfiles), secrets and misconfigurations; Opengrep reports risky code
 patterns, by default only its ERROR-level rules (--all adds WARNING, which is mostly audit-level noise). node_modules
-is skipped. Exits 1 when anything is found and 2 when a scanner fails, so it also works in scripts.
+and __pycache__ are skipped. Exits 1 when anything is found and 2 when a scanner fails, so it also works in scripts.
 """
 import argparse
 import os
@@ -74,7 +74,10 @@ def main():
         sys.exit(2)
 
     print("== Trivy: dependencies, secrets, misconfigurations", flush=True)
-    trivy_base = ["trivy", "fs", "--quiet", "--scanners", "vuln,secret,misconfig", "--skip-dirs", "node_modules", "--exit-code", "1"]
+    trivy_base = [
+        "trivy", "fs", "--quiet", "--scanners", "vuln,secret,misconfig",
+        "--skip-dirs", "**/node_modules", "--skip-dirs", "**/__pycache__", "--exit-code", "1",
+    ]
     t_proc = subprocess.run([*trivy_base, args.path], capture_output=True, text=True, encoding="utf-8", errors="replace")
     t_err = (t_proc.stderr or "")
     t_out = (t_proc.stdout or "")
@@ -90,7 +93,7 @@ def main():
     trivy = t_proc.returncode
     print("\n== Opengrep: code patterns", flush=True)
     severity = ["--severity=ERROR", "--severity=WARNING"] if args.all else ["--severity=ERROR"]
-    opengrep = subprocess.run(["opengrep", "scan", "--quiet", "--text", "--error", "--exclude=node_modules", *severity,
+    opengrep = subprocess.run(["opengrep", "scan", "--quiet", "--text", "--error", "--exclude=node_modules", "--exclude=__pycache__", *severity,
                                *configs, args.path]).returncode
     if opengrep == 0:
         print("No Opengrep findings.")

@@ -39,6 +39,28 @@ def bin_path(package: str, command: str) -> Path:
     return pkg / (entry if isinstance(entry, str) else entry[command])
 
 
+def safe_extract_zip(zip_path: Path, dest: Path) -> None:
+    """Extracts zip entries strictly inside `dest`, rejecting absolute paths, `..`, and symlinks."""
+    root = dest.resolve()
+    with zipfile.ZipFile(zip_path) as z:
+        for info in z.infolist():
+            name = info.filename.replace("\\", "/")
+            if not name or name.startswith("/") or ".." in Path(name).parts:
+                sys.exit(f"refusing unsafe zip entry {info.filename!r} in {zip_path.name}")
+            # Reject POSIX symlinks encoded in external_attr.
+            if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                sys.exit(f"refusing symlink zip entry {info.filename!r} in {zip_path.name}")
+            target = (root / name).resolve()
+            if target != root and root not in target.parents:
+                sys.exit(f"refusing ZipSlip entry {info.filename!r} in {zip_path.name}")
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(info, "r") as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+
+
 def ensure_node_modules() -> None:
     """Ensures non-deprecated pinned npm packages are installed in node_modules/."""
     lock_file = REPO / "package-lock.json"
@@ -63,8 +85,7 @@ def ensure_node_modules() -> None:
         print("npm ci failed; using the backup copy from the deps release")
         shutil.rmtree(REPO / "node_modules", ignore_errors=True)
         with tempfile.TemporaryDirectory() as d:
-            with zipfile.ZipFile(fetch_backup(backup["asset"], backup["sha256"], d)) as z:
-                z.extractall(REPO)
+            safe_extract_zip(fetch_backup(backup["asset"], backup["sha256"], d), REPO)
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(lock, encoding="utf-8")
 

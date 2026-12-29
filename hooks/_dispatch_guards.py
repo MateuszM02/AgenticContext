@@ -52,7 +52,7 @@ _CONSUMER_EMAIL_RE = re.compile(
     re.I,
 )
 _PHONE_CTX_RE = re.compile(
-    r"(?i)\b(?:phone|tel|mobile|cell|whatsapp)\s*[:=]\s*[\"']?(\+?\d[\d\s().-]{7,}\d)",
+    r"(?i)\b(?:phone|tel|mobile|cell|whatsapp)[\"']?\s*[:=]\s*[\"']?(\+?\d[\d\s().-]{7,}\d)",
 )
 _IBAN_RE = re.compile(r"\b([A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30})\b")
 _PESEL_CTX_RE = re.compile(r"(?i)\bpesel\b[^\n\d]{0,16}(\d{11})\b")
@@ -64,12 +64,13 @@ _DB_URL_CREDS_RE = re.compile(
     r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp|mssql)://[^:\s/'\"`<>]+:([^@\s/'\"`<>]{3,})@"
 )
 _INLINE_CRED_RE = re.compile(
-    r"(?im)\b[A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|DATABASE_URL|WEBHOOK_URL)\b\s*[:=]\s*([\"']?)([^\s\"'`,;)}#]{6,})\1"
+    r"(?im)\b[A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|DATABASE_URL|WEBHOOK_URL)[\"']?\s*[:=]\s*([\"']?)([^\s\"'`,;)}#]{6,})\1"
 )
 _PLACEHOLDER_VAL_RE = re.compile(
-    r"(?i)^(?:<|\{|\$|your[_-]|changeme|example|dummy|sample|placeholder|redacted|none|null|true|false|process\.env|os\.environ|env\.|args\.)"
+    r"(?i)^(?:<|\{|\$|your[_-]|changeme|example|dummy|sample|placeholder|redacted|none|null|true|false|process\.env|os\.environ|os\.getenv|getenv|secrets\.|cfg\.get|config\.get|environ\.get|env\.|args\.)"
 )
 _CODE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*(?:\([^)]*\))?$")
+_CD_SEG_RE = re.compile(r'^\s*cd\s+(?:"([^"]+)"|\'([^\']+)\'|([^\s;&|]+))\s*$')
 
 
 def _local_guards_path() -> Path:
@@ -256,11 +257,7 @@ def _valid_private_ip(ip: str) -> bool:
         nums = [int(p) for p in parts]
     except ValueError:
         return False
-    if any(n < 0 or n > 255 for n in nums):
-        return False
-    if ip in ("127.0.0.1", "0.0.0.0"):
-        return False
-    return (nums[0], nums[1], nums[2]) not in ((192, 0, 2), (198, 51, 100), (203, 0, 113))
+    return all(0 <= n <= 255 for n in nums) and ip not in ("127.0.0.1", "0.0.0.0")
 
 
 def _os_usernames() -> list[str]:
@@ -400,9 +397,16 @@ def check_live_personal_data(tool: str, ti: dict, cwd: str) -> str | None:
         return None
     cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
     shared_re = _shared_memory_sub_re()
+    cur_dir = cwd or ""
     for seg in re.split(r"(?:&&|\|\||[;|\n])+", cmd):
-        if _LIVE_DATA_CMD_RE.search(seg) and _LIVE_DATA_PATH_RE.search(seg):
-            # Allow mutations targeting the shared agentic-memory store explicitly.
-            if _LIVE_DATA_PATH_RE.search(shared_re.sub("", seg)):
+        m_cd = _CD_SEG_RE.match(seg)
+        if m_cd:
+            raw_cd = m_cd.group(1) or m_cd.group(2) or m_cd.group(3)
+            cur_dir = raw_cd if (raw_cd.startswith(("~", "/", "$", "%")) or ":" in raw_cd[:3]) else f"{cur_dir}/{raw_cd}"
+            continue
+        if _LIVE_DATA_CMD_RE.search(seg):
+            if _LIVE_DATA_PATH_RE.search(seg) and _LIVE_DATA_PATH_RE.search(shared_re.sub("", seg)):
+                return "modifying live backup321 personal data dir via shell is blocked; set AGENTIC_ALLOW_LIVE_DATA=1 if intended."
+            if cur_dir and _LIVE_DATA_PATH_RE.search(cur_dir) and _LIVE_DATA_PATH_RE.search(shared_re.sub("", cur_dir)):
                 return "modifying live backup321 personal data dir via shell is blocked; set AGENTIC_ALLOW_LIVE_DATA=1 if intended."
     return None

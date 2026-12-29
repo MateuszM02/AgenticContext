@@ -16,10 +16,11 @@ if str(HOOKS_DIR) not in sys.path:
     sys.path.insert(0, str(HOOKS_DIR))
 from _hook_io import git_run as _git_run_io, read_stdin_json  # noqa: E402
 
-_COMMIT_RE = re.compile(r"\bgit\b(?:\s+-[cC]\s+\S+)*\s+commit\b")
-_ADD_RE = re.compile(r"\bgit\b(?:\s+-[cC]\s+\S+)*\s+add\b")
+_GIT_GLOBAL_OPTS = r"(?:\s+(?:--no-pager|--bare|-[cC]\s+(?:\"[^\"]+\"|'[^']+'|\S+)))*"
+_COMMIT_RE = re.compile(rf"\bgit\b{_GIT_GLOBAL_OPTS}\s+commit\b")
+_ADD_RE = re.compile(rf"\bgit\b{_GIT_GLOBAL_OPTS}\s+add\b")
 _CD_RE = re.compile(r'^\s*cd\s+(?:"([^"]+)"|\'([^\']+)\'|([^\s;&|]+))\s*$')
-_GIT_C_RE = re.compile(r'\bgit\b\s+-C\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
+_GIT_C_RE = re.compile(r'\bgit\b(?:\s+--no-pager|\s+-c\s+(?:"[^"]+"|\'[^\']+\'|\S+))*\s+-C\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
 _RULE_RE = re.compile(
     r"(?i)every\s+commit.*bumps?\s+(?:its\s+)?(?:__)?version|bump\s+(?:its\s+|the\s+)?(?:__)?version.*every\s+commit"
 )
@@ -256,7 +257,8 @@ def _check_shell_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozen
     targets = sorted(f for f in staged if Path(f).suffix.lower() in (".sh", ".bash", ".zsh", ".ps1") or f.startswith("completions/"))
     if not targets:
         return None
-    bash_bin, zsh_bin, sc_bin, pwsh_bin = shutil.which("bash"), shutil.which("zsh"), shutil.which("shellcheck"), shutil.which("pwsh")
+    bash_bin, zsh_bin, sc_bin = shutil.which("bash"), shutil.which("zsh"), shutil.which("shellcheck")
+    pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
     for rel in targets:
         raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
         if raw is None:
@@ -314,7 +316,7 @@ def _check_extra_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozen
 
 
 def _dirty_files(root: Path) -> set[str]:
-    r = _git(root, "-c", "core.quotepath=false", "status", "--porcelain")
+    r = _git(root, "-c", "core.quotepath=false", "status", "--porcelain", "-uall")
     if r.returncode != 0:
         return set()
     dirty: set[str] = set()
@@ -359,7 +361,10 @@ def _check_staged_privacy(root: Path, staged: set[str], prefer_wt: set[str]) -> 
         try:
             if _git(root, "check-ignore", "-q", "--", rel).returncode == 0:
                 continue
-            hit = check_privacy_text(fp.read_text(encoding="utf-8", errors="replace")[:65536], cfg)
+            raw_bytes = fp.read_bytes()[:524288]
+            if b"\x00" in raw_bytes:
+                continue
+            hit = check_privacy_text(raw_bytes.decode("utf-8", errors="replace"), cfg)
             if hit:
                 return f"privacy ({rel}): {hit}"
         except OSError:
