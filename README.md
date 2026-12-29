@@ -28,6 +28,7 @@ $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install 
 | `agentic-context doctor [--fix] [--json]` | Check rules, JSON/TOML configs, hooks, memory, and lockfile; `--fix` repairs safe drift |
 | `agentic-context budget [--bench] [--json]` | Measure startup token footprint and hook latency across all 5 agents |
 | `agentic-context usage [--refresh] [--json]` | Show cached subscription quota remaining (`agy`, `claude`, `codex`, `cursor`) |
+| `agentic-context harden-repo [REPO\|--all] [--dry-run] [--json]` | Protect default branch, lock Actions token to `read`, disable auto-merge, and enable secret scanning on public repos |
 | `agentic-context tools [list\|enable\|disable]` | Inspect or toggle optional plugins (`cbm`, `fast-anything`, `egm`) and MCPs (`chrome-devtools`, `mcpls`, `context7`) |
 | `agentic-context update [--dry-run] [--force]` | Pull updates, re-run `install.py`, and print delta notes from `CHANGELOG.md` |
 | `agentic-context memory recall "<query>"` | Query the shared Markdown memory store (`write`, `update`, `sync`, `consolidate`) |
@@ -114,7 +115,7 @@ Rules, skills, and MCP configs compile via `rulesync` to each runtime's native f
 Verify after any change (or run `agentic-doctor`):
 
 ```bash
-python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 -I scripts/test_usage.py && python3 -I scripts/test_modular.py && python3 -I scripts/test_ecosystem.py && python3 -I scripts/test_ai_text.py && python3 -I scripts/verify_parity.py && python3 -I scripts/verify_improvements.py && python3 -I scripts/verify_7_9.py && python3 -I scripts/verify_10_15.py
+python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 -I scripts/test_usage.py && python3 -I scripts/test_harden_repo.py && python3 -I scripts/test_modular.py && python3 -I scripts/test_ecosystem.py && python3 -I scripts/test_ai_text.py && python3 -I scripts/verify_parity.py && python3 -I scripts/verify_improvements.py && python3 -I scripts/verify_7_9.py && python3 -I scripts/verify_10_15.py
 ```
 
 <details>

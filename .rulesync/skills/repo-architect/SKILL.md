@@ -23,6 +23,7 @@ python3 scripts/audit_layout.py <repo_path> [--json]
 - **Mechanical checks before reasoning:** Always run `scripts/audit_layout.py` before proposing structural changes.
 - **Keep repos lean:** Modular folders, one logical change per commit, offline deterministic tests, zero speculative abstractions.
 - **Cross-OS first:** Parallel `.sh` and `.ps1` installers/uninstallers, README starting with a one-command install, and a documented verify command in `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`.
+- **GitHub defaults:** Immediately after `gh repo create`, run `agentic-context harden-repo` to protect the default branch, lock Actions tokens to `read`, disable auto-merge, and enable secret scanning/push protection on public repos.
 - **Delegate cleanly:** Pair with `egm` (spec critique), `repro-fixture-engineer` (tests first), `repo-optimizer` (time/tokens/security), `cross-os-auditor` (installer & PS 5.1/7 parity), and `adversarial-verifier` (final gate).
 
 ## Reference Index

@@ -16,6 +16,7 @@ from agentic.cli_commands import (  # noqa: E402
     _run_install_py,
     cmd_budget,
     cmd_completion,
+    cmd_harden_repo,
     cmd_status,
     cmd_tools,
     cmd_update as _cmd_update_impl,
@@ -38,6 +39,7 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   doctor [--fix] [--json]        run diagnostics (with --fix to auto-repair safe drift)
   budget [--bench] [--json]      measure startup token footprint and hook latency across 5 agents
   usage [--refresh] [--json]     show cached subscription quota remaining (agy/claude/codex/cursor)
+  harden-repo [REPO|--all]       protect default branch, lock Actions token, and enable secret scanning
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
   memory <args...>               manage shared memory store (delegates to agent-memory)
   scan [PATH] [--all]            run offline Trivy + Opengrep scan (delegates to security-scan)
@@ -68,13 +70,14 @@ _PASS_THROUGH = {
 }
 _HELP_TOPICS = {
     "memory", "scan", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
-    "version", "update", "status", "budget", "usage", "tools", "completion",
+    "version", "update", "status", "budget", "usage", "harden-repo", "tools", "completion",
 }
 _CMD_HANDLERS = {
     "version": cmd_version,
     "status": cmd_status,
     "budget": cmd_budget,
     "usage": cmd_usage,
+    "harden-repo": cmd_harden_repo,
     "tools": cmd_tools,
     "completion": cmd_completion,
 }
@@ -127,6 +130,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_us.add_argument("--provider", choices=("all", "agy", "claude", "codex", "cursor"), default="all")
     p_us.add_argument("--refresh", action="store_true", help="synchronously refresh Antigravity quota via `agy usage --json`")
     p_us.add_argument("--json", action="store_true")
+
+    p_hr = sub.add_parser("harden-repo")
+    p_hr.add_argument("repo", nargs="?", help="GitHub repository in OWNER/REPO format (defaults to current origin)")
+    p_hr.add_argument("--all", action="store_true", help="harden all non-archived repositories you own")
+    p_hr.add_argument("--visibility", choices=("all", "public", "private"), default="all", help="filter for --all")
+    p_hr.add_argument("--dry-run", action="store_true", help="preview changes without modifying GitHub settings")
+    p_hr.add_argument("--json", action="store_true")
 
     p_tl = sub.add_parser("tools")
     p_tl.add_argument("action", nargs="?", choices=("list", "enable", "disable"), default="list")

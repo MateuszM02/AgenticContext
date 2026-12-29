@@ -10,6 +10,7 @@ _agentic_context_comp() {
     'doctor:run diagnostics (with --fix auto-repair)'
     'budget:measure startup token footprint and hook latency'
     'usage:show subscription quota remaining (agy/claude/codex/cursor)'
+    'harden-repo:protect default branch, lock Actions token, and enable secret scanning'
     'tools:list/enable/disable optional plugins and MCP servers'
     'memory:manage shared memory store (agent-memory)'
     'scan:run offline Trivy + Opengrep security scan'
@@ -159,6 +160,14 @@ _agentic_context_comp() {
       fi
       flags=('--provider:target provider' '--refresh:sync refresh agy quota' '--json:emit JSON report' '-h:show help' '--help:show help')
       _describe -t flags 'usage flag' flags
+      ;;
+    harden-repo)
+      if [[ "$prev" == "--visibility" ]]; then
+        local -a vis=('all' 'public' 'private')
+        _describe -t visibility 'visibility' vis; return
+      fi
+      flags=('--all:harden all owned repos' '--visibility:filter for --all' '--dry-run:preview without modifying GitHub' '--json:emit JSON report' '-h:show help' '--help:show help')
+      _describe -t flags 'harden-repo flag' flags
       ;;
     tools)
       if (( CURRENT == 3 )); then

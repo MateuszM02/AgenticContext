@@ -392,6 +392,41 @@ def cmd_usage(args: argparse.Namespace, home: Path | None = None) -> int:
     return 0
 
 
+def cmd_harden_repo(args: argparse.Namespace) -> int:
+    from agentic.repo_harden import detect_current_repo, harden_repo, list_owned_repos
+
+    if args.all:
+        try:
+            targets = list_owned_repos(visibility=args.visibility)
+        except RuntimeError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+    elif args.repo:
+        targets = [args.repo]
+    else:
+        cur = detect_current_repo(Path.cwd())
+        if not cur:
+            print("Error: could not detect GitHub repo from current directory; pass OWNER/REPO or --all", file=sys.stderr)
+            return 1
+        targets = [cur]
+
+    results = [harden_repo(r, dry_run=args.dry_run) for r in targets]
+    if args.json:
+        print(json.dumps(results, indent=2))
+    else:
+        for res in results:
+            extra = f" | collabs: {', '.join(res['extra_collaborators'])}" if res.get("extra_collaborators") else ""
+            if res["status"] in ("skipped (archived)", "skipped (empty)", "error"):
+                detail = f" ({res.get('error', '')})" if res.get("error") else ""
+                print(f"{res['repo']}: {res['status']}{detail}")
+            else:
+                print(
+                    f"{res['repo']} ({res.get('branch', 'main')}): [{res['status']}] "
+                    f"protection={res['protection']} actions={res['actions']} settings={res['repo_settings']}{extra}"
+                )
+    return 1 if any(r["status"] in ("error", "partial") for r in results) else 0
+
+
 def cmd_completion(args: argparse.Namespace, repo: Path = REPO) -> int:
     from agentic.installer.cli_meta import COMPLETION_FILES
 

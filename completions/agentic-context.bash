@@ -51,7 +51,7 @@ _agentic_context_complete() {
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
-  local cmds="help version update status doctor budget usage tools memory scan sync-prefs build-plugin install uninstall completion"
+  local cmds="help version update status doctor budget usage harden-repo tools memory scan sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
     _ac_comp_words "$cmds -h --help --version" "$cur"
@@ -70,6 +70,9 @@ _agentic_context_complete() {
       ;;
     usage)
       if [ "$prev" = "--provider" ]; then _ac_comp_words "all agy claude codex cursor" "$cur"; else _ac_comp_words "--provider --refresh --json -h --help" "$cur"; fi
+      ;;
+    harden-repo)
+      if [ "$prev" = "--visibility" ]; then _ac_comp_words "all public private" "$cur"; else _ac_comp_words "--all --visibility --dry-run --json -h --help" "$cur"; fi
       ;;
     tools)
       if [ "$COMP_CWORD" -eq 2 ]; then

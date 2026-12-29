@@ -14,6 +14,7 @@
 4. **One-Command Install & Agent Rules:**
    - Put the one-command install at the very top of `README.md`.
    - Keep `AGENTS.md` (or `CLAUDE.md`/`GEMINI.md`) concise with the exact offline verify command, version-bump rule (if applicable), and protected files.
-5. **Verification Gate:**
+5. **Verification & GitHub Hardening Gate:**
    - Add offline deterministic regression tests (`tests/`) with zero network or paid LLM calls.
    - Run `scripts/audit_layout.py .`, the project test command, `security-scan .`, and `cross-os-auditor` (if installers exist) plus `adversarial-verifier`.
+   - After creating the GitHub remote (`gh repo create`), run `agentic-context harden-repo` so default-branch protection, `read`-only Actions permissions, `auto_merge: false`, and public secret scanning/push protection are applied immediately.
