@@ -129,6 +129,11 @@ def _assert_installed_outputs(home: Path) -> None:
         home / ".codex" / "agents" / "root-cause-debugger.toml",
         home / ".copilot" / "agents" / "root-cause-debugger.agent.md",
         home / ".cursor" / "agents" / "root-cause-debugger.md",
+        home / ".claude" / "agents" / "plan-critic.md",
+        home / ".gemini" / "config" / "agents" / "plan-critic.md",
+        home / ".codex" / "agents" / "plan-critic.toml",
+        home / ".copilot" / "agents" / "plan-critic.agent.md",
+        home / ".cursor" / "agents" / "plan-critic.md",
     )
     for p in expected_files:
         assert p.is_file(), f"missing generated file: {p}"

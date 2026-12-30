@@ -25,6 +25,7 @@ Lightweight delivery loop for non-trivial features and multi-file changes (no ma
      4. **Tests**: must-have tests, coverage areas, deferred items with reasons, test command (never left empty).
      5. **Decisions**: key choice + brief rationale (write an ADR if architectural).
    - Pause for explicit confirmation whenever work is large, ambiguous, or touches contracts/security. Silence is not approval.
+   - Run `plan-critic` (read-only) before implementing high-risk plans to catch frozen-test conflicts, unverified CLI/CI assumptions, precedence bugs, and cross-OS traps.
    - Optional: create a temporary `.agentic-scope.json` (`{"allowed_paths": [...], "mode": "ask"}`) to keep edits strictly inside agreed paths.
 
 3. **Vertical Implement**
