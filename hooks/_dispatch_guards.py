@@ -421,30 +421,28 @@ def _strip_dot_slash(path_s: str) -> str:
 
 def _match_scope_glob(rel: str, pat: str) -> bool:
     rel_n, pat_n = _strip_dot_slash(rel), _strip_dot_slash(pat)
+    if os.name == "nt":
+        rel_n, pat_n = rel_n.lower(), pat_n.lower()
     if not pat_n:
         return False
     if pat_n.endswith("/"):
         return rel_n.startswith(pat_n)
-    out = ["^"]
-    i, n = 0, len(pat_n)
-    while i < n:
-        if pat_n[i : i + 3] == "**/":
-            out.append("(?:.*/)?")
-            i += 3
-        elif pat_n[i : i + 2] == "**":
-            out.append(".*")
-            i += 2
-        elif pat_n[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif pat_n[i] == "?":
-            out.append("[^/]")
-            i += 1
+    if pat_n.startswith("/") != rel_n.startswith("/"):
+        return False
+    p_segs = [s for s in pat_n.split("/") if s]
+    r_segs = [s for s in rel_n.split("/") if s]
+    dp = [False] * (len(r_segs) + 1)
+    dp[0] = True
+    for ps in p_segs:
+        if ps == "**":
+            for j in range(1, len(r_segs) + 1):
+                dp[j] = dp[j] or dp[j - 1]
         else:
-            out.append(re.escape(pat_n[i]))
-            i += 1
-    out.append("$")
-    return bool(re.match("".join(out), rel_n, re.I if os.name == "nt" else 0))
+            nxt = [False] * (len(r_segs) + 1)
+            for j in range(1, len(r_segs) + 1):
+                nxt[j] = dp[j - 1] and fnmatch.fnmatchcase(r_segs[j - 1], ps)
+            dp = nxt
+    return dp[len(r_segs)]
 
 
 def _resolve_scope_file(git_root: Path | None) -> Path | None:
@@ -483,18 +481,25 @@ def check_scope_lock(ti: dict, cwd: str) -> tuple[str, str] | None:
             return (mode, f"editing active scope lock {scope_path.name} requires confirmation (or set AGENTIC_ALLOW_OUT_OF_SCOPE=1).")
     except OSError:
         target_res = target
-    allowed = [p for p in (cfg.get("allowed_paths") or []) if isinstance(p, str) and p.strip()]
+    raw_allowed = cfg.get("allowed_paths")
+    if raw_allowed is not None and not isinstance(raw_allowed, list):
+        return (mode, f"invalid allowed_paths in {scope_path.name}; expected list.")
+    allowed = [p for p in (raw_allowed or []) if isinstance(p, str) and p.strip()]
     if not allowed:
         return None
     scope_root = git_root or scope_path.parent
     try:
         rel = target_res.relative_to(scope_root.resolve()).as_posix()
+        in_root = True
     except (OSError, ValueError):
         rel = target_res.as_posix()
+        in_root = False
     target_posix = target_res.as_posix()
     for pat in allowed:
         pat_n = pat.replace("\\", "/")
         is_abs = pat_n.startswith("/") or (len(pat_n) >= 3 and pat_n[1:3] == ":/")
+        if not is_abs and not in_root:
+            continue
         if _match_scope_glob(target_posix if is_abs else rel, pat_n):
             return None
     return (mode, f"{rel} is outside {scope_path.name} allowed_paths (update scope or set AGENTIC_ALLOW_OUT_OF_SCOPE=1).")

@@ -457,11 +457,34 @@ def test_scope_lock() -> None:
         r_self_deny = write_claude(scope_file)
         assert (r_self_deny.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny", r_self_deny
 
-        # 5. AGENTIC_SCOPE_FILE override works outside a git repo
+        # 5. AGENTIC_SCOPE_FILE override works outside a git repo and rejects relative globs outside scope_root
         ext_dir = tmp / "nongit"
         ext_dir.mkdir()
         ext_scope = ext_dir / "custom-scope.json"
-        ext_scope.write_text(json.dumps({"allowed_paths": ["keep.txt"], "mode": "deny"}), encoding="utf-8")
+        other_dir = tmp / "outside"
+        other_dir.mkdir()
+        abs_ok = (other_dir / "allowed_abs.py").resolve().as_posix()
+        ext_scope.write_text(json.dumps({"allowed_paths": ["**/*.py", "keep.txt", abs_ok], "mode": "deny"}), encoding="utf-8")
         assert write_agy(ext_dir / "keep.txt", {"AGENTIC_SCOPE_FILE": str(ext_scope)}).get("decision") == "allow"
-        r_ext_deny = write_agy(ext_dir / "drop.txt", {"AGENTIC_SCOPE_FILE": str(ext_scope)})
+        assert write_agy(other_dir / "allowed_abs.py", {"AGENTIC_SCOPE_FILE": str(ext_scope)}).get("decision") == "allow"
+        r_ext_deny = write_agy(other_dir / "evil.py", {"AGENTIC_SCOPE_FILE": str(ext_scope)})
         assert r_ext_deny.get("decision") == "deny" and "scope-lock:" in r_ext_deny.get("reason", ""), r_ext_deny
+
+        # 6. String allowed_paths rejected (not iterated per char); dot-prefixed files; Windows dir prefix; ReDoS safety
+        import time as _time
+        import unittest.mock as _mock
+        import _dispatch_guards as _dg
+
+        scope_file.write_text(json.dumps({"allowed_paths": "src/", "mode": "deny"}), encoding="utf-8")
+        r_str = write_agy(repo / "s")
+        assert r_str.get("decision") == "deny" and "invalid allowed_paths" in r_str.get("reason", ""), r_str
+
+        assert _dg._match_scope_glob(".env.sample", "**/.env*") is True
+        assert _dg._match_scope_glob("sub/.env.sample", "**/.env*") is True
+        assert _dg._match_scope_glob("notes.txt", "**/.env*") is False
+        with _mock.patch.object(_dg.os, "name", "nt"):
+            assert _dg._match_scope_glob("docs/guide.md", "Docs/") is True
+            assert _dg._match_scope_glob("docs2/guide.md", "Docs/") is False
+        t0 = _time.monotonic()
+        assert _dg._match_scope_glob("a/" * 25 + "b", "**/" * 15 + "c") is False
+        assert (_time.monotonic() - t0) < 0.2, "scope glob backtracking regression"
