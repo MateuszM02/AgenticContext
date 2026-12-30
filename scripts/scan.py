@@ -13,14 +13,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-def _safe_home():
-    try:
-        return Path.home()
-    except RuntimeError:
-        return None
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+from agentic.common import safe_home  # noqa: E402
 
-
-_HOME = _safe_home()
+_HOME = safe_home()
 NEW_RULES = (_HOME / ".cache" / "agentic-context" / "opengrep-rules") if _HOME else None
 LEGACY_RULES = (_HOME / ".cache" / "claude-global" / "opengrep-rules") if _HOME else None
 RULES = Path(os.environ["OPENGREP_RULES_DIR"]) if os.environ.get("OPENGREP_RULES_DIR") else (

@@ -1,17 +1,25 @@
-"""Subcommand implementations for scripts/agentic_cli.py."""
+"""Subcommand implementations for scripts/agentic_cli.py (facade re-exporting cli_update and cli_env)."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable
 
 from agentic import REPO
+from agentic.cli_env import _env_edit_interactive, _env_list_rows, _env_reload_hint, cmd_env
+from agentic.cli_update import (
+    _fetch_repo_state,
+    _git_run,
+    _handle_up_to_date,
+    _print_update_notes,
+    _resolve_upstream,
+    _run_install_py,
+    cmd_update,
+)
 from agentic.common import MANIFEST_REL, read_json
 
 UNINSTALL_HELP = (
@@ -33,21 +41,30 @@ _WIN_UNINSTALL_FLAGS = {
     "--keep-system-deps": "-KeepSystemDeps",
 }
 
-
-def _git_run(repo: Path, *args: str, timeout: int = 60) -> tuple[bool, str]:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_ASKPASS": "echo"}
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(repo), *args],
-            capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return False, str(exc)
-    return proc.returncode == 0, ((proc.stdout or "") + (proc.stderr or "")).strip()
-
-
-def _run_install_py(repo: Path, extra_args: list[str] | None = None) -> int:
-    return subprocess.run([sys.executable, "-I", str(repo / "install.py"), *(extra_args or [])], cwd=repo).returncode
+__all__ = [
+    "UNINSTALL_HELP",
+    "_env_edit_interactive",
+    "_env_list_rows",
+    "_env_reload_hint",
+    "_fetch_repo_state",
+    "_git_run",
+    "_handle_up_to_date",
+    "_print_update_notes",
+    "_resolve_upstream",
+    "_run_install_py",
+    "cmd_budget",
+    "cmd_completion",
+    "cmd_env",
+    "cmd_harden_repo",
+    "cmd_impact",
+    "cmd_lint_os",
+    "cmd_status",
+    "cmd_tools",
+    "cmd_update",
+    "cmd_usage",
+    "cmd_version",
+    "run_uninstall_subcmd",
+]
 
 
 def _fmt_sha(git_info: dict[str, str]) -> str:
@@ -85,147 +102,6 @@ def cmd_version(args: argparse.Namespace, repo: Path = REPO, home: Path | None =
     else:
         print("  Installed: manifest not recorded yet (run install.py)")
     print(f"  [MISMATCH] {mismatch}" if mismatch else "  Status:    up to date")
-    return 0
-
-
-def _resolve_upstream(repo: Path, read_git_head_info) -> tuple[str, str]:
-    ok_up, up_out = _git_run(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-    if ok_up and "/" in up_out:
-        remote, branch = up_out.split("/", 1)
-        return remote, branch
-    head_info = read_git_head_info(repo)
-    if head_info["branch"] and head_info["branch"] != "detached":
-        return "origin", head_info["branch"]
-    return "origin", "main"
-
-
-def _fetch_repo_state(repo: Path, remote: str, branch: str, emit: Callable[[str], None]) -> dict | None:
-    emit(f"update: checking {remote}/{branch} for updates...")
-    ok_ft, ft_err = _git_run(repo, "fetch", "--quiet", remote, branch)
-    if not ok_ft:
-        emit(f"ERROR: Could not fetch {remote}/{branch}: {ft_err}")
-        return None
-    _, head_sha = _git_run(repo, "rev-parse", "--short", "HEAD")
-    _, remote_sha = _git_run(repo, "rev-parse", "--short", "FETCH_HEAD")
-    ok_cnt, cnt_out = _git_run(repo, "rev-list", "--left-right", "--count", "HEAD...FETCH_HEAD")
-    m = re.match(r"^(\d+)\s+(\d+)$", cnt_out) if ok_cnt else None
-    ahead, behind = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
-    return {"head_sha": head_sha, "remote_sha": remote_sha, "ahead": ahead, "behind": behind}
-
-
-def _handle_up_to_date(
-    args: argparse.Namespace,
-    repo: Path,
-    resolved_home: Path,
-    remote: str,
-    branch: str,
-    old_ver: str,
-    state: dict,
-    dirty: bool,
-    install_flags: list[str],
-    emit: Callable[[str], None],
-    check_install_mismatch,
-    run_install: Callable[[Path, list[str] | None], int],
-) -> int:
-    head_sha, remote_sha, ahead = state["head_sha"], state["remote_sha"], state["ahead"]
-    if ahead > 0 and not args.force:
-        emit(f"No need to update — already on newest version (v{old_ver}, commit {head_sha}; {ahead} unpushed commit(s)).")
-        return 0
-    if args.force and (ahead > 0 or dirty):
-        if args.dry_run:
-            emit(f"dry-run: would reset {repo} to {remote}/{branch} ({remote_sha}) and re-run install.py.")
-            return 0
-        emit(f"update: resetting {repo} to {remote}/{branch} ({remote_sha}) (--force)...")
-        ok_rs, rs_err = _git_run(repo, "reset", "--hard", "FETCH_HEAD")
-        if not ok_rs:
-            emit(f"ERROR: git reset failed: {rs_err}")
-            return 1
-        return run_install(repo, [*install_flags, "--quiet-notes"])
-    if not args.force and not check_install_mismatch(repo=repo, home=resolved_home):
-        emit(f"No need to update — already on newest version (v{old_ver}, commit {head_sha}).")
-        return 0
-    if args.dry_run:
-        emit(f"dry-run: repo is at v{old_ver} ({head_sha}); would re-run install.py to refresh configs/launchers.")
-        return 0
-    emit(f"update: refreshing install at v{old_ver} ({head_sha})...")
-    return run_install(repo, install_flags)
-
-
-def _print_update_notes(repo: Path, old_ver: str, new_ver: str, head_sha: str, new_sha: str, emit, parse_release_notes) -> None:
-    notes = parse_release_notes(repo / "CHANGELOG.md", old_ver, new_ver)
-    if not notes and head_sha and new_sha and head_sha != new_sha:
-        _, log_txt = _git_run(repo, "log", "--format=%s (%h)", f"{head_sha}..HEAD")
-        notes = [ln.strip() for ln in log_txt.splitlines() if ln.strip()]
-    if notes:
-        emit("What's new:")
-        for item in notes:
-            emit(f"  - {item}")
-
-
-def cmd_update(
-    args: argparse.Namespace,
-    repo: Path = REPO,
-    home: Path | None = None,
-    emit: Callable[[str], None] = print,
-    run_install: Callable[[Path, list[str] | None], int] | None = None,
-) -> int:
-    from agentic.installer.cli_meta import check_install_mismatch, parse_release_notes, read_git_head_info, read_version
-
-    installer_fn = run_install or _run_install_py
-    resolved_home = (home or Path.home()).resolve()
-    if not (repo / ".git").exists() or not shutil.which("git"):
-        emit("ERROR: Repository has no .git folder or git is not installed; pull manually and run install.py.")
-        return 1
-    ok_dirty, dirty_out = _git_run(repo, "status", "--porcelain")
-    dirty = bool(dirty_out) if ok_dirty else False
-    if dirty and not args.force:
-        emit(f"ERROR: Local uncommitted changes found in {repo}. Commit or stash them first, or pass --force to reset.")
-        return 1
-
-    remote, branch = _resolve_upstream(repo, read_git_head_info)
-    state = _fetch_repo_state(repo, remote, branch, emit)
-    if state is None:
-        return 1
-    old_ver = read_version(repo)
-    install_flags = [
-        flag for flag, on in (
-            ("--antigravity-plugin", args.antigravity_plugin),
-            ("--with-git-hook", args.with_git_hook),
-            ("--defaults", getattr(args, "defaults", False)),
-        ) if on
-    ]
-    if state["behind"] == 0:
-        return _handle_up_to_date(
-            args, repo, resolved_home, remote, branch, old_ver, state, dirty,
-            install_flags, emit, check_install_mismatch, installer_fn,
-        )
-    if state["ahead"] > 0 and not args.force:
-        emit(f"ERROR: Local branch diverged from {remote}/{branch} ({state['ahead']} ahead, {state['behind']} behind). Resolve with git or pass --force.")
-        return 1
-
-    _, incoming = _git_run(repo, "log", "--format=  - %s (%h)", "HEAD..FETCH_HEAD")
-    if args.dry_run:
-        emit(f"dry-run: {state['behind']} update(s) available ({state['head_sha']} -> {state['remote_sha']}):")
-        if incoming:
-            emit(incoming)
-        emit("dry-run: would pull updates and run install.py (no files changed).")
-        return 0
-
-    emit(f"update: pulling {state['behind']} update(s) ({state['head_sha']} -> {state['remote_sha']})...")
-    pull_cmd = ("reset", "--hard", "FETCH_HEAD") if (args.force and (state["ahead"] > 0 or dirty)) else ("merge", "--ff-only", "FETCH_HEAD")
-    ok_pull, pull_err = _git_run(repo, *pull_cmd)
-    if not ok_pull:
-        emit(f"ERROR: Failed to apply git update: {pull_err}")
-        return 1
-
-    new_ver = read_version(repo)
-    _, new_sha = _git_run(repo, "rev-parse", "--short", "HEAD")
-    rc = installer_fn(repo, [*install_flags, "--quiet-notes"])
-    if rc != 0:
-        emit(f"ERROR: Pulled v{new_ver} ({new_sha}), but install.py exited {rc}.")
-        return rc
-    emit(f"Updated AgenticContext from v{old_ver} ({state['head_sha']}) to v{new_ver} ({new_sha}).")
-    _print_update_notes(repo, old_ver, new_ver, state["head_sha"], new_sha, emit, parse_release_notes)
     return 0
 
 
@@ -434,6 +310,7 @@ def cmd_harden_repo(args: argparse.Namespace) -> int:
 def cmd_lint_os(args: argparse.Namespace, repo: Path = REPO) -> int:
     from agentic.cross_os_lint import lint_paths
 
+    del repo
     targets = [Path(p) for p in (args.paths or [str(Path.cwd())])]
     findings = lint_paths(targets, root=Path.cwd())
     if args.json:
@@ -452,205 +329,6 @@ def cmd_impact(args: argparse.Namespace, repo: Path = REPO) -> int:
     report = analyze_impact(repo, list(args.paths))
     print(json.dumps(report, indent=2) if args.json else format_impact(report))
     return 0
-
-
-def _env_reload_hint(home: Path, print_fn: Callable[[str], None]) -> None:
-    if os.name == "nt":
-        print_fn("Saved to Windows User environment variables. Restart terminals and agents to pick up changes.")
-    else:
-        prof = ".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc"
-        print_fn(f"Saved. Run `source {home / prof}` and restart agents to pick up changes.")
-
-
-def _env_list_rows(home: Path, repo: Path, is_temp_home: bool) -> list[dict[str, object]]:
-    from agentic.installer.env_picker import MANAGED_ENV_SPECS, default_env_map, discover_local_env
-
-    existing = discover_local_env(home, repo, include_process_env=not is_temp_home)
-    defaults = default_env_map(home, repo, is_temp_home=is_temp_home)
-    rows: list[dict[str, object]] = []
-    for spec in MANAGED_ENV_SPECS:
-        k = spec["key"]
-        cur = existing.get(k) or ""
-        dflt = defaults[k]
-        effective = cur or dflt
-        rows.append({
-            "key": k,
-            "kind": spec["kind"],
-            "description": spec["description"],
-            "value": cur,
-            "default": dflt,
-            "configured": bool(cur),
-            "exists": Path(effective).expanduser().exists(),
-        })
-    return rows
-
-
-def _env_edit_interactive(
-    home: Path,
-    repo: Path,
-    target_var: str | None,
-    *,
-    is_temp_home: bool,
-    input_fn: Callable[[str], str],
-    print_fn: Callable[[str], None],
-    picker_fn,
-) -> int:
-    from agentic.installer.env_picker import (
-        ENV_SPEC_BY_KEY,
-        MANAGED_ENV_SPECS,
-        apply_env_vars,
-        default_env_value,
-        discover_local_env,
-        pick_path_in_explorer,
-        prompt_env_var,
-    )
-
-    use_picker = picker_fn or pick_path_in_explorer
-    existing = discover_local_env(home, repo, include_process_env=not is_temp_home)
-    if target_var:
-        if target_var not in ENV_SPEC_BY_KEY:
-            print_fn(f"Error: unknown env var '{target_var}'. Valid: {', '.join(ENV_SPEC_BY_KEY)}")
-            return 1
-        dflt = default_env_value(target_var, home, repo, resolved=existing, is_temp_home=is_temp_home)
-        new_val = prompt_env_var(
-            ENV_SPEC_BY_KEY[target_var],
-            dflt,
-            current_val=existing.get(target_var),
-            input_fn=input_fn,
-            print_fn=print_fn,
-            picker_fn=use_picker,
-        )
-        apply_env_vars(home, {target_var: new_val}, is_temp_home=is_temp_home, repo=repo, seed_memory=(target_var == "APPFORGE_MEMORY_DIR"))
-        print_fn(f"Updated {target_var}={new_val}")
-        _env_reload_hint(home, print_fn)
-        return 0
-
-    keys = [s["key"] for s in MANAGED_ENV_SPECS]
-    updates: dict[str, str] = {}
-    while True:
-        merged = {**existing, **updates}
-        print_fn("\nManaged AgenticContext environment variables:")
-        for idx, spec in enumerate(MANAGED_ENV_SPECS, 1):
-            k = spec["key"]
-            cur = merged.get(k) or "(not set)"
-            print_fn(f"  {idx}) {k} = {cur}")
-        print_fn("  a) Edit all")
-        print_fn("  q) Save and quit" if updates else "  q) Quit")
-        try:
-            choice = input_fn("Select [q]: ").strip().lower() or "q"
-        except (EOFError, KeyboardInterrupt):
-            print_fn("")
-            break
-        if choice == "q":
-            break
-        targets = keys if choice == "a" else ([keys[int(choice) - 1]] if choice.isdigit() and 1 <= int(choice) <= len(keys) else [])
-        if not targets:
-            print_fn("  Invalid selection.")
-            continue
-        for k in targets:
-            dflt = default_env_value(k, home, repo, resolved=merged, is_temp_home=is_temp_home)
-            val = prompt_env_var(
-                ENV_SPEC_BY_KEY[k],
-                dflt,
-                current_val=merged.get(k),
-                input_fn=input_fn,
-                print_fn=print_fn,
-                picker_fn=use_picker,
-            )
-            updates[k] = val
-            merged[k] = val
-    if updates:
-        apply_env_vars(home, updates, is_temp_home=is_temp_home, repo=repo, seed_memory=("APPFORGE_MEMORY_DIR" in updates))
-        _env_reload_hint(home, print_fn)
-    return 0
-
-
-def cmd_env(
-    args: argparse.Namespace,
-    repo: Path = REPO,
-    home: Path | None = None,
-    input_fn: Callable[[str], str] = input,
-    print_fn: Callable[[str], None] = print,
-    picker_fn=None,
-) -> int:
-    from agentic.installer.env_picker import (
-        ENV_SPEC_BY_KEY,
-        apply_env_vars,
-        default_env_map,
-        default_env_value,
-        discover_local_env,
-        pick_path_in_explorer,
-    )
-
-    is_temp_home = bool(getattr(args, "home", None)) or home is not None
-    target_home = (getattr(args, "home", None) or home or Path.home()).resolve()
-    action = getattr(args, "action", None) or "list"
-    var = getattr(args, "var", None)
-    value = getattr(args, "value", None)
-
-    if action == "list":
-        rows = _env_list_rows(target_home, repo, is_temp_home)
-        if getattr(args, "json", False):
-            print_fn(json.dumps(rows, indent=2))
-            return 0
-        for row in rows:
-            status = "set" if row["configured"] else "default"
-            exists = "exists" if row["exists"] else "missing"
-            cur = row["value"] or f"(unset; default: {row['default']})"
-            print_fn(f"{row['key']}: {cur} [{status}, {exists}]")
-        return 0
-
-    if action == "edit":
-        return _env_edit_interactive(
-            target_home, repo, var, is_temp_home=is_temp_home, input_fn=input_fn, print_fn=print_fn, picker_fn=picker_fn,
-        )
-
-    if action == "set":
-        if not var or var not in ENV_SPEC_BY_KEY:
-            print_fn(f"Error: set requires a valid variable name: {', '.join(ENV_SPEC_BY_KEY)}")
-            return 1
-        use_browse = bool(getattr(args, "browse", False))
-        use_default = bool(getattr(args, "use_default", False))
-        modes = sum((value is not None, use_browse, use_default))
-        if modes != 1:
-            print_fn("Error: specify exactly one of VALUE, --browse, or --default.")
-            return 1
-        existing = discover_local_env(target_home, repo, include_process_env=not is_temp_home)
-        dflt = default_env_value(var, target_home, repo, resolved=existing, is_temp_home=is_temp_home)
-        if use_default:
-            new_val = dflt
-        elif use_browse:
-            use_picker = picker_fn or pick_path_in_explorer
-            spec = ENV_SPEC_BY_KEY[var]
-            picked, err = use_picker(f"Select {var} — {spec['description']}", kind=spec["kind"], initial=Path(existing.get(var) or dflt))
-            if not picked:
-                print_fn(f"Error: file explorer did not select a path ({err or 'cancelled'}).")
-                return 1
-            new_val = str(Path(picked).expanduser().resolve())
-        else:
-            new_val = str(Path(str(value)).expanduser().resolve())
-        apply_env_vars(target_home, {var: new_val}, is_temp_home=is_temp_home, repo=repo, seed_memory=(var == "APPFORGE_MEMORY_DIR"))
-        print_fn(f"Updated {var}={new_val}")
-        _env_reload_hint(target_home, print_fn)
-        return 0
-
-    if action == "reset":
-        defaults = default_env_map(target_home, repo, is_temp_home=is_temp_home)
-        if var:
-            if var not in ENV_SPEC_BY_KEY:
-                print_fn(f"Error: unknown env var '{var}'. Valid: {', '.join(ENV_SPEC_BY_KEY)}")
-                return 1
-            updates = {var: defaults[var]}
-        else:
-            updates = defaults
-        apply_env_vars(target_home, updates, is_temp_home=is_temp_home, repo=repo, seed_memory=("APPFORGE_MEMORY_DIR" in updates))
-        for k, v in updates.items():
-            print_fn(f"Reset {k}={v}")
-        _env_reload_hint(target_home, print_fn)
-        return 0
-
-    print_fn(f"Error: unknown env action '{action}'.")
-    return 1
 
 
 def cmd_completion(args: argparse.Namespace, repo: Path = REPO) -> int:

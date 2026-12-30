@@ -270,6 +270,17 @@ def safe_is_file(path: Path) -> bool:
         return False
 
 
+def safe_home(fallback_cwd: bool = False) -> Path | None:
+    """Returns HOME/USERPROFILE or Path.home(), guarding RuntimeError/OSError on headless Windows."""
+    raw = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    if raw:
+        return Path(raw)
+    try:
+        return Path.home()
+    except (RuntimeError, OSError):
+        return Path.cwd() if fallback_cwd else None
+
+
 def find_bash(*, is_win: bool | None = None) -> str | None:
     """Returns a POSIX bash executable path, skipping Windows WSL System32/Sysnative stubs."""
     import shutil

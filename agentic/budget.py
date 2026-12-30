@@ -1,6 +1,7 @@
 """Startup context token budget auditor and optional hook latency benchmark across all 5 agents."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -232,6 +233,91 @@ def _isolated_home_env(home: Path) -> dict[str, str]:
     return sub_env
 
 
+@contextlib.contextmanager
+def _with_isolated_env(isolated_env: dict[str, str] | None):
+    if isolated_env is None:
+        yield
+        return
+    saved = {k: os.environ.get(k) for k in _ISOLATE_ENV_KEYS}
+    for k in _ISOLATE_ENV_KEYS:
+        if k in isolated_env:
+            os.environ[k] = isolated_env[k]
+        else:
+            os.environ.pop(k, None)
+    try:
+        yield
+    finally:
+        for k, old in saved.items():
+            if old is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = old
+
+
+def _safe_call(fn, default: str = "") -> str:
+    try:
+        return str(fn())
+    except Exception:
+        return default
+
+
+def _session_start_inprocess(
+    mod,
+    target_flag: str,
+    cwd: Path,
+    shared_cache: dict[object, object] | None,
+    isolated_env: dict[str, str] | None,
+) -> int | None:
+    with _with_isolated_env(isolated_env):
+        try:
+            is_agy = target_flag == "agy"
+            cwd_s = str(cwd)
+            if shared_cache is not None and cwd in shared_cache:
+                handoff, mem_block = shared_cache[cwd]  # type: ignore[misc]
+            else:
+                handoff = mod.read_handoff(cwd_s)
+                mem_block = _safe_call(lambda: mod.memory_context_block(cwd_s))
+                if shared_cache is not None:
+                    shared_cache[cwd] = (handoff, mem_block)
+            agents_block = (
+                "" if target_flag in ("claude", "agy")
+                else _safe_call(lambda: mod.agents_context_block(is_agy, target_flag))
+            )
+            tools_key = ("tools", is_agy)
+            if shared_cache is not None and tools_key in shared_cache:
+                tools_block = str(shared_cache[tools_key])
+            else:
+                tools_block = _safe_call(lambda: mod.optional_tools_block(is_agy))
+                if shared_cache is not None:
+                    shared_cache[tools_key] = tools_block
+            ev = {"workspacePath": cwd_s} if is_agy else {"cwd": cwd_s}
+            usage_block = _safe_call(
+                lambda: mod.usage_context_block(target_flag, ev, cwd=cwd_s, allow_bg_refresh=False, read_only=True)
+            )
+            parts = [p for p in (handoff, mem_block, agents_block, tools_block, usage_block) if p]
+            return len("\n\n".join(parts))
+        except Exception:
+            return None
+
+
+def _session_start_subproc(ss: Path, target_flag: str, cwd: Path, isolated_env: dict[str, str] | None) -> int:
+    fmt = "agy" if target_flag == "agy" else "claude"
+    ev = json.dumps({"workspacePath": str(cwd)} if fmt == "agy" else {"cwd": str(cwd)}).encode("utf-8")
+    cmd = [sys.executable, "-I", str(ss), "--format", fmt, "--target", target_flag]
+    if target_flag in ("claude", "agy"):
+        cmd.append("--no-agents-hint")
+    try:
+        r = subprocess.run(cmd, input=ev, env=isolated_env, capture_output=True, timeout=10)
+        out = r.stdout.decode("utf-8", errors="replace").strip()
+        if fmt == "agy" and out:
+            steps = json.loads(out).get("injectSteps") or []
+            if steps and isinstance(steps[0], dict):
+                return len(str((steps[0].get("systemMessage") or {}).get("systemMessage") or ""))
+        return len(out)
+    except Exception:
+        return 0
+
+
 def _session_start_chars(
     repo: Path,
     target_flag: str,
@@ -251,83 +337,10 @@ def _session_start_chars(
     isolated_env = _isolated_home_env(home.resolve()) if (is_custom_home and home is not None) else None
     mod = _load_session_start(repo)
     if mod is not None:
-        saved_env: dict[str, str | None] | None = None
-        if isolated_env is not None:
-            saved_env = {k: os.environ.get(k) for k in _ISOLATE_ENV_KEYS}
-            for k in _ISOLATE_ENV_KEYS:
-                if k in isolated_env:
-                    os.environ[k] = isolated_env[k]
-                else:
-                    os.environ.pop(k, None)
-        try:
-            is_agy = target_flag == "agy"
-            cwd_s = str(cwd)
-            if shared_cache is not None and cwd in shared_cache:
-                handoff, mem_block = shared_cache[cwd]  # type: ignore[misc]
-            else:
-                handoff = mod.read_handoff(cwd_s)
-                try:
-                    mem_block = mod.memory_context_block(cwd_s)
-                except Exception:
-                    mem_block = ""
-                if shared_cache is not None:
-                    shared_cache[cwd] = (handoff, mem_block)
-            if target_flag in ("claude", "agy"):
-                agents_block = ""
-            else:
-                try:
-                    agents_block = mod.agents_context_block(is_agy, target_flag)
-                except Exception:
-                    agents_block = ""
-            tools_key = ("tools", is_agy)
-            if shared_cache is not None and tools_key in shared_cache:
-                tools_block = str(shared_cache[tools_key])
-            else:
-                try:
-                    tools_block = mod.optional_tools_block(is_agy)
-                except Exception:
-                    tools_block = ""
-                if shared_cache is not None:
-                    shared_cache[tools_key] = tools_block
-            ev = {"workspacePath": cwd_s} if is_agy else {"cwd": cwd_s}
-            try:
-                usage_block = mod.usage_context_block(target_flag, ev, cwd=cwd_s, allow_bg_refresh=False, read_only=True)
-            except Exception:
-                usage_block = ""
-            parts = [p for p in (handoff, mem_block, agents_block, tools_block, usage_block) if p]
-            return len("\n\n".join(parts))
-        except Exception:
-            pass
-        finally:
-            if saved_env is not None:
-                for k, old in saved_env.items():
-                    if old is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = old
-    fmt = "agy" if target_flag == "agy" else "claude"
-    ev = json.dumps({"workspacePath": str(cwd)} if fmt == "agy" else {"cwd": str(cwd)}).encode("utf-8")
-    cmd = [sys.executable, "-I", str(ss), "--format", fmt, "--target", target_flag]
-    if target_flag in ("claude", "agy"):
-        cmd.append("--no-agents-hint")
-    try:
-        r = subprocess.run(
-            cmd,
-            input=ev,
-            env=isolated_env,
-            capture_output=True,
-            timeout=10,
-        )
-        out = r.stdout.decode("utf-8", errors="replace").strip()
-        if fmt == "agy" and out:
-            parsed = json.loads(out)
-            steps = parsed.get("injectSteps") or []
-            if steps and isinstance(steps[0], dict):
-                sm = steps[0].get("systemMessage") or {}
-                return len(str(sm.get("systemMessage") or ""))
-        return len(out)
-    except Exception:
-        return 0
+        got = _session_start_inprocess(mod, target_flag, cwd, shared_cache, isolated_env)
+        if got is not None:
+            return got
+    return _session_start_subproc(ss, target_flag, cwd, isolated_env)
 
 
 def _median_ms(cmd: list[str], payload: bytes, runs: int = 3) -> float:

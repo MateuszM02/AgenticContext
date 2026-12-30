@@ -13,19 +13,9 @@ import zipfile
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import BACKUP_REPO, out_cmd, run_cmd, sha256
+from agentic.common import BACKUP_REPO, out_cmd, run_cmd, safe_home, sha256
 
-def _safe_home() -> Path:
-    raw = os.environ.get("HOME") or os.environ.get("USERPROFILE")
-    if raw:
-        return Path(raw)
-    try:
-        return Path.home()
-    except RuntimeError:
-        return Path.cwd()
-
-
-RULES = _safe_home() / ".cache" / "agentic-context" / "opengrep-rules"
+RULES = safe_home(fallback_cwd=True) / ".cache" / "agentic-context" / "opengrep-rules"  # type: ignore[operator]
 
 
 def load_deps() -> dict:

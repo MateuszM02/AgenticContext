@@ -133,6 +133,8 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         ("completions/",),
         frozenset({
             "agentic/cli_commands.py",
+            "agentic/cli_env.py",
+            "agentic/cli_update.py",
             "agentic/installer/env_picker.py",
             "install.sh",
             "install.ps1",

@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import ipaddress
 import json
-import os
 import socket
 import sys
 import time
@@ -20,17 +19,12 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 warnings.filterwarnings("ignore", message=".*SOCKS support.*")
 
 __version__ = "1.0.0"
-def _safe_home() -> Path:
-    raw = os.environ.get("HOME") or os.environ.get("USERPROFILE")
-    if raw:
-        return Path(raw)
-    try:
-        return Path.home()
-    except RuntimeError:
-        return Path.cwd()
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+from agentic.common import safe_home  # noqa: E402
 
-
-CACHE_DIR = _safe_home() / ".cache" / "agentic-context" / "web-research"
+CACHE_DIR = safe_home(fallback_cwd=True) / ".cache" / "agentic-context" / "web-research"  # type: ignore[operator]
 CACHE_TTL_S = 3600
 MAX_HTML_BYTES = 5 * 1024 * 1024
 DEFAULT_UA = (
