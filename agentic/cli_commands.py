@@ -442,6 +442,14 @@ def cmd_lint_os(args: argparse.Namespace, repo: Path = REPO) -> int:
     return 1 if findings else 0
 
 
+def cmd_impact(args: argparse.Namespace, repo: Path = REPO) -> int:
+    from agentic.impact import analyze_impact, format_impact
+
+    report = analyze_impact(repo, list(args.paths))
+    print(json.dumps(report, indent=2) if args.json else format_impact(report))
+    return 0
+
+
 def cmd_completion(args: argparse.Namespace, repo: Path = REPO) -> int:
     from agentic.installer.cli_meta import COMPLETION_FILES
 

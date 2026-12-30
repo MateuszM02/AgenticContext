@@ -84,6 +84,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/_test_modular_cli.py",
             "scripts/test_run_tests.py",
             "scripts/test_cross_os_lint.py",
+            "scripts/test_impact.py",
             "scripts/update_deps.py",
         }),
     ),
