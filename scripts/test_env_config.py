@@ -328,6 +328,55 @@ class TestEnvCli(unittest.TestCase):
             r_no_val = subprocess.run([*cli, "env", "set", "APPFORGE_MEMORY_DIR", "--home", str(home)], capture_output=True, text=True, check=False)
             self.assertNotEqual(r_no_val.returncode, 0)
 
+    def test_single_var_preserves_siblings_and_profile_escape_roundtrip(self) -> None:
+        from agentic.installer.env import update_shell_profile
+        from agentic.installer.env_picker import _read_profile_env
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = root / "home"
+            home.mkdir()
+            (home / ".claude").mkdir()
+            write_json(home / ".claude" / "settings.json", {"env": {}})
+            fake_repo = root / "repo"
+            fake_repo.mkdir()
+            profile_name = ".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc"
+            profile = home / profile_name
+            profile.write_text("# user header line\nexport MY_KEEP=1\n", encoding="utf-8")
+
+            init_vals = default_env_map(home, fake_repo, is_temp_home=True)
+            apply_env_vars(home, init_vals, is_temp_home=True, repo=fake_repo, seed_memory=False)
+            new_mem = str((root / "mem-new").resolve())
+            args_set = argparse.Namespace(
+                action="set", var="APPFORGE_MEMORY_DIR", value=new_mem, browse=False, use_default=False, home=home, json=False,
+            )
+            self.assertEqual(cmd_env(args_set, repo=fake_repo, print_fn=lambda _m: None), 0)
+            self.assertIn("# user header line", profile.read_text(encoding="utf-8"))
+            self.assertIn("export MY_KEEP=1", profile.read_text(encoding="utf-8"))
+            expected = {**init_vals, "APPFORGE_MEMORY_DIR": new_mem}
+            self.assertEqual(read_json(home / MANIFEST_REL)["env_vars"], expected)
+            self.assertEqual(read_json(home / ".claude" / "settings.json")["env"], expected)
+            self.assertEqual(_read_profile_env(home), expected)
+
+            # Reset restores only APPFORGE_MEMORY_DIR while keeping sibling vars intact
+            args_rst = argparse.Namespace(
+                action="reset", var="APPFORGE_MEMORY_DIR", value=None, browse=False, use_default=False, home=home, json=False,
+            )
+            self.assertEqual(cmd_env(args_rst, repo=fake_repo, print_fn=lambda _m: None), 0)
+            self.assertEqual(read_json(home / MANIFEST_REL)["env_vars"], init_vals)
+            self.assertEqual(read_json(home / ".claude" / "settings.json")["env"], init_vals)
+            self.assertEqual(_read_profile_env(home), init_vals)
+
+            # Special-char roundtrip & control-char injection rejection
+            tricky = r'/tmp/my dir/$HOME_LITERAL/"quoted"\back`tick`'
+            update_shell_profile(home, {"APPFORGE_MEMORY_DIR": tricky, "AGENTIC_CONTEXT_DIR": "/opt/ac"})
+            parsed = _read_profile_env(home)
+            self.assertEqual(parsed["APPFORGE_MEMORY_DIR"], tricky)
+            self.assertEqual(parsed["AGENTIC_CONTEXT_DIR"], "/opt/ac")
+            for bad in ("/a\nb", "/a\rb", "/a\x00b"):
+                with self.assertRaises(ValueError):
+                    update_shell_profile(home, {"APPFORGE_MEMORY_DIR": bad})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

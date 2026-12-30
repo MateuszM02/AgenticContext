@@ -141,6 +141,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "install.py",
             "uninstall.py",
             "scripts/test_installers_and_completions.py",
+            "scripts/test_installer_and_deps.py",
             "deps.json",
             "VERSION",
             "CHANGELOG.md",
@@ -329,6 +330,10 @@ def _run_installers() -> list[tuple[str, bool]]:
     results.append((
         "scripts/test_installers_and_completions.py",
         _run(_py("scripts/test_installers_and_completions.py"), "installers:runtime-tests"),
+    ))
+    results.append((
+        "scripts/test_installer_and_deps.py",
+        _run(_py("scripts/test_installer_and_deps.py"), "installers:deps-and-parity"),
     ))
 
     with tempfile.TemporaryDirectory(prefix="ac-home-") as tmp:

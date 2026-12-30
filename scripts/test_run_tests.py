@@ -166,6 +166,21 @@ class TestPlanFromFiles(unittest.TestCase):
             self.assertEqual(kv["full"], "true")
             self.assertEqual(kv["buckets"], ",".join(run_tests.ALL_BUCKETS))
 
+    def test_all_test_files_mapped_and_node_buckets(self) -> None:
+        self.assertTrue({"modular", "ecosystem", "installers"}.issubset(run_tests.NODE_BUCKETS))
+        test_files = [
+            *sorted((REPO / "scripts").glob("test_*.py")),
+            *sorted((REPO / "hooks").glob("test_*.py")),
+        ]
+        self.assertGreater(len(test_files), 10)
+        unmapped: list[str] = []
+        for tf in test_files:
+            rel = tf.relative_to(REPO).as_posix()
+            plan = run_tests.plan_from_files([rel])
+            if plan["full"] or not plan["buckets"]:
+                unmapped.append(rel)
+        self.assertEqual(unmapped, [], f"test file(s) missing from BUCKET_RULES: {unmapped}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
