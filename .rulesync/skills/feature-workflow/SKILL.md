@@ -41,6 +41,7 @@ Lightweight delivery loop for non-trivial features and multi-file changes (no ma
    - Verify every `AC-N` has direct evidence; flag any skip or unverified platform explicitly.
    - Trigger a security audit (`security-auditor` / `security-scan`) if the diff is **security-relevant** (runs commands, handles untrusted input, modifies a guard/gate, touches secrets, crosses a trust boundary, or alters plugin/skill lookup).
    - Call `adversarial-verifier` before finishing or merging major changes.
+   - Remove any temporary `.agentic-scope.json` created for this task before finishing (or ensure it is git-ignored).
 
 ## Bug Fixes & Changed Requirements
 

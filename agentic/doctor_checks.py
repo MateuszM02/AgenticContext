@@ -57,10 +57,23 @@ def check_rule_budgets() -> dict:
             elif len(desc) > 300:
                 errors.append(f"{sd.name}: description {len(desc)} > 300 chars")
 
+    agents_dir = REPO / ".rulesync" / "subagents"
+    if agents_dir.is_dir():
+        for af in sorted(agents_dir.glob("*.md")):
+            fm, _ = split_frontmatter(af.read_text(encoding="utf-8"))
+            name = str(fm.get("name") or "")
+            desc = str(fm.get("description") or "")
+            if not name:
+                errors.append(f"subagent {af.name}: missing name")
+            if not desc:
+                errors.append(f"subagent {af.name}: missing description")
+            elif len(desc) > 300:
+                errors.append(f"subagent {af.name}: description {len(desc)} > 300 chars")
+
     return {
         "name": "rule_budgets",
         "status": "fail" if errors else "ok",
-        "detail": "; ".join(errors) if errors else "global.md < 6000 chars, machine.md <= 15 lines, skills <= 300 chars",
+        "detail": "; ".join(errors) if errors else "global.md < 6000 chars, machine.md <= 15 lines, skills/subagents <= 300 chars",
     }
 
 

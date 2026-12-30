@@ -52,7 +52,7 @@ Before writing tests, list:
 | CLI, subprocess, file/SQLite stores | Real temp dir (`tmp_path`/`TemporaryDirectory`), real SQLite DB, real subprocess invocation checking exit code + files + stderr; fake stub executables on `PATH` only for external tools/LLMs |
 | HTTP / FastAPI / localhost dashboards | Declarative `hurl` `.hurl` suites (status, headers, JSON assertions, 400 rollback, CSRF/bad-`Host`, secret absence) |
 | Web UI / interactive flows | `agent-browser` or Playwright against an ephemeral server + isolated temp data dir + guaranteed teardown in `finally`/`trap`; assert rendered roles/states, reload persistence, **0 console errors**, and **0 failed network calls** |
-| Reported bug | Delegate minimal offline fixture + failing repro to `repro-fixture-engineer` before editing production code |
+| Reported bug | Delegate unclear/flaky root causes to `root-cause-debugger` first (Steps 1–5), then build the minimal offline fixture + failing repro with `repro-fixture-engineer` (Step 6) before editing production code |
 | LLM / prompt / ranking pipelines | Offline recorded fixtures only in unit tests; use `eval-regression-analyst` for benchmark diffs (Haiku/Flash-only; ask user first with run count and rough token estimate) |
 
 See [references/edge-case-matrix.md](references/edge-case-matrix.md) for concrete `Hypothesis`, `fast-check`, `hurl`, and `agent-browser` patterns.

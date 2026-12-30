@@ -60,6 +60,8 @@ A picture catches what source code hides. When the app runs:
 3. Apply the **Chanel Cut**: look at the rendered result and remove at least one unnecessary border, badge, shadow, divider, or wrapper that does not encode useful information.
 4. Fix source issues in a single batch and re-verify before reporting done.
 
+Pair with `feature-workflow` on multi-file UI+backend features (`AC-N` Spec Gate, optional `.agentic-scope.json`, `adversarial-verifier`) and `root-cause-debugger` for flaky async/UI regressions.
+
 ## Reference Index
 
 - [references/craft-and-anti-slop.md](references/craft-and-anti-slop.md) — surface mode rules, AI-slop rejection table, CSS token & dark-mode template, motion & UX copy guide.

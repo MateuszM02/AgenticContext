@@ -31,7 +31,7 @@ Run the zero-LLM checker before committing CLI, installer, completion, or releas
 python3 -I "$AGENTIC_CONTEXT_DIR/.rulesync/skills/cross-os-cli-kit/scripts/check_cli_parity.py" .
 ```
 
-Also pair with `cross-os-auditor` (static `.sh`/`.ps1` parity + live `pwsh` AST syntax check).
+Also pair with `cross-os-auditor` (static `.sh`/`.ps1` parity + live `pwsh` AST syntax check), `root-cause-debugger` (cross-OS/PS 5.1/BOM regressions), and `feature-workflow` / `testing-workflow` for multi-file CLI changes.
 
 ## Reference Index
 - [references/installers-and-completions.md](references/installers-and-completions.md) — `zsh`/`bash`/`pwsh` completion snippets, piped `install.sh` + Homebrew keg-only PATH, PS 5.1 BOM-free file writes, ZipSlip/TarSlip-safe extraction, and README one-liner checklist.

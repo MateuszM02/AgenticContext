@@ -34,7 +34,7 @@
 - Replace `ModuleType` attribute monkey-patching with an explicit `reload_config()` method.
 - Decompose high-complexity dispatchers and check runners (`dispatch_request`, `run_doctor`, `run_update`) into cohesive helpers.
 - Fix `audit_layout.py` warnings: add concise `AGENTS.md` (with verify command & pitfalls) and ignore `.env` / `.env.*` in `.gitignore`.
-- **Diff-simplification pass (`/dev-simplify`) before Phase 3**: review `git diff` and strip speculative abstractions, dead code, unnecessary wrappers/indirection, duplicated helpers, noisy comments, and leftover debug residue (`print`, stray temp files).
+- **Diff-simplification pass (`feature-workflow` Stage 4: Diff Simplify) before Phase 3**: review `git diff` and strip speculative abstractions, dead code, unnecessary wrappers/indirection, duplicated helpers, noisy comments, and leftover debug residue (`print`, stray temp files).
 
 ## Time-Budget Guard Table
 

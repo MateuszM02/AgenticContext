@@ -22,7 +22,7 @@ Apply every session. Project `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` or direct user 
 - Check for existing projects (`find-repo`, `check-repo`) before building from scratch.
 - Official docs for the installed version are read instead of guessing APIs.
 - User-facing apps install in one command, shown first in `README.md`.
-- For non-trivial bugs, prove a one-sentence evidence-backed root cause before editing; never stack speculative fixes.
+- For non-trivial bugs, prove a one-sentence evidence-backed root cause before editing (or `root-cause-debugger`); never stack speculative fixes.
 - Divergence gate & scope: if a request conflicts with existing specs/code, stop and ask before guessing; note out-of-scope improvements as follow-ups instead of expanding the diff.
 
 ## Verification
@@ -35,7 +35,7 @@ Apply every session. Project `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` or direct user 
 
 ## Context and tokens
 
-- Larger tasks: research, plan, implement — pass a plan file between phases.
+- Larger tasks: research, plan, implement via `feature-workflow` — pass a plan file between phases.
 - Delegate broad searches/log reading to subagents returning conclusions; keep routine edits in the main session.
 - Locate files just in time with search; script deterministic work instead of reasoning it out.
 

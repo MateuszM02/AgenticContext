@@ -278,7 +278,8 @@ def agents_context_block(is_agy: bool, target: str = "") -> str:
     }
     header = f"Available subagents ({hint_map.get(eff, 'delegate via subagent tool')}):"
     if len(agents) > 8:
-        lines = [header, *(f"- {n}: {d}" for n, d in agents[:7]), f"- ... (+{len(agents) - 7} more installed agents)"]
+        rest = ", ".join(n for n, _ in agents[7:])
+        lines = [header, *(f"- {n}: {d}" for n, d in agents[:7]), f"- ... (+{len(agents) - 7} more installed agents): {rest}"]
     else:
         lines = [header, *(f"- {n}: {d}" for n, d in agents)]
     return "\n".join(lines)

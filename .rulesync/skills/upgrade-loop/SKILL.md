@@ -21,11 +21,12 @@ Always run **Phase 1** first and pause for explicit user approval (selected wave
    - `repo-optimizer`: ranked audit across code clarity, module structure, algorithmic Big-O complexity, LLM token usage & latency, and security.
    - `fast-explorer`: module inventory, import graph, largest functions, and lazy/circular imports.
    - `cross-os-auditor`: only if the repo ships `.sh`/`.ps1` installers, PowerShell libs, or shell completions.
+   - `root-cause-debugger`: when isolating non-trivial or flaky P0 bugs (or after a failed fix retry in Phase 2).
 3. **Spot-check directly:** Open the exact lines cited for every P0/P1 finding before proposing it so no stale or unverified claim enters the plan.
 4. **Present 4 ranked atomic waves** (see `references/wave-playbook.md`) and pause to ask the user:
    - Which waves to execute (or all 4)
    - Hard wall-clock time cap (e.g., 30 min)
-   - Any protected/out-of-scope paths (e.g., user data, output folders, vendored clones)
+   - Any protected/out-of-scope paths (e.g., user data, output folders, vendored clones; optionally enforce with `.agentic-scope.json`)
 
 ### Phase 2: `agentic-loop` Wave Execution
 

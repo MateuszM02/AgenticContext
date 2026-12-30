@@ -70,6 +70,29 @@ def detect_verify_hint(cwd: str) -> str:
     return ""
 
 
+def detect_scope_lock(cwd: str) -> str:
+    env_scope = os.environ.get("AGENTIC_SCOPE_FILE", "").strip()
+    if env_scope:
+        sp = Path(os.path.expandvars(os.path.expanduser(env_scope)))
+        if not sp.is_absolute():
+            sp = Path(cwd) / sp
+    else:
+        sp = Path(cwd) / ".agentic-scope.json"
+    if not sp.is_file():
+        return ""
+    try:
+        cfg = json.loads(sp.read_text(encoding="utf-8"))
+        if not isinstance(cfg, dict):
+            return f"Active scope lock: {sp.name} (invalid JSON)"
+        mode = "deny" if str(cfg.get("mode") or "ask").lower() == "deny" else "ask"
+        raw_allowed = cfg.get("allowed_paths")
+        paths = [str(p) for p in raw_allowed[:5] if isinstance(p, str)] if isinstance(raw_allowed, list) else []
+        extra = f" (+{len(raw_allowed) - 5} more)" if isinstance(raw_allowed, list) and len(raw_allowed) > 5 else ""
+        return f"Active scope lock ({sp.name}, mode={mode}): {', '.join(paths) or '(empty)'}{extra}"
+    except (OSError, ValueError):
+        return f"Active scope lock: {sp.name} (unreadable)"
+
+
 def main() -> None:
     try:
         raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
@@ -84,6 +107,9 @@ def main() -> None:
     plans = find_plan_files(cwd)
     if plans:
         lines.append("Active plan/handoff files: " + ", ".join(plans))
+    scope_hint = detect_scope_lock(cwd)
+    if scope_hint:
+        lines.append(scope_hint)
     verify_hint = detect_verify_hint(cwd)
     if verify_hint:
         lines.append(f"Verify command: `{verify_hint}`")

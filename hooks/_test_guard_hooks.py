@@ -294,7 +294,10 @@ def test_v150_hardening_and_hooks() -> None:
             det = vs_mod._detect_verify_cmd(ps_repo)
             assert det and "core.tests.ps1" in " ".join(det[0]), det
         pc_out = subprocess.run([sys.executable, "-I", str(HERE / "precompact.py")], input=json.dumps({"cwd": str(ps_repo)}), capture_output=True, text=True, timeout=5).stdout
-        assert ".loop-state-demo.md" in pc_out and "pwsh -File tests/core.tests.ps1" in pc_out, pc_out
+        assert ".loop-state-demo.md" in pc_out and "pwsh -File tests/core.tests.ps1" in pc_out and "scope lock" not in pc_out.lower(), pc_out
+        (ps_repo / ".agentic-scope.json").write_text(json.dumps({"allowed_paths": ["src/**", "tests/"], "mode": "deny"}), encoding="utf-8")
+        pc_scope = subprocess.run([sys.executable, "-I", str(HERE / "precompact.py")], input=json.dumps({"cwd": str(ps_repo)}), capture_output=True, text=True, timeout=5).stdout
+        assert "mode=deny" in pc_scope and "src/**" in pc_scope and "tests/" in pc_scope, pc_scope
         assert subprocess.run([sys.executable, "-I", str(HERE / "worktree_setup.py")], input=json.dumps({"cwd": str(tmp)}), capture_output=True, text=True, timeout=5).returncode == 0
 
 
