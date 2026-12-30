@@ -93,7 +93,7 @@ def _ci_buckets(repo: Path, targets: list[str]) -> list[str]:
         import run_tests  # type: ignore
 
         return list(run_tests.plan_from_files(targets)["buckets"])  # type: ignore[arg-type]
-    except Exception:
+    except (OSError, ImportError, KeyError, ValueError):
         return []
     finally:
         if added and sc_dir in sys.path:
@@ -106,6 +106,7 @@ def analyze_impact(repo: Path, targets: list[str]) -> dict[str, object]:
     norm_targets = [_norm_rel(t) for t in targets if _norm_rel(t)]
     target_set = set(norm_targets)
     mod_names = _module_names(norm_targets)
+    mod_pats = [re.compile(rf"(?<![A-Za-z0-9_]){re.escape(mn)}(?![A-Za-z0-9_])") for mn in mod_names]
     ref_toks = _match_tokens(norm_targets)
 
     importers: list[str] = []
@@ -131,7 +132,7 @@ def analyze_impact(repo: Path, targets: list[str]) -> dict[str, object]:
                     frozen_refs.append(rel)
             for m in _PATCH_RE.finditer(src):
                 sym = m.group(1).strip()
-                if any(mn in sym for mn in mod_names):
+                if any(pat.search(sym) for pat in mod_pats):
                     monkeypatches.append({"file": rel, "target": sym})
 
     return {

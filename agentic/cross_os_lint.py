@@ -21,13 +21,62 @@ def _issue(rel_path: str, line: int, rule: str, message: str) -> dict[str, objec
     return {"file": rel_path, "line": line, "rule": rule, "message": message}
 
 
-def _check_call(node: ast.Call, rel_path: str, lines: list[str]) -> dict[str, object] | None:
+def _is_attr(node: ast.AST, obj: str, attr: str) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == attr and isinstance(node.value, ast.Name) and node.value.id == obj
+
+
+def _is_str_const(node: ast.AST, value: str) -> bool:
+    return isinstance(node, ast.Constant) and node.value == value
+
+
+def _cmp_pair(test: ast.AST) -> tuple[ast.expr, type[ast.cmpop], ast.expr] | None:
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
+        return test.left, type(test.ops[0]), test.comparators[0]
+    return None
+
+
+def _is_posix_only_guard(test: ast.AST) -> bool:
+    pair = _cmp_pair(test)
+    if not pair:
+        return False
+    left, op, right = pair
+    if op is ast.NotEq:
+        return (
+            (_is_attr(left, "os", "name") and _is_str_const(right, "nt"))
+            or (_is_str_const(left, "nt") and _is_attr(right, "os", "name"))
+            or (_is_attr(left, "sys", "platform") and _is_str_const(right, "win32"))
+            or (_is_str_const(left, "win32") and _is_attr(right, "sys", "platform"))
+        )
+    if op is ast.Eq:
+        return (
+            (_is_attr(left, "os", "name") and _is_str_const(right, "posix"))
+            or (_is_str_const(left, "posix") and _is_attr(right, "os", "name"))
+        )
+    return False
+
+
+def _is_win_only_guard(test: ast.AST) -> bool:
+    pair = _cmp_pair(test)
+    if not pair:
+        return False
+    left, op, right = pair
+    if op is ast.Eq:
+        return (
+            (_is_attr(left, "os", "name") and _is_str_const(right, "nt"))
+            or (_is_str_const(left, "nt") and _is_attr(right, "os", "name"))
+            or (_is_attr(left, "sys", "platform") and _is_str_const(right, "win32"))
+            or (_is_str_const(left, "win32") and _is_attr(right, "sys", "platform"))
+        )
+    return False
+
+
+def _check_call(node: ast.Call, rel_path: str, lines: list[str], *, posix_guarded: bool = False) -> dict[str, object] | None:
     fn = node.func
     lineno = getattr(node, "lineno", 1)
     if _suppressed(lines, lineno):
         return None
     # COS001: shlex.split(...) without posix= kwarg
-    if isinstance(fn, ast.Attribute) and fn.attr == "split" and isinstance(fn.value, ast.Name) and fn.value.id == "shlex":
+    if not posix_guarded and isinstance(fn, ast.Attribute) and fn.attr == "split" and isinstance(fn.value, ast.Name) and fn.value.id == "shlex":
         if not any(kw.arg == "posix" for kw in node.keywords):
             return _issue(rel_path, lineno, "COS001", "shlex.split() without posix= strips Windows backslashes")
     # COS002: subprocess.*(["bash"|"zsh", ...])
@@ -69,6 +118,24 @@ def _walk_module_scope_home(stmts: list[ast.stmt], rel_path: str, lines: list[st
                     out.append(_issue(rel_path, ln, "COS003", "top-level Path.home() crashes on Windows if USERPROFILE is unset"))
 
 
+def _walk_calls(node: ast.AST, rel_path: str, lines: list[str], out: list[dict[str, object]], *, posix_guarded: bool = False) -> None:
+    if isinstance(node, ast.Call):
+        hit = _check_call(node, rel_path, lines, posix_guarded=posix_guarded)
+        if hit:
+            out.append(hit)
+    if isinstance(node, ast.If):
+        _walk_calls(node.test, rel_path, lines, out, posix_guarded=posix_guarded)
+        body_guarded = posix_guarded or _is_posix_only_guard(node.test)
+        else_guarded = posix_guarded or _is_win_only_guard(node.test)
+        for stmt in node.body:
+            _walk_calls(stmt, rel_path, lines, out, posix_guarded=body_guarded)
+        for stmt in node.orelse:
+            _walk_calls(stmt, rel_path, lines, out, posix_guarded=else_guarded)
+        return
+    for child in ast.iter_child_nodes(node):
+        _walk_calls(child, rel_path, lines, out, posix_guarded=posix_guarded)
+
+
 def lint_python_source(src: str, rel_path: str = "<mem>") -> list[dict[str, object]]:
     """Checks Python source text for COS001-COS004 cross-OS defects."""
     try:
@@ -78,13 +145,25 @@ def lint_python_source(src: str, rel_path: str = "<mem>") -> list[dict[str, obje
     lines = src.splitlines()
     findings: list[dict[str, object]] = []
     _walk_module_scope_home(tree.body, rel_path, lines, findings)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            hit = _check_call(node, rel_path, lines)
-            if hit:
-                findings.append(hit)
+    _walk_calls(tree, rel_path, lines, findings)
     findings.sort(key=lambda item: (int(item["line"]), str(item["rule"])))  # type: ignore[arg-type]
     return findings
+
+
+def _gitattributes_covers_shell_lf(txt: str) -> bool:
+    for raw in txt.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        pat, attrs = parts[0].lower(), [a.lower() for a in parts[1:]]
+        if "eol=lf" not in attrs:
+            continue
+        if pat in ("*", "*.*") or pat.endswith(_UNIX_SHELL_EXTS):
+            return True
+    return False
 
 
 def lint_repo_gitattributes(root: Path) -> list[dict[str, object]]:
@@ -102,7 +181,7 @@ def lint_repo_gitattributes(root: Path) -> list[dict[str, object]]:
     if not ga.is_file():
         return [_issue(".gitattributes", 1, "COS005", "repo has Unix shell scripts but no .gitattributes with eol=lf")]
     txt = ga.read_text(encoding="utf-8", errors="replace")
-    if "eol=lf" not in txt:
+    if not _gitattributes_covers_shell_lf(txt):
         return [_issue(".gitattributes", 1, "COS005", ".gitattributes missing eol=lf rules for Unix shell scripts")]
     return []
 

@@ -50,7 +50,7 @@ def render_chat_preferences(global_md_path: Path = DEFAULT_GLOBAL) -> str:
     lines = [
         "Answer directly: no preamble, filler, affirmations or trailing summaries. Use plain prose or tight lists, and no decorative headers on short replies.",
         "",
-        "For code: keep changes compact, ask unclear questions before starting, read current docs rather than guessing an API, and say what was verified and what was not.",
+        "For code: keep changes compact, ask unclear questions before starting, read current docs, run <cli> --help, and check live manifests rather than guessing APIs or flags, and say what was verified and what was not.",
         "",
         "Report token usage only, never dollar estimates.",
         "",

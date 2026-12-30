@@ -49,6 +49,14 @@ class TestHelpersAndMutation(unittest.TestCase):
             self.assertEqual(mutation_check.run_mutation(mod, 2, "a + b", "a - b", cmd_surv, cwd=root), "SURVIVED")
             self.assertEqual(mod.read_bytes(), orig)
 
+            with self.assertRaises(ValueError):
+                mutation_check.run_mutation(mod, 99, "a + b", "a - b", cmd_kill, cwd=root)
+            with self.assertRaises(ValueError):
+                mutation_check.run_mutation(mod, 0, "a + b", "a - b", cmd_kill, cwd=root)
+            with self.assertRaises(ValueError):
+                mutation_check.run_mutation(mod, 2, "nonexistent", "a - b", cmd_kill, cwd=root)
+            self.assertEqual(mod.read_bytes(), orig)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

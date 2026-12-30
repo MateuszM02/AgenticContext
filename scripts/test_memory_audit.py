@@ -28,23 +28,26 @@ class TestMemoryAudit(unittest.TestCase):
 
             id_a, _ = write_entry(store, "lesson", "Windows bash stub", "Avoid System32 bash.exe using scripts/real.py helper.", tags_raw="win", scope="global", force=True)
             write_entry(store, "lesson", "Windows bash stub", "Avoid System32 bash.exe using scripts/real.py helper!", tags_raw="win", scope="global", force=True)
-            write_entry(store, "pitfall", "Old missing file note", "Check scripts/deleted_old.py before running.", tags_raw="old", scope="global", pinned=True, force=True)
+            id_pinned, _ = write_entry(store, "pitfall", "Old missing file note", "Check scripts/deleted_old.py before running.", tags_raw="old", scope="global", pinned=True, force=True)
             id_stale, _ = write_entry(store, "fact", "Unused note", "Totally unrelated alpha beta gamma delta.", tags_raw="misc", scope="global", force=True)
 
-            # Backdate id_stale entry > 200 days
-            stale_fp = store / "global" / "episodic" / f"{id_stale.split(':')[1]}.md"
-            old_iso = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=220)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-            txt = stale_fp.read_text(encoding="utf-8")
+            # Backdate id_stale and id_pinned entries > 200 days
             import re
-            txt = re.sub(r'created:\s*"[^"]+"', f'created: "{old_iso}"', txt)
-            txt = re.sub(r'last_retrieved:\s*"[^"]+"', f'last_retrieved: "{old_iso}"', txt)
-            stale_fp.write_text(txt, encoding="utf-8")
+
+            old_iso = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=220)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            for eid in (id_stale, id_pinned):
+                fp = store / "global" / "episodic" / f"{eid.split(':')[1]}.md"
+                txt = fp.read_text(encoding="utf-8")
+                txt = re.sub(r'created:\s*"[^"]+"', f'created: "{old_iso}"', txt)
+                txt = re.sub(r'last_retrieved:\s*"[^"]+"', f'last_retrieved: "{old_iso}"', txt)
+                fp.write_text(txt, encoding="utf-8")
 
             rep = audit_store(store, repo_root=repo, dup_threshold=0.65)
             self.assertEqual(rep["entries"], 4)
             self.assertTrue(any(d["a"] == id_a or d["b"] == id_a for d in rep["near_duplicates"]))
             stale_ids = [s["id"] for s in rep["stale_candidates"]]
             self.assertIn(id_stale, stale_ids)
+            self.assertNotIn(id_pinned, stale_ids)
             missing_paths = [r["path"] for r in rep["missing_path_refs"]]
             self.assertIn("scripts/deleted_old.py", missing_paths)
             self.assertNotIn("scripts/real.py", missing_paths)

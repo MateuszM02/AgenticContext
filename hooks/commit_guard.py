@@ -436,8 +436,6 @@ def _check_skill_and_py39_hygiene(repo: Path, staged: set[str], prefer_wt: set[s
             continue
         txt = raw.decode("utf-8", errors="replace")
         if is_py39 and os.environ.get("AGENTIC_ALLOW_PY310") != "1":
-            if re.search(r"(?m)^[ \t]*match\s+[^:\n]+:\s*$", txt):
-                return f"{rel}: Python 3.10+ match/case in Python 3.9-compatible script."
             try:
                 ast.parse(txt, filename=rel, feature_version=(3, 9))
             except SyntaxError as exc:

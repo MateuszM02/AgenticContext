@@ -33,7 +33,7 @@ class TestCrossOsLint(unittest.TestCase):
 
     def test_suppression_and_clean_negative(self) -> None:
         src = (
-            "import shlex, subprocess\n"
+            "import os, shlex, subprocess\n"
             "from pathlib import Path\n"
             "def _h():\n"
             "    try:\n"
@@ -43,6 +43,12 @@ class TestCrossOsLint(unittest.TestCase):
             "def f(raw, p, root):\n"
             "    a = shlex.split(raw, posix=False)\n"
             "    b = shlex.split(raw)  # cross-os-ok\n"
+            "    if os.name != 'nt':\n"
+            "        c = shlex.split(raw)\n"
+            "    if os.name == 'nt':\n"
+            "        d = shlex.split(raw, posix=False)\n"
+            "    else:\n"
+            "        d = shlex.split(raw)\n"
             "    subprocess.run(['bash', '-c', 'echo'], check=False)  # noqa: cross-os\n"
             "    return p.relative_to(root).as_posix()\n"
         )
@@ -54,6 +60,8 @@ class TestCrossOsLint(unittest.TestCase):
             (root / "install.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
             bad = root / "app.py"
             bad.write_text("import shlex\nx = shlex.split('a b')\n", encoding="utf-8")
+            self.assertEqual([i["rule"] for i in lint_repo_gitattributes(root)], ["COS005"])
+            (root / ".gitattributes").write_text("*.txt text eol=lf\n# *.sh text eol=lf\n", encoding="utf-8")
             self.assertEqual([i["rule"] for i in lint_repo_gitattributes(root)], ["COS005"])
             (root / ".gitattributes").write_text("*.sh text eol=lf\n", encoding="utf-8")
             self.assertEqual(lint_repo_gitattributes(root), [])

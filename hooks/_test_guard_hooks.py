@@ -285,6 +285,10 @@ def test_v150_hardening_and_hooks() -> None:
         py39_target = str(HERE.parent / "scripts" / "_tmp_hygiene_probe.py")
         r_toml = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": py39_target, "Content": "import tomllib\n"}}}, env, args=("--target", "agy", "--event", "pre"))
         assert r_toml.get("decision") == "deny" and "tomllib" in r_toml.get("reason", ""), r_toml
+        r_doc_match = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": py39_target, "Content": '"""Example:\nmatch x:\n    pass\n"""\nX = 1\n'}}}, env, args=("--target", "agy", "--event", "pre"))
+        assert r_doc_match.get("decision") == "allow", r_doc_match
+        r_real_match = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": py39_target, "Content": "match x:\n    case 1:\n        pass\n"}}}, env, args=("--target", "agy", "--event", "pre"))
+        assert r_real_match.get("decision") == "deny" and "Python 3.10+" in r_real_match.get("reason", ""), r_real_match
 
         (tmp / ".agentic-lint.json").write_text(json.dumps({"rules": [{"glob": "*/Scripts/*.PS1", "pattern": r"\?\?", "message": "PS 7-only operator"}]}), encoding="utf-8")
         r_lint = run_hook("dispatch.py", {"toolCall": {"name": "write_file", "args": {"Path": str(tmp / "Scripts" / "demo.ps1"), "Content": "$a = $b ?? $c\n"}}}, env, args=("--target", "agy", "--event", "pre"))

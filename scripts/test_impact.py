@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,6 +39,35 @@ class TestImpact(unittest.TestCase):
         data = json.loads(res.stdout)
         self.assertEqual(data["targets"], ["agentic/usage.py"])
         self.assertIn("scripts/test_usage.py", data["test_refs"])
+
+    def test_empty_and_nonexistent_targets(self) -> None:
+        empty = analyze_impact(REPO, [])
+        self.assertEqual(empty["targets"], [])
+        self.assertEqual(empty["importers"], [])
+        self.assertEqual(empty["test_refs"], [])
+        self.assertEqual(empty["frozen_test_refs"], [])
+        self.assertEqual(empty["monkeypatches"], [])
+        missing = analyze_impact(REPO, ["nope_" + "dir" + "/missing_" + "mod.py"])
+        self.assertEqual(missing["importers"], [])
+        self.assertEqual(missing["test_refs"], [])
+        self.assertEqual(missing["monkeypatches"], [])
+
+    def test_monkeypatch_identifier_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "agentic").mkdir()
+            (root / "agentic" / "common.py").write_text("def bar():\n    return 1\n", encoding="utf-8")
+            (root / "test_demo.py").write_text(
+                'from unittest.mock import patch\n'
+                'def test_it():\n'
+                '    with patch("agentic.common.bar"), patch("uncommon.foo"):\n'
+                '        pass\n',
+                encoding="utf-8",
+            )
+            rep = analyze_impact(root, ["agentic/common.py"])
+            targets = [m["target"] for m in rep["monkeypatches"]]
+            self.assertIn("agentic.common.bar", targets)
+            self.assertNotIn("uncommon.foo", targets)
 
 
 if __name__ == "__main__":

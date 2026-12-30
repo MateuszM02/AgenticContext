@@ -46,7 +46,6 @@ CMD_TOOLS = {"Bash", "PowerShell", "Monitor", "run_command"}
 _HYGIENE_SKIP_EXTS = {".md", ".txt", ".json", ".jsonc", ".toml", ".yaml", ".yml"}
 _HARDCODED_HOME_RE = re.compile(r"(?<![A-Za-z0-9_])(?:/Users/[A-Za-z0-9._-]+/|C:\\Users\\[A-Za-z0-9._-]+\\)")
 _PY310_TOMLLIB_RE = re.compile(r"(?m)^import\s+tomllib\b")
-_PY310_MATCH_RE = re.compile(r"(?m)^[ \t]*match\s+[^:\n]+:\s*$")
 _LIVE_DATA_RE = re.compile(
     r"(?:/library/application support/backup321(?:/|$)|/appdata/local/backup321(?:/|$)"
     r"|%localappdata%[/\\]backup321(?:[/\\]|$)|(?:^|/)(?:users/[^/]+|home/[^/]+)/backup321(?:/|$))",
@@ -152,7 +151,7 @@ def _find_repo_lint_cfg(target_path: str, cwd: str) -> Path | None:
     return None
 
 
-def _check_py39_compat(p_low: str, base: str, text: str, repo_root: Path) -> str | None:
+def _check_py39_compat(p_low: str, base: str, text: str, repo_root: Path, *, is_full_write: bool = True) -> str | None:
     if os.environ.get("AGENTIC_ALLOW_PY310") == "1":
         return None
     repo_low = norm(str(repo_root)).lower().rstrip("/")
@@ -166,14 +165,13 @@ def _check_py39_compat(p_low: str, base: str, text: str, repo_root: Path) -> str
         return None
     if _PY310_TOMLLIB_RE.search(text) and "try:" not in text:
         return f"unguarded `import tomllib` in Python 3.9-compatible {base}; guard with try/except (or set AGENTIC_ALLOW_PY310=1)."
-    if _PY310_MATCH_RE.search(text):
-        return f"Python 3.10+ match/case in Python 3.9-compatible {base} (or set AGENTIC_ALLOW_PY310=1)."
     import ast
 
-    try:
-        ast.parse(text)
-    except SyntaxError:
-        return None
+    if not is_full_write:
+        try:
+            ast.parse(text)
+        except SyntaxError:
+            return None
     try:
         ast.parse(text, feature_version=(3, 9))
     except SyntaxError as exc:
@@ -235,7 +233,7 @@ def check_write_hygiene(ti: dict, cwd: str, repo_root: Path, *, is_full_write: b
         if _HARDCODED_HOME_RE.search(text):
             return f"hardcoded user home path in {base}; use Path.home()/os.path.expanduser (or set AGENTIC_ALLOW_HOME_PATHS=1)."
     if ext == ".py":
-        py_hit = _check_py39_compat(p_low, base, text, repo_root)
+        py_hit = _check_py39_compat(p_low, base, text, repo_root, is_full_write=is_full_write)
         if py_hit:
             return py_hit
     if ext == ".md" and is_full_write:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -47,6 +48,33 @@ class TestSafeHookEdit(unittest.TestCase):
             ok, msg = safe_hook_edit.safe_replace_hook(REPO / "hooks" / "pretool.py", b"X = 1\n")
             self.assertFalse(ok)
             self.assertIn("protected path", msg)
+
+    def test_cli_from_and_stdin_roundtrip(self) -> None:
+        cli = [sys.executable, "-I", str(REPO / "scripts" / "safe_hook_edit.py")]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            hook = root / "cli_hook.py"
+            cand = root / "cand.py"
+            hook.write_bytes(b"V = 0\n")
+            cand.write_bytes(b"V = 1\n")
+
+            ok_from = subprocess.run([*cli, str(hook), "--from", str(cand)], capture_output=True, text=True, check=False)
+            self.assertEqual(ok_from.returncode, 0, ok_from.stderr)
+            self.assertEqual(hook.read_bytes(), b"V = 1\n")
+
+            bad_from = root / "bad.py"
+            bad_from.write_bytes(b"def oops(:\n")
+            res_bad_from = subprocess.run([*cli, str(hook), "--from", str(bad_from)], capture_output=True, text=True, check=False)
+            self.assertNotEqual(res_bad_from.returncode, 0)
+            self.assertEqual(hook.read_bytes(), b"V = 1\n")
+
+            ok_stdin = subprocess.run([*cli, str(hook), "--stdin"], input=b"V = 2\n", capture_output=True, check=False)
+            self.assertEqual(ok_stdin.returncode, 0, ok_stdin.stderr.decode("utf-8", errors="replace"))
+            self.assertEqual(hook.read_bytes(), b"V = 2\n")
+
+            bad_stdin = subprocess.run([*cli, str(hook), "--stdin"], input=b"import nonexistent_pkg_xyz_999\n", capture_output=True, check=False)
+            self.assertNotEqual(bad_stdin.returncode, 0)
+            self.assertEqual(hook.read_bytes(), b"V = 2\n")
 
 
 if __name__ == "__main__":
