@@ -58,9 +58,8 @@ def audit_store(
         if root and root.is_dir():
             for m in _REPO_PATH_RE.finditer(blob):
                 rel = m.group(1).rstrip(".,);:")
-                if "*" in rel or not (root / rel).exists():
-                    if "*" not in rel:
-                        missing_refs.append({"id": entry["id"], "title": entry["title"], "path": rel})
+                if "*" not in rel and not (root / rel).exists():
+                    missing_refs.append({"id": entry["id"], "title": entry["title"], "path": rel})
 
     return {
         "entries": len(entries),

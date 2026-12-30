@@ -14,6 +14,8 @@ _agentic_context_comp() {
     'tools:list/enable/disable optional plugins and MCP servers'
     'memory:manage shared memory store (agent-memory)'
     'scan:run offline Trivy + Opengrep security scan'
+    'lint-os:scan Python code and .gitattributes for cross-OS hazards'
+    'impact:show importers, test/frozen-test refs, monkeypatches, CI buckets'
     'sync-prefs:check or sync chat/preferences.md'
     'build-plugin:build and validate Antigravity plugin bundle'
     'install:run install.py'
@@ -32,6 +34,7 @@ _agentic_context_comp() {
     'stats:show store counts and size'
     'consolidate:merge duplicates and enforce caps'
     'sync:reconcile backup321 *.conflict* files and rebuild INDEX.md'
+    'audit:check duplicates, stale entries, and missing repo paths'
     'reindex:rebuild INDEX.md from store files'
   )
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 def _split_cmd(raw: str) -> list[str]:
     if os.name != "nt":
-        return shlex.split(raw)
+        return shlex.split(raw, posix=True)
     return [
         tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'") else tok
         for tok in shlex.split(raw, posix=False)

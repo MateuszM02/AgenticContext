@@ -16,7 +16,7 @@ _agentic_memory_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
   local prev="${COMP_WORDS[COMP_CWORD-1]}"
   local sub="${COMP_WORDS[$sub_idx]}"
-  local cmds="list recall read write update feedback forget stats consolidate sync reindex"
+  local cmds="list recall read write update feedback forget stats consolidate sync audit reindex"
 
   if [ "$COMP_CWORD" -eq "$sub_idx" ]; then
     _ac_comp_words "$cmds --store -h --help" "$cur"
@@ -51,7 +51,7 @@ _agentic_context_complete() {
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
-  local cmds="help version update status doctor budget usage harden-repo tools memory scan sync-prefs build-plugin install uninstall completion"
+  local cmds="help version update status doctor budget usage harden-repo tools memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
     _ac_comp_words "$cmds -h --help --version" "$cur"

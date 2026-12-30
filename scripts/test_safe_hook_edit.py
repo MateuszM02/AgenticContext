@@ -26,6 +26,11 @@ class TestSafeHookEdit(unittest.TestCase):
             self.assertIn("syntax error", msg_bad)
             self.assertEqual(hook.read_bytes(), b"VAL = 1\n")
 
+            ok_utf8, msg_utf8 = safe_hook_edit.safe_replace_hook(hook, b"\xff\xfe")
+            self.assertFalse(ok_utf8)
+            self.assertIn("invalid UTF-8", msg_utf8)
+            self.assertEqual(hook.read_bytes(), b"VAL = 1\n")
+
             ok_imp, msg_imp = safe_hook_edit.safe_replace_hook(hook, b"import nonexistent_pkg_xyz_123\n")
             self.assertFalse(ok_imp)
             self.assertIn("import failed", msg_imp)
@@ -34,6 +39,7 @@ class TestSafeHookEdit(unittest.TestCase):
             ok_good, _ = safe_hook_edit.safe_replace_hook(hook, b"VAL = 2\n")
             self.assertTrue(ok_good)
             self.assertEqual(hook.read_bytes(), b"VAL = 2\n")
+            self.assertFalse((Path(td) / "__pycache__").exists())
 
     def test_refuses_protected_path_without_env(self) -> None:
         with unittest.mock.patch.dict(os.environ, {}, clear=False):

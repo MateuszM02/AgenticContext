@@ -28,7 +28,10 @@ def safe_replace_hook(
     resolved = target.resolve()
     if is_protected_path(resolved.as_posix(), str(target)):
         return False, f"refusing protected path without AGENTIC_ALLOW_SELF_EDIT=1: {target}"
-    text = candidate_src.decode("utf-8", errors="strict")
+    try:
+        text = candidate_src.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        return False, f"invalid UTF-8 source: {exc}"
     try:
         ast.parse(text, filename=str(target), feature_version=(3, 9))
     except SyntaxError as exc:
@@ -41,7 +44,8 @@ def safe_replace_hook(
         with os.fdopen(fd, "wb") as fh:
             fh.write(candidate_src)
         try:
-            py_compile.compile(str(tmp_path), doraise=True)
+            with tempfile.TemporaryDirectory(prefix="ac-pyc-") as pyc_dir:
+                py_compile.compile(str(tmp_path), cfile=str(Path(pyc_dir) / "out.pyc"), doraise=True)
         except py_compile.PyCompileError as exc:
             return False, f"py_compile failed: {exc}"
         if not syntax_only:
@@ -50,9 +54,12 @@ def safe_replace_hook(
                 f"s=importlib.util.spec_from_file_location('_probe', {str(tmp_path)!r}); "
                 "m=importlib.util.module_from_spec(s); s.loader.exec_module(m)"
             )
-            res = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=15)
+            try:
+                res = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=15)
+            except subprocess.TimeoutExpired:
+                return False, "isolated import probe timed out after 15s"
             if res.returncode != 0:
-                return False, f"isolated import failed: {(res.stderr or res.stdout).strip()[:300]}"
+                return False, f"isolated import failed: {(res.stderr or res.stdout).strip()[-300:]}"
         os.replace(str(tmp_path), str(resolved))
         return True, f"atomically updated {resolved}"
     finally:

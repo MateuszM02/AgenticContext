@@ -29,7 +29,7 @@ Register-ArgumentCompleter -Native -CommandName @(
         return
     }
 
-    $memCmds = @('list', 'recall', 'read', 'write', 'update', 'feedback', 'forget', 'stats', 'consolidate', 'sync', 'reindex')
+    $memCmds = @('list', 'recall', 'read', 'write', 'update', 'feedback', 'forget', 'stats', 'consolidate', 'sync', 'audit', 'reindex')
     $memFlags = @{
         'list'        = @('--scope', '--project', '--limit', '--json', '--store')
         'recall'      = @('--scope', '--project', '--limit', '--json', '--store')
@@ -43,7 +43,7 @@ Register-ArgumentCompleter -Native -CommandName @(
         'forget'      = @('--store')
         'reindex'     = @('--store')
     }
-    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'tools', 'memory', 'scan', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
+    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'tools', 'memory', 'scan', 'lint-os', 'impact', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
 
     $memSub = if ($exeName -eq 'agent-memory' -and $tokens.Count -ge 2) { $tokens[1] } elseif ($tokens.Count -ge 3 -and $tokens[1] -eq 'memory') { $tokens[2] } else { '' }
     $candidates = @()
