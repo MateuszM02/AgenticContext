@@ -40,7 +40,7 @@ def test_spawn_bg_agy_refresh_passes_cache_file() -> None:
         with mock.patch.object(usage.subprocess, "Popen", side_effect=fake_popen):
             usage._spawn_bg_agy_refresh(cache_file=custom_cache)
         code = captured["cmd"][3]
-        assert str(custom_cache) in code, f"missing cache_file in bg code: {code}"
+        assert repr(str(custom_cache)) in code, f"missing cache_file in bg code: {code}"
         assert "cache_file=Path(" in code
 
 

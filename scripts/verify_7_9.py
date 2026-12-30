@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -181,7 +182,7 @@ def check_i9_antigravity_plugin():
         cmd = pre_list[0]["hooks"][0]["command"]
         for payload_cmd, exp in (("rm -rf ~", "deny"), ("git status # raw", "allow")):
             ev = json.dumps({"hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": payload_cmd}}, "cwd": str(tmp)})
-            hr = subprocess.run(["sh", "-c", cmd], input=ev, capture_output=True, text=True)
+            hr = subprocess.run(cmd if os.name == "nt" else ["sh", "-c", cmd], shell=(os.name == "nt"), input=ev, capture_output=True, text=True)
             assert hr.returncode == 0, f"plugin hook failed: {hr.stderr}"
             assert json.loads(hr.stdout).get("decision") == exp, f"{payload_cmd}: {hr.stdout}"
 

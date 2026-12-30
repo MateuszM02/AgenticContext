@@ -180,12 +180,15 @@ def check_pretool_agy():
         out_raw = run_pretool_agy("run_command", {"CommandLine": "git status # raw"}, tmp)
         assert out_raw == {"decision": "allow"}, f"git status # raw: {out_raw}"
 
-        # Quiet rewrite uses executable Python
+        # Quiet rewrite uses executable Python (intentionally disabled for Antigravity on Windows)
         out = run_pretool_agy("run_command", {"CommandLine": "npm test"}, tmp)
-        assert out.get("decision") == "allow", out
-        rw = out.get("overwrite", {}).get("CommandLine", "")
-        parts = shlex.split(rw)
-        assert parts and (os.path.exists(parts[0]) or shutil.which(parts[0])), f"bad python in rewrite: {rw}"
+        if os.name == "nt":
+            assert out == {"decision": "allow"}, f"expected allow on Windows agy npm test: {out}"
+        else:
+            assert out.get("decision") == "allow", out
+            rw = out.get("overwrite", {}).get("CommandLine", "")
+            parts = shlex.split(rw)
+            assert parts and (os.path.exists(parts[0]) or shutil.which(parts[0])), f"bad python in rewrite: {rw}"
 
         # Read tools
         for tool, key in (("read_file", "Path"), ("view_file", "AbsolutePath")):
@@ -305,18 +308,18 @@ def check_clean_install_parity():
             assert (home / ".gemini" / "config" / "skills" / rel).read_bytes() == b0
             assert (home / ".gemini" / "antigravity-cli" / "skills" / rel).read_bytes() == b0
 
-        # Execute installed Antigravity PreToolUse command via sh -c
+        # Execute installed Antigravity PreToolUse command via cmd.exe (Windows) or sh -c (POSIX)
         agy_cmd = gh["rulesync"]["PreToolUse"][0]["hooks"][0]["command"]
         for payload_cmd, exp in (("rm -rf ~", "deny"), ("git status", "allow")):
             ev = json.dumps({"hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": payload_cmd}}, "cwd": str(home)})
-            res = subprocess.run(["sh", "-c", agy_cmd], input=ev, capture_output=True, text=True)
+            res = subprocess.run(agy_cmd if os.name == "nt" else ["sh", "-c", agy_cmd], shell=(os.name == "nt"), input=ev, capture_output=True, text=True)
             assert res.returncode == 0, f"agy hook cmd failed: {res.stderr}"
             assert json.loads(res.stdout).get("decision") == exp, f"{payload_cmd}: {res.stdout}"
 
-        # Execute installed Claude PreToolUse command via sh -c
+        # Execute installed Claude PreToolUse command via cmd.exe (Windows) or sh -c (POSIX)
         cl_cmd = cs["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         ev_cl = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}, "cwd": str(home)})
-        res_cl = subprocess.run(["sh", "-c", cl_cmd], input=ev_cl,
+        res_cl = subprocess.run(cl_cmd if os.name == "nt" else ["sh", "-c", cl_cmd], shell=(os.name == "nt"), input=ev_cl,
                                 env=dict(os.environ, CLAUDE_GLOBAL_DIR=str(REPO)), capture_output=True, text=True)
         assert res_cl.returncode == 0, f"claude hook cmd failed: {res_cl.stderr}"
         assert json.loads(res_cl.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"

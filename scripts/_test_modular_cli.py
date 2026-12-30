@@ -139,12 +139,16 @@ def _check_cli_help_and_completions(cli_script: Path, cli_meta) -> None:
     for sh in cli_meta.COMPLETION_FILES:
         r_c = subprocess.run([sys.executable, "-I", str(cli_script), "completion", sh], cwd=REPO, capture_output=True, text=True)
         assert r_c.returncode == 0 and "agentic-context" in r_c.stdout and "agent-memory" in r_c.stdout
+    bash_bin = shutil.which("bash")
+    if os.name == "nt" and bash_bin and bash_bin.replace("\\", "/").lower().endswith("system32/bash.exe"):
+        git_bash = Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "Git" / "bin" / "bash.exe"
+        bash_bin = str(git_bash) if git_bash.is_file() else None
     for tool, args in (
-        ("bash", ["bash", "-n", str(REPO / "completions" / "agentic-context.bash")]),
-        ("zsh", ["zsh", "-n", str(REPO / "completions" / "_agentic-context")]),
-        ("pwsh", ["pwsh", "-NoProfile", "-Command", f". '{REPO / 'completions' / 'agentic-context-completer.ps1'}'"]),
+        (bash_bin, [bash_bin or "bash", "-n", str(REPO / "completions" / "agentic-context.bash")]),
+        (shutil.which("zsh"), ["zsh", "-n", str(REPO / "completions" / "_agentic-context")]),
+        (shutil.which("pwsh"), ["pwsh", "-NoProfile", "-Command", f". '{REPO / 'completions' / 'agentic-context-completer.ps1'}'"]),
     ):
-        if shutil.which(tool):
+        if tool:
             assert subprocess.run(args, capture_output=True, text=True).returncode == 0, tool
 
 

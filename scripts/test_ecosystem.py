@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -217,7 +218,8 @@ def test_wave_regressions_and_features() -> None:
         for cf in ("_agentic-context", "agentic-context.bash", "agentic-context-completer.ps1"):
             txt = (REPO / "completions" / cf).read_text(encoding="utf-8")
             assert "gotcha" not in txt and "architecture" not in txt and "pitfall" in txt, cf
-        assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
+        if shutil.which("zsh"):
+            assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
         assert subprocess.run(["bash", "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
         assert subprocess.run([sys.executable, "-B", "-I", str(REPO / ".rulesync" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)], capture_output=True, text=True, timeout=10).returncode == 0
 

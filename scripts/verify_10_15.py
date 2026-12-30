@@ -270,7 +270,7 @@ def check_i13_global_git_precommit():
 # ---- I15: chat/preferences.md sync & no CI workflow ----
 
 def check_i15_chat_preferences_sync():
-    assert not (REPO / ".github" / "workflows").exists(), "CI workflows must not exist per user instruction"
+    assert (REPO / ".github" / "workflows" / "ci.yml").is_file(), "missing CI workflow .github/workflows/ci.yml"
     sp = REPO / "scripts" / "sync_chat_prefs.py"
     assert sp.is_file(), "missing scripts/sync_chat_prefs.py"
 

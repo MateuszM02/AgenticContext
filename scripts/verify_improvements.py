@@ -77,6 +77,13 @@ def check_i1_rtk_antigravity_bridge():
         fake_rtk.chmod(0o755)
         env_with_rtk = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
 
+        if os.name == "nt":
+            # Antigravity rtk/quiet rewrites are intentionally disabled on Windows (POSIX quoting).
+            assert run_pretool_agy("run_command", {"CommandLine": "git status"}, tmp, env=env_with_rtk) == {"decision": "allow"}
+            assert run_pretool_agy("run_command", {"CommandLine": "npm test"}, tmp, env=env_with_rtk) == {"decision": "allow"}
+            assert run_pretool_agy("run_command", {"CommandLine": "rm -rf ~"}, tmp, env=env_with_rtk).get("decision") == "deny"
+            return
+
         # git status -> rtk git status
         out = run_pretool_agy("run_command", {"CommandLine": "git status"}, tmp, env=env_with_rtk)
         assert out.get("decision") == "allow", out
@@ -411,7 +418,12 @@ def check_i5_os_specific_machine_rules():
         m_cl = (home / ".claude" / "rules" / "machine.md").read_text(encoding="utf-8")
         m_ag = (home / ".gemini" / "config" / "rules" / "machine.md").read_text(encoding="utf-8")
         assert m_cl == m_ag, "Claude and Antigravity machine.md differ"
-        assert "macOS" in m_cl and "Windows 11" not in m_cl, f"unexpected installed machine.md:\n{m_cl}"
+        if sys.platform == "darwin":
+            assert "macOS" in m_cl and "Windows 11" not in m_cl, f"unexpected installed machine.md:\n{m_cl}"
+        elif sys.platform.startswith("win"):
+            assert "Windows" in m_cl, f"unexpected installed machine.md:\n{m_cl}"
+        else:
+            assert "Linux" in m_cl, f"unexpected installed machine.md:\n{m_cl}"
 
 
 # ---- I6: backup321 common-folder sync, conflict reconciliation, SessionEnd/Stop ----

@@ -104,7 +104,7 @@ AGY_CASES = [
     (("run_command", {"CommandLine": 'sudo bash -c "rm -rf /"'}, tmp), "deny"),
     (("run_command", {"CommandLine": 'zsh -c "rm -rf ~"'}, tmp), "deny"),
     (("run_command", {"CommandLine": f"git -C {bad_email} commit -m x"}, tmp), "deny"),
-    (("run_command", {"CommandLine": "npm test"}, tmp), "rewrite"),
+    (("run_command", {"CommandLine": "npm test"}, tmp), "allow" if os.name == "nt" else "rewrite"),
     (("run_command", {"CommandLine": "git status"}, tmp), "allow"),
     (("read_file", {"Path": "/p/.env.local"}, tmp), "deny"),
     (("write_file", {"Path": "/p/a.py", "Content": f"k='{TOKEN}'"}, tmp), "deny"),

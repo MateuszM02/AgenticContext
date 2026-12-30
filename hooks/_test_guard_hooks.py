@@ -38,6 +38,7 @@ def init_repo(path: Path) -> Path:
     git(path, "init", "-q")
     git(path, "config", "user.email", "96058912+MateuszM02@users.noreply.github.com")
     git(path, "config", "user.name", "t")
+    git(path, "config", "core.autocrlf", "false")
     return path
 
 
@@ -112,6 +113,45 @@ def test_commit_guard() -> None:
         git(srepo, "add", "bad_syn.sh")
         r = run_hook("commit_guard.py", agy_pre("run_command", {"CommandLine": f"git -C {srepo} commit -m c"}, tmp))
         assert r["decision"] == "deny" and "syntax error" in r["reason"], r
+
+    import commit_guard as _cg
+    from pathlib import PureWindowsPath as _PWP
+    from unittest import mock as _mock
+
+    class _FakeWinPath:
+        def __init__(self, p: object) -> None:
+            self._p = _PWP(str(p))
+        @property
+        def parent(self) -> "_FakeWinPath":
+            return _FakeWinPath(self._p.parent)
+        def resolve(self) -> "_FakeWinPath":
+            return self
+        def __truediv__(self, other: object) -> "_FakeWinPath":
+            parts = list(self._p.parts)
+            for seg in str(other).replace("\\", "/").split("/"):
+                if seg == "..":
+                    if len(parts) > 1:
+                        parts.pop()
+                elif seg and seg != ".":
+                    parts.append(seg)
+            return _FakeWinPath(_PWP(*parts))
+        def is_file(self) -> bool:
+            return str(self._p).replace("\\", "/").endswith("Git/bin/bash.exe")
+        def __str__(self) -> str:
+            return str(self._p)
+
+    def _fake_which(name: str) -> str | None:
+        if name == "bash":
+            return r"C:\Windows\System32\bash.exe"
+        if name == "git":
+            return r"C:\Program Files\Git\cmd\git.exe"
+        return None
+
+    with _mock.patch.object(_cg.os, "name", "nt"), \
+         _mock.patch.object(_cg, "Path", _FakeWinPath), \
+         _mock.patch.object(_cg.shutil, "which", side_effect=_fake_which):
+        found = _cg._find_bash()
+        assert found and "system32" not in found.lower() and found.replace("\\", "/").endswith("Git/bin/bash.exe"), found
 
 
 def test_agy_guard() -> None:
