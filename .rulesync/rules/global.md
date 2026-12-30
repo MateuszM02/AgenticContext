@@ -20,7 +20,7 @@ Apply every session. Project `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` or direct user 
 - Keep secrets in env vars or ignored `.env`; scan diffs for keys before committing.
 - New dependencies must be maintained and permissively licensed (MIT, Apache-2.0, BSD).
 - Check for existing projects (`find-repo`, `check-repo`) before building from scratch.
-- Official docs for the installed version are read instead of guessing APIs.
+- Read official docs for installed libraries, run `<cli> --help` for CLI flags, and check live runner manifests before guessing APIs or CI versions.
 - User-facing apps install in one command, shown first in `README.md`.
 - For non-trivial bugs, prove a one-sentence evidence-backed root cause before editing (or `root-cause-debugger`); never stack speculative fixes.
 - Divergence gate & scope: if a request conflicts with existing specs/code, stop and ask before guessing; note out-of-scope improvements as follow-ups instead of expanding the diff.
