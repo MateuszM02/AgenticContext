@@ -17,6 +17,7 @@ from agentic.cli_commands import (  # noqa: E402
     cmd_budget,
     cmd_completion,
     cmd_harden_repo,
+    cmd_lint_os,
     cmd_status,
     cmd_tools,
     cmd_update as _cmd_update_impl,
@@ -43,6 +44,7 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
   memory <args...>               manage shared memory store (delegates to agent-memory)
   scan [PATH] [--all]            run offline Trivy + Opengrep scan (delegates to security-scan)
+  lint-os [PATH...] [--json]     scan Python code and .gitattributes for cross-OS hazards
   sync-prefs [--check|--write]   check or update chat/preferences.md from global.md
   build-plugin [args...]         build and validate Antigravity plugin bundle
   install [args...]              run install.py (--antigravity-plugin, --with-git-hook, --home DIR)
@@ -69,7 +71,7 @@ _PASS_THROUGH = {
     "install": ("install.py", True, ()),
 }
 _HELP_TOPICS = {
-    "memory", "scan", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
+    "memory", "scan", "lint-os", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
     "version", "update", "status", "budget", "usage", "harden-repo", "tools", "completion",
 }
 _CMD_HANDLERS = {
@@ -78,6 +80,7 @@ _CMD_HANDLERS = {
     "budget": cmd_budget,
     "usage": cmd_usage,
     "harden-repo": cmd_harden_repo,
+    "lint-os": cmd_lint_os,
     "tools": cmd_tools,
     "completion": cmd_completion,
 }
@@ -144,6 +147,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tl.add_argument("--agent", choices=("all", "agy", "claude", "codex", "copilot", "cursor"), default="all")
     p_tl.add_argument("--home", type=Path, help="manage configs under this folder instead of HOME")
     p_tl.add_argument("--json", action="store_true")
+
+    p_lo = sub.add_parser("lint-os")
+    p_lo.add_argument("paths", nargs="*", help="files or directories to scan (default: cwd)")
+    p_lo.add_argument("--json", action="store_true")
 
     sub.add_parser("completion").add_argument("shell", choices=("zsh", "bash", "pwsh"))
     return ap

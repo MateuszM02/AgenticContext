@@ -427,6 +427,21 @@ def cmd_harden_repo(args: argparse.Namespace) -> int:
     return 1 if any(r["status"] in ("error", "partial") for r in results) else 0
 
 
+def cmd_lint_os(args: argparse.Namespace, repo: Path = REPO) -> int:
+    from agentic.cross_os_lint import lint_paths
+
+    targets = [Path(p) for p in (args.paths or [str(Path.cwd())])]
+    findings = lint_paths(targets, root=Path.cwd())
+    if args.json:
+        print(json.dumps(findings, indent=2))
+    else:
+        for item in findings:
+            print(f"{item['file']}:{item['line']} [{item['rule']}] {item['message']}")
+        if not findings:
+            print("OK: no cross-OS lint findings.")
+    return 1 if findings else 0
+
+
 def cmd_completion(args: argparse.Namespace, repo: Path = REPO) -> int:
     from agentic.installer.cli_meta import COMPLETION_FILES
 

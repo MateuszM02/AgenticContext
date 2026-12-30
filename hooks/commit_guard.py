@@ -392,6 +392,33 @@ def _check_staged_privacy(root: Path, staged: set[str], prefer_wt: set[str]) -> 
     return None
 
 
+def _check_cross_os_staged(root: Path, staged: set[str], prefer_wt: set[str]) -> str | None:
+    if os.environ.get("AGENTIC_SKIP_CROSS_OS_LINT") == "1":
+        return None
+    py_targets = [
+        f for f in sorted(staged)
+        if f.endswith(".py")
+        and not Path(f).name.startswith(("test_", "_test_", "verify_"))
+    ]
+    if not py_targets:
+        return None
+    repo_root = str(HOOKS_DIR.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    try:
+        from agentic.cross_os_lint import lint_python_source
+    except ImportError:
+        return None
+    hits: list[str] = []
+    for rel in py_targets:
+        raw = _read_staged_or_wt(root, rel, staged, prefer_wt)
+        if raw is None:
+            continue
+        for item in lint_python_source(raw.decode("utf-8", errors="replace"), rel):
+            hits.append(f"{item['file']}:{item['line']} [{item['rule']}] {item['message']}")
+    return "; ".join(hits[:3]) if hits else None
+
+
 def _run_commit_checks(root: Path, staged: set[str], prefer_wt: set[str]) -> tuple[str, str] | None:
     for check in (_check_versions, _check_shell_lint, _check_extra_lint):
         err = check(root, staged, prefer_wt)
@@ -400,6 +427,9 @@ def _run_commit_checks(root: Path, staged: set[str], prefer_wt: set[str]) -> tup
     priv = _check_staged_privacy(root, staged, prefer_wt)
     if priv:
         return ("ask", priv)
+    cos = _check_cross_os_staged(root, staged, prefer_wt)
+    if cos:
+        return ("ask", f"cross-os lint: {cos} (add `# cross-os-ok` or set AGENTIC_SKIP_CROSS_OS_LINT=1)")
     return None
 
 
