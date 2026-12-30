@@ -48,6 +48,7 @@ _MCP_WRITE_RE = re.compile(r"write|edit|create|push|update|send|post|upload|subm
 
 __all__ = [
     "_check_live_personal_data",
+    "_check_scope_lock",
     "_check_write_hygiene",
     "evaluate_pretool",
     "evaluate_stop",
@@ -65,6 +66,12 @@ def _check_privacy_leak(ti: dict, cwd: str) -> str | None:
     from _dispatch_guards import check_privacy_leak
 
     return check_privacy_leak(ti, cwd)
+
+
+def _check_scope_lock(ti: dict, cwd: str) -> tuple[str, str] | None:
+    from _dispatch_guards import check_scope_lock
+
+    return check_scope_lock(ti, cwd)
 
 
 def _check_write_hygiene(ti: dict, cwd: str) -> str | None:
@@ -172,6 +179,9 @@ def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
         hyg_hit = _check_write_hygiene(ti, cwd)
         if hyg_hit:
             return eff_target, _format_decision(eff_target, "deny", f"hygiene: {hyg_hit}")
+        scope_hit = _check_scope_lock(ti, cwd)
+        if scope_hit:
+            return eff_target, _format_decision(eff_target, scope_hit[0], f"scope-lock: {scope_hit[1]}")
         priv_hit = _check_privacy_leak(ti, cwd)
         if priv_hit:
             return eff_target, _format_decision(eff_target, "ask", f"privacy: {priv_hit}")

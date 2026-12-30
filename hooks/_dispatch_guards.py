@@ -410,3 +410,91 @@ def check_live_personal_data(tool: str, ti: dict, cwd: str) -> str | None:
             if cur_dir and _LIVE_DATA_PATH_RE.search(cur_dir) and _LIVE_DATA_PATH_RE.search(shared_re.sub("", cur_dir)):
                 return "modifying live backup321 personal data dir via shell is blocked; set AGENTIC_ALLOW_LIVE_DATA=1 if intended."
     return None
+
+
+def _strip_dot_slash(path_s: str) -> str:
+    norm_s = path_s.replace("\\", "/")
+    while norm_s.startswith("./"):
+        norm_s = norm_s[2:]
+    return norm_s
+
+
+def _match_scope_glob(rel: str, pat: str) -> bool:
+    rel_n, pat_n = _strip_dot_slash(rel), _strip_dot_slash(pat)
+    if not pat_n:
+        return False
+    if pat_n.endswith("/"):
+        return rel_n.startswith(pat_n)
+    out = ["^"]
+    i, n = 0, len(pat_n)
+    while i < n:
+        if pat_n[i : i + 3] == "**/":
+            out.append("(?:.*/)?")
+            i += 3
+        elif pat_n[i : i + 2] == "**":
+            out.append(".*")
+            i += 2
+        elif pat_n[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pat_n[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pat_n[i]))
+            i += 1
+    out.append("$")
+    return bool(re.match("".join(out), rel_n, re.I if os.name == "nt" else 0))
+
+
+def _resolve_scope_file(git_root: Path | None) -> Path | None:
+    env_scope = os.environ.get("AGENTIC_SCOPE_FILE", "").strip()
+    if env_scope:
+        sp = Path(env_scope)
+        return sp if sp.is_file() else None
+    if git_root is not None:
+        sp = git_root / ".agentic-scope.json"
+        return sp if sp.is_file() else None
+    return None
+
+
+def check_scope_lock(ti: dict, cwd: str) -> tuple[str, str] | None:
+    """Opt-in scope lock guard: warns (`ask`) or blocks (`deny`) edits outside `.agentic-scope.json`."""
+    if os.environ.get("AGENTIC_ALLOW_OUT_OF_SCOPE") == "1":
+        return None
+    raw_p, _ = extract_target_and_text(ti)
+    if not raw_p:
+        return None
+    target = Path(norm(raw_p, cwd))
+    git_root = _find_git_root(target)
+    scope_path = _resolve_scope_file(git_root)
+    if scope_path is None:
+        return None
+    try:
+        cfg = json.loads(scope_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ("ask", f"invalid scope lock JSON in {scope_path.name}; fix or set AGENTIC_ALLOW_OUT_OF_SCOPE=1.")
+    if not isinstance(cfg, dict):
+        return ("ask", f"invalid scope lock JSON in {scope_path.name}; fix or set AGENTIC_ALLOW_OUT_OF_SCOPE=1.")
+    mode = "deny" if str(cfg.get("mode") or "ask").lower() == "deny" else "ask"
+    try:
+        target_res = target.resolve()
+        if target_res == scope_path.resolve():
+            return (mode, f"editing active scope lock {scope_path.name} requires confirmation (or set AGENTIC_ALLOW_OUT_OF_SCOPE=1).")
+    except OSError:
+        target_res = target
+    allowed = [p for p in (cfg.get("allowed_paths") or []) if isinstance(p, str) and p.strip()]
+    if not allowed:
+        return None
+    scope_root = git_root or scope_path.parent
+    try:
+        rel = target_res.relative_to(scope_root.resolve()).as_posix()
+    except (OSError, ValueError):
+        rel = target_res.as_posix()
+    target_posix = target_res.as_posix()
+    for pat in allowed:
+        pat_n = pat.replace("\\", "/")
+        is_abs = pat_n.startswith("/") or (len(pat_n) >= 3 and pat_n[1:3] == ":/")
+        if _match_scope_glob(target_posix if is_abs else rel, pat_n):
+            return None
+    return (mode, f"{rel} is outside {scope_path.name} allowed_paths (update scope or set AGENTIC_ALLOW_OUT_OF_SCOPE=1).")

@@ -75,6 +75,7 @@ Keep personal folder names and private terms out of git by storing them in `~/.c
 - `live_data_allowed_subdirs`: extra writable subpaths under `~/backup321/common/` (only `agentic-memory` is allowed by default).
 - `private_terms`: literal case-insensitive terms that trigger a privacy-leak `ask` warning on edits to non-ignored files in any git repo.
 - `private_allowlist_repos` / `private_allowlist_strings`: opt-out repos or intentional example strings. You can also add `privacy-ok` on a specific line or set `AGENTIC_ALLOW_PRIVATE_DETAILS=1`.
+- Optional per-repo `.agentic-scope.json` (`{"allowed_paths": ["src/**/*.py", "docs/"], "mode": "ask"}`; override path with `AGENTIC_SCOPE_FILE` or bypass with `AGENTIC_ALLOW_OUT_OF_SCOPE=1`): keeps edits inside planned paths and self-protects the scope file (`0` overhead when absent).
 
 ## Update and uninstall
 
@@ -121,7 +122,7 @@ python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 
 <details>
 <summary>All hook scripts and triggers</summary>
 
-- `dispatch.py` (`PreToolUse` + `Stop`, all 5 agents): runs `agentic.guard` (same fail-closed rules as `pretool.py`), write-hygiene lint, live `backup321` data-dir guard (extended via `local-guards.json`), privacy-leak `ask` warnings on non-ignored repo edits (all text extensions, public and private repos), `commit_guard`, and `agy_guard` in one Python VM (~85-105 ms median). On `Stop`, runs `verify_stop.evaluate()` first and skips `session_end.evaluate()` reflection/watermark on fail or timeout.
+- `dispatch.py` (`PreToolUse` + `Stop`, all 5 agents): runs `agentic.guard` (same fail-closed rules as `pretool.py`), write-hygiene lint, live `backup321` data-dir guard (extended via `local-guards.json`), opt-in `.agentic-scope.json` scope-lock guard, privacy-leak `ask` warnings on non-ignored repo edits (all text extensions, public and private repos), `commit_guard`, and `agy_guard` in one Python VM (~85-105 ms median). On `Stop`, runs `verify_stop.evaluate()` first and skips `session_end.evaluate()` reflection/watermark on fail or timeout.
 - `pretool.py` (standalone self-protected guard): denies secrets, destructive shell commands, pipe-to-shell downloads, force pushes, `--no-verify`, and edits to live guard/hook files (`AGENTIC_ALLOW_SELF_EDIT=1` overrides). Fails closed (`exit 2`).
 - `commit_guard.py` (on `git commit`): enforces manifest version parity, opt-in app version bumps, `CHANGELOG.md` headings, BOM/CRLF/syntax lint on `.sh`/`.ps1`/`completions/`, check-only `ruff`/`actionlint` when installed, and staged `+` diff privacy-leak `ask` warnings.
 - `agy_guard.py`: blocks invalid `agy --mode default` / legacy Gemini `<=3` slugs and asks before launching LLM eval harnesses (`AGENTIC_ALLOW_LLM_EVAL=1` overrides).

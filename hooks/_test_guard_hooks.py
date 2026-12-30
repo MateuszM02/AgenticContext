@@ -385,3 +385,83 @@ def test_privacy_and_local_guards() -> None:
         (repo / "newdir" / "leak2.md").write_text(f"Mail: {email_sample}\n", encoding="utf-8")
         r_untracked = run_hook("commit_guard.py", {"toolCall": {"name": "run_command", "args": {"CommandLine": f'git -C "{repo}" add -A && git -C "{repo}" commit -m sub'}}}, env)
         assert r_untracked.get("decision") == "ask" and "leak2.md" in r_untracked.get("reason", ""), r_untracked
+
+
+def test_scope_lock() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        repo = tmp / "scoperepo"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        base_env = dict(os.environ)
+        base_env.pop("AGENTIC_SCOPE_FILE", None)
+        base_env.pop("AGENTIC_ALLOW_OUT_OF_SCOPE", None)
+
+        def write_agy(path: Path, extra_env: dict | None = None) -> dict:
+            e = dict(base_env, **(extra_env or {}))
+            return run_hook(
+                "dispatch.py",
+                {"toolCall": {"name": "write_file", "args": {"Path": str(path), "Content": "ok = 1\n"}}},
+                e,
+                args=("--target", "agy", "--event", "pre"),
+            )
+
+        def write_claude(path: Path, extra_env: dict | None = None) -> dict:
+            e = dict(base_env, **(extra_env or {}))
+            return run_hook(
+                "dispatch.py",
+                {"tool_name": "Write", "tool_input": {"file_path": str(path), "content": "ok = 1\n"}, "cwd": str(repo)},
+                e,
+                args=("--target", "claude", "--event", "pre"),
+            )
+
+        # 1. No .agentic-scope.json -> no-op allow
+        assert write_agy(repo / "anywhere.py").get("decision") == "allow"
+
+        # 2. Invalid JSON -> ask (never silently ignored)
+        scope_file = repo / ".agentic-scope.json"
+        scope_file.write_text("{broken", encoding="utf-8")
+        r_bad = write_agy(repo / "src" / "a.py")
+        assert r_bad.get("decision") == "ask" and "scope-lock:" in r_bad.get("reason", ""), r_bad
+
+        # 3. Default mode ("ask"): allowed exact, **/*.py (0 and nested dirs), dir prefix docs/
+        scope_file.write_text(json.dumps({
+            "allowed_paths": ["src/**/*.py", "docs/", "README.md"],
+        }), encoding="utf-8")
+        assert write_agy(repo / "src" / "a.py").get("decision") == "allow"
+        assert write_agy(repo / "src" / "sub" / "deep.py").get("decision") == "allow"
+        assert write_agy(repo / "docs" / "guide.md").get("decision") == "allow"
+        assert write_agy(repo / "README.md").get("decision") == "allow"
+
+        # Out-of-scope -> ask (AGY + Claude formats)
+        r_ask_agy = write_agy(repo / "docs2" / "note.md")
+        assert r_ask_agy.get("decision") == "ask" and "scope-lock:" in r_ask_agy.get("reason", ""), r_ask_agy
+        r_ask_cl = write_claude(repo / "other.py")
+        hso = r_ask_cl.get("hookSpecificOutput") or {}
+        assert hso.get("permissionDecision") == "ask" and "scope-lock:" in hso.get("permissionDecisionReason", ""), r_ask_cl
+
+        # Self-protection of .agentic-scope.json
+        r_self = write_agy(scope_file)
+        assert r_self.get("decision") == "ask" and "scope-lock:" in r_self.get("reason", ""), r_self
+
+        # Escape env var bypasses
+        assert write_agy(repo / "other.py", {"AGENTIC_ALLOW_OUT_OF_SCOPE": "1"}).get("decision") == "allow"
+
+        # 4. mode: "deny" blocks out-of-scope and self-edit
+        scope_file.write_text(json.dumps({
+            "allowed_paths": ["src/**/*.py"],
+            "mode": "deny",
+        }), encoding="utf-8")
+        r_deny = write_agy(repo / "other.py")
+        assert r_deny.get("decision") == "deny" and "scope-lock:" in r_deny.get("reason", ""), r_deny
+        r_self_deny = write_claude(scope_file)
+        assert (r_self_deny.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny", r_self_deny
+
+        # 5. AGENTIC_SCOPE_FILE override works outside a git repo
+        ext_dir = tmp / "nongit"
+        ext_dir.mkdir()
+        ext_scope = ext_dir / "custom-scope.json"
+        ext_scope.write_text(json.dumps({"allowed_paths": ["keep.txt"], "mode": "deny"}), encoding="utf-8")
+        assert write_agy(ext_dir / "keep.txt", {"AGENTIC_SCOPE_FILE": str(ext_scope)}).get("decision") == "allow"
+        r_ext_deny = write_agy(ext_dir / "drop.txt", {"AGENTIC_SCOPE_FILE": str(ext_scope)})
+        assert r_ext_deny.get("decision") == "deny" and "scope-lock:" in r_ext_deny.get("reason", ""), r_ext_deny
