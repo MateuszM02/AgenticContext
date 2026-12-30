@@ -116,11 +116,23 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             home / ".agents" / "skills" / "readme-craft" / "SKILL.md",
             home / ".copilot" / "skills" / "readme-craft" / "SKILL.md",
             home / ".cursor" / "skills" / "readme-craft" / "SKILL.md",
+            home / ".claude" / "skills" / "feature-workflow" / "SKILL.md",
+            home / ".gemini" / "config" / "skills" / "feature-workflow" / "SKILL.md",
+            home / ".agents" / "skills" / "feature-workflow" / "SKILL.md",
+            home / ".copilot" / "skills" / "feature-workflow" / "SKILL.md",
+            home / ".cursor" / "skills" / "feature-workflow" / "SKILL.md",
+            home / ".agents" / "skills" / "feature-workflow" / "references" / "spec-and-validation.md",
+            home / ".copilot" / "skills" / "feature-workflow" / "references" / "debug-protocol.md",
             home / ".claude" / "agents" / "cross-os-auditor.md",
             home / ".gemini" / "config" / "agents" / "cross-os-auditor.md",
             home / ".codex" / "agents" / "cross-os-auditor.toml",
             home / ".copilot" / "agents" / "cross-os-auditor.agent.md",
             home / ".cursor" / "agents" / "cross-os-auditor.md",
+            home / ".claude" / "agents" / "root-cause-debugger.md",
+            home / ".gemini" / "config" / "agents" / "root-cause-debugger.md",
+            home / ".codex" / "agents" / "root-cause-debugger.toml",
+            home / ".copilot" / "agents" / "root-cause-debugger.agent.md",
+            home / ".cursor" / "agents" / "root-cause-debugger.md",
         ):
             assert p.is_file(), f"missing generated file: {p}"
 
@@ -158,10 +170,15 @@ def test_five_agent_install_uninstall_roundtrip() -> None:
             txt = hp.read_text()
             assert marker in txt and "hook_adapter.py" not in txt and "memory_recall.py" not in txt, hp
         assert not (home / ".config" / "mcpls" / "mcpls.toml").exists()
-        for gone_skill in ("repo-architect", "upgrade-loop", "testing-workflow", "frontend-design", "readme-craft"):
+        for gone_skill in ("repo-architect", "upgrade-loop", "testing-workflow", "frontend-design", "readme-craft", "feature-workflow"):
             assert not (home / ".agents" / "skills" / gone_skill).exists()
         assert not (home / ".copilot" / "skills" / "readme-craft").exists()
         assert not (home / ".cursor" / "skills" / "readme-craft").exists()
+        assert not (home / ".copilot" / "skills" / "feature-workflow").exists()
+        assert not (home / ".cursor" / "skills" / "feature-workflow").exists()
+        assert not (home / ".claude" / "agents" / "root-cause-debugger.md").exists()
+        assert not (home / ".codex" / "agents" / "root-cause-debugger.toml").exists()
+        assert not (home / ".copilot" / "agents" / "root-cause-debugger.agent.md").exists()
 
 
 def test_readme_craft_audit() -> None:
