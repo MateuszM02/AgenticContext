@@ -131,24 +131,26 @@ class TestPowerShellWrappersAndCompletions(unittest.TestCase):
                 for tok in ("-Yes", "-Home", "-Dir"):
                     self.assertIn(tok, r_uh.stdout)
 
-                for script, bad in (
-                    (REPO / "install.ps1", "-BogusFlag"),
-                    (REPO / "install.ps1", "--yes"),
-                    (REPO / "uninstall.ps1", "-BogusFlag"),
-                    (REPO / "uninstall.ps1", "--yes"),
-                ):
-                    r_bad = subprocess.run(
-                        [ps, "-NoProfile", "-File", str(script), bad],
-                        stdin=subprocess.DEVNULL,
-                        capture_output=True,
-                        text=True,
-                        timeout=20,
-                        check=False,
-                    )
-                    self.assertNotEqual(r_bad.returncode, 0, f"{ps} {script.name} {bad} should fail")
-
                 with tempfile.TemporaryDirectory() as td:
                     home = Path(td)
+                    safe_env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+                    for script, bad in (
+                        (REPO / "install.ps1", "-BogusFlag"),
+                        (REPO / "install.ps1", "--bogus-flag"),
+                        (REPO / "uninstall.ps1", "-BogusFlag"),
+                        (REPO / "uninstall.ps1", "--bogus-flag"),
+                    ):
+                        r_bad = subprocess.run(
+                            [ps, "-NoProfile", "-File", str(script), bad],
+                            env=safe_env,
+                            stdin=subprocess.DEVNULL,
+                            capture_output=True,
+                            text=True,
+                            timeout=20,
+                            check=False,
+                        )
+                        self.assertNotEqual(r_bad.returncode, 0, f"{ps} {script.name} {bad} should fail")
+
                     manifest = home / ".local" / "state" / "agentic-context" / "install-manifest.json"
                     manifest.parent.mkdir(parents=True, exist_ok=True)
                     manifest.write_text("{bad json", encoding="utf-8")
@@ -158,6 +160,7 @@ class TestPowerShellWrappersAndCompletions(unittest.TestCase):
                     r_u = subprocess.run(
                         [ps, "-NoProfile", "-File", str(REPO / "uninstall.ps1"), "-Home", str(home), "-Yes"],
                         cwd=str(REPO),
+                        env=safe_env,
                         stdin=subprocess.DEVNULL,
                         capture_output=True,
                         text=True,

@@ -175,15 +175,17 @@ class TestCliCommandsAndMismatch(unittest.TestCase):
             work = root / "work"
             subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
             subprocess.run(["git", "clone", "-q", str(origin), str(work)], check=True)
+            subprocess.run(["git", "-C", str(work), "checkout", "-q", "-B", "main"], check=True)
             subprocess.run(["git", "-C", str(work), "config", "user.email", "t@example.com"], check=True)
             subprocess.run(["git", "-C", str(work), "config", "user.name", "Test"], check=True)
             (work / "VERSION").write_text("1.0.0\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(work), "add", "VERSION"], check=True)
             subprocess.run(["git", "-C", str(work), "commit", "-q", "-m", "init"], check=True)
-            subprocess.run(["git", "-C", str(work), "push", "-q", "origin", "HEAD:main"], check=True)
+            subprocess.run(["git", "-C", str(work), "push", "-q", "-u", "origin", "main"], check=True)
+            subprocess.run(["git", "-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
             # Push a newer commit from a second clone
             other = root / "other"
-            subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
+            subprocess.run(["git", "clone", "-q", "-b", "main", str(origin), str(other)], check=True)
             subprocess.run(["git", "-C", str(other), "config", "user.email", "t@example.com"], check=True)
             subprocess.run(["git", "-C", str(other), "config", "user.name", "Test"], check=True)
             (other / "VERSION").write_text("1.1.0\n", encoding="utf-8")
