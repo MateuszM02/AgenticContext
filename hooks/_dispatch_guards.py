@@ -168,6 +168,36 @@ def _check_py39_compat(p_low: str, base: str, text: str, repo_root: Path) -> str
         return f"unguarded `import tomllib` in Python 3.9-compatible {base}; guard with try/except (or set AGENTIC_ALLOW_PY310=1)."
     if _PY310_MATCH_RE.search(text):
         return f"Python 3.10+ match/case in Python 3.9-compatible {base} (or set AGENTIC_ALLOW_PY310=1)."
+    import ast
+
+    try:
+        ast.parse(text)
+    except SyntaxError:
+        return None
+    try:
+        ast.parse(text, feature_version=(3, 9))
+    except SyntaxError as exc:
+        return f"Python 3.10+ syntax in Python 3.9-compatible {base} (line {exc.lineno}: {exc.msg}) (or set AGENTIC_ALLOW_PY310=1)."
+    return None
+
+
+def _check_skill_frontmatter(p_low: str, base: str, text: str) -> str | None:
+    is_target = base == "skill.md" or ("/.rulesync/subagents/" in p_low and p_low.endswith(".md"))
+    if not is_target:
+        return None
+    if not text.startswith("---\n") and not text.startswith("---\r\n"):
+        return f"{base}: missing YAML frontmatter (expected leading --- block with name and description)."
+    end_idx = text.find("\n---", 3)
+    if end_idx == -1:
+        return f"{base}: unterminated YAML frontmatter block."
+    fm_block = text[4:end_idx]
+    has_name = bool(re.search(r"(?m)^name:\s*\S", fm_block))
+    m_desc = re.search(r"(?m)^description:\s*(.+)$", fm_block)
+    if not has_name or not m_desc:
+        return f"{base}: YAML frontmatter must define non-empty name and description."
+    val = m_desc.group(1).strip()
+    if val not in (">-", "|", ">", "|-") and not (val.startswith(('"', "'")) and val.endswith(('"', "'"))) and ": " in val:
+        return f"{base}: unquoted ': ' inside YAML description; quote the string or use >-."
     return None
 
 
@@ -208,6 +238,10 @@ def check_write_hygiene(ti: dict, cwd: str, repo_root: Path) -> str | None:
         py_hit = _check_py39_compat(p_low, base, text, repo_root)
         if py_hit:
             return py_hit
+    if ext == ".md":
+        fm_hit = _check_skill_frontmatter(p_low, base, text)
+        if fm_hit:
+            return fm_hit
     return _check_repo_lint_rules(raw_p, p_low, base, text, cwd)
 
 

@@ -419,8 +419,47 @@ def _check_cross_os_staged(root: Path, staged: set[str], prefer_wt: set[str]) ->
     return "; ".join(hits[:3]) if hits else None
 
 
+def _check_skill_and_py39_hygiene(repo: Path, staged: set[str], prefer_wt: set[str]) -> str | None:
+    import ast
+
+    bad_pyc = [f for f in sorted(staged) if "/__pycache__/" in f and ("/skills/" in f or f.startswith("skills/"))]
+    if bad_pyc:
+        return f"staged bytecode inside skills dir: {bad_pyc[0]} (remove __pycache__ before committing)."
+    for rel in sorted(staged):
+        low = rel.lower()
+        is_py39 = (low.startswith("scripts/") or ("/.rulesync/skills/" in f"/{low}" and "/scripts/" in low)) and low.endswith(".py")
+        is_fm = low.endswith("/skill.md") or low == "skill.md" or (low.startswith(".rulesync/subagents/") and low.endswith(".md"))
+        if not (is_py39 or is_fm):
+            continue
+        raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
+        if raw is None:
+            continue
+        txt = raw.decode("utf-8", errors="replace")
+        if is_py39 and os.environ.get("AGENTIC_ALLOW_PY310") != "1":
+            if re.search(r"(?m)^[ \t]*match\s+[^:\n]+:\s*$", txt):
+                return f"{rel}: Python 3.10+ match/case in Python 3.9-compatible script."
+            try:
+                ast.parse(txt, filename=rel, feature_version=(3, 9))
+            except SyntaxError as exc:
+                return f"{rel}: Python 3.9 syntax error (line {exc.lineno}: {exc.msg})."
+        if is_fm:
+            if not (txt.startswith("---\n") or txt.startswith("---\r\n")):
+                return f"{rel}: missing YAML frontmatter."
+            end_i = txt.find("\n---", 3)
+            if end_i == -1:
+                return f"{rel}: unterminated YAML frontmatter."
+            fm = txt[4:end_i]
+            m_desc = re.search(r"(?m)^description:\s*(.+)$", fm)
+            if not re.search(r"(?m)^name:\s*\S", fm) or not m_desc:
+                return f"{rel}: YAML frontmatter requires name and description."
+            val = m_desc.group(1).strip()
+            if val not in (">-", "|", ">", "|-") and not (val.startswith(('"', "'")) and val.endswith(('"', "'"))) and ": " in val:
+                return f"{rel}: unquoted ': ' in YAML description."
+    return None
+
+
 def _run_commit_checks(root: Path, staged: set[str], prefer_wt: set[str]) -> tuple[str, str] | None:
-    for check in (_check_versions, _check_shell_lint, _check_extra_lint):
+    for check in (_check_versions, _check_shell_lint, _check_skill_and_py39_hygiene, _check_extra_lint):
         err = check(root, staged, prefer_wt)
         if err:
             return ("deny", err)

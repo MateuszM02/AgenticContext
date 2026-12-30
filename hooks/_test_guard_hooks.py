@@ -113,6 +113,25 @@ def test_commit_guard() -> None:
         git(srepo, "add", "bad_syn.sh")
         r = run_hook("commit_guard.py", agy_pre("run_command", {"CommandLine": f"git -C {srepo} commit -m c"}, tmp))
         assert r["decision"] == "deny" and "syntax error" in r["reason"], r
+        git(srepo, "rm", "--cached", "-f", "bad_syn.sh")
+
+        # Staged __pycache__ inside skills/, broken YAML frontmatter, and unquoted colon in subagent description
+        pyc_file = srepo / ".rulesync" / "skills" / "demo" / "scripts" / "__pycache__" / "x.pyc"
+        pyc_file.parent.mkdir(parents=True, exist_ok=True)
+        pyc_file.write_bytes(b"x")
+        git(srepo, "add", str(pyc_file.relative_to(srepo)))
+        r_pyc = run_hook("commit_guard.py", agy_pre("run_command", {"CommandLine": f"git -C {srepo} commit -m pyc"}, tmp))
+        assert r_pyc["decision"] == "deny" and "__pycache__" in r_pyc["reason"], r_pyc
+        git(srepo, "rm", "--cached", "-f", str(pyc_file.relative_to(srepo)))
+
+        bad_ag = srepo / ".rulesync" / "subagents" / "bad.md"
+        bad_ag.parent.mkdir(parents=True, exist_ok=True)
+        bad_ag.write_text("---\nname: bad\ndescription: Foo: bar baz\n---\nBody\n", encoding="utf-8")
+        git(srepo, "add", str(bad_ag.relative_to(srepo)))
+        r_fm = run_hook("commit_guard.py", agy_pre("run_command", {"CommandLine": f"git -C {srepo} commit -m fm"}, tmp))
+        assert r_fm["decision"] == "deny" and "unquoted" in r_fm["reason"], r_fm
+        r_wfm = run_hook("dispatch.py", agy_pre("write_file", {"Path": str(bad_ag), "Content": "---\nname: bad\ndescription: Foo: bar\n---\n"}, tmp), args=("--target", "agy", "--event", "pre"))
+        assert r_wfm["decision"] == "deny" and "unquoted" in r_wfm["reason"], r_wfm
 
     import commit_guard as _cg
     from pathlib import PureWindowsPath as _PWP
