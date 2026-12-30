@@ -222,7 +222,7 @@ def _check_repo_lint_rules(raw_p: str, p_low: str, base: str, text: str, cwd: st
     return None
 
 
-def check_write_hygiene(ti: dict, cwd: str, repo_root: Path) -> str | None:
+def check_write_hygiene(ti: dict, cwd: str, repo_root: Path, *, is_full_write: bool = True) -> str | None:
     raw_p, text = extract_target_and_text(ti)
     if not raw_p or not text:
         return None
@@ -238,7 +238,7 @@ def check_write_hygiene(ti: dict, cwd: str, repo_root: Path) -> str | None:
         py_hit = _check_py39_compat(p_low, base, text, repo_root)
         if py_hit:
             return py_hit
-    if ext == ".md":
+    if ext == ".md" and is_full_write:
         fm_hit = _check_skill_frontmatter(p_low, base, text)
         if fm_hit:
             return fm_hit

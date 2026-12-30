@@ -79,10 +79,10 @@ def _check_scope_lock(ti: dict, cwd: str) -> tuple[str, str] | None:
     return check_scope_lock(ti, cwd)
 
 
-def _check_write_hygiene(ti: dict, cwd: str) -> str | None:
+def _check_write_hygiene(ti: dict, cwd: str, *, is_full_write: bool = True) -> str | None:
     from _dispatch_guards import check_write_hygiene
 
-    return check_write_hygiene(ti, cwd, REPO)
+    return check_write_hygiene(ti, cwd, REPO, is_full_write=is_full_write)
 
 
 def _format_decision(target: str, decision: str, reason: str, updated: tuple[dict, str, str] | None = None) -> str:
@@ -183,7 +183,7 @@ def _eval_single_target(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd:
         if live_hit:
             return f"guard: {live_hit}", None
     if tool in WRITE_TOOLS:
-        hyg_hit = _check_write_hygiene(ti, cwd)
+        hyg_hit = _check_write_hygiene(ti, cwd, is_full_write=(tool in ("Write", "write_file", "write_to_file")))
         if hyg_hit:
             return f"hygiene: {hyg_hit}", None
         scope_hit = _check_scope_lock(ti, cwd)

@@ -56,6 +56,7 @@ Before writing tests, list:
 | LLM / prompt / ranking pipelines | Offline recorded fixtures only in unit tests; use `eval-regression-analyst` for benchmark diffs (Haiku/Flash-only; ask user first with run count and rough token estimate) |
 
 See [references/edge-case-matrix.md](references/edge-case-matrix.md) for concrete `Hypothesis`, `fast-check`, `hurl`, and `agent-browser` patterns.
+For cross-OS fixtures in Python tests, reuse `agentic/test_helpers.py` (`make_fake_cli`, `init_test_git`, `FakeWinPath`); run single-line mutant probes with `scripts/mutation_check.py`.
 
 ## 4. Mocking Gate & Anti-Patterns
 
