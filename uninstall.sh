@@ -103,7 +103,11 @@ confirm() {
 
 TARGET_HOME="${HOME_OVERRIDE:-$HOME}"
 MANIFEST="$TARGET_HOME/.local/state/agentic-context/install-manifest.json"
-PY_BIN="$(command -v python3 || command -v python)"
+if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
+  PY_BIN="$(command -v python3)"
+else
+  PY_BIN="$(command -v python)"
+fi
 
 SYSTEM_PKGS=()
 if [ -f "$MANIFEST" ]; then

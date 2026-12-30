@@ -16,6 +16,10 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from agentic.common import find_bash  # noqa: E402
+
 EMAIL = "96058912+MateuszM02@users.noreply.github.com"
 TOKEN = "ghp_" + "a1B2" * 9
 
@@ -320,13 +324,7 @@ def check_clean_install_parity():
         # Claude hooks in hooks.jsonc remain POSIX shell syntax across OSes.
         cl_cmd = cs["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         ev_cl = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}, "cwd": str(home)})
-        cl_shell = "sh"
-        if os.name == "nt":
-            bash_cand = shutil.which("bash")
-            if not bash_cand or bash_cand.replace("\\", "/").lower().endswith("system32/bash.exe"):
-                git_bash = Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "Git" / "bin" / "bash.exe"
-                bash_cand = str(git_bash) if git_bash.is_file() else "bash"
-            cl_shell = bash_cand
+        cl_shell = (find_bash() or "bash") if os.name == "nt" else "sh"
         res_cl = subprocess.run([cl_shell, "-c", cl_cmd], input=ev_cl,
                                 env=dict(os.environ, CLAUDE_GLOBAL_DIR=str(REPO)), capture_output=True, text=True)
         assert res_cl.returncode == 0, f"claude hook cmd failed: {res_cl.stderr}"
@@ -482,7 +480,7 @@ def check_memory_store_roundtrip():
 def check_macos_install_sh_and_profile():
     sh = REPO / "install.sh"
     assert sh.is_file() and os.access(sh, os.X_OK), "install.sh missing or not executable"
-    r = subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True)
+    r = subprocess.run([find_bash() or "bash", "-n", str(sh)], capture_output=True, text=True)
     assert r.returncode == 0, f"bash -n install.sh failed: {r.stderr}"
     inst = load_mod("inst_mod3", REPO / "install.py")
     with tempfile.TemporaryDirectory() as d:
@@ -573,7 +571,7 @@ def check_uninstall_roundtrip():
 
         # Also verify uninstall.sh --home runs cleanly
         inst.record_manifest(home, {"system_packages": ["gh"]})
-        ush = subprocess.run(["bash", str(REPO / "uninstall.sh"), "--home", str(home)], cwd=REPO, capture_output=True, text=True)
+        ush = subprocess.run([find_bash() or "bash", str(REPO / "uninstall.sh"), "--home", str(home)], cwd=REPO, capture_output=True, text=True)
         assert ush.returncode == 0, f"uninstall.sh failed: {ush.stdout}\n{ush.stderr}"
         assert not (home / inst.MANIFEST_REL).exists()
 
@@ -582,7 +580,7 @@ def check_installers_no_deprecated_deps():
     for name in ("install.sh", "uninstall.sh"):
         p = REPO / name
         assert p.is_file() and os.access(p, os.X_OK), f"{name} missing or not executable"
-        r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
+        r = subprocess.run([find_bash() or "bash", "-n", str(p)], capture_output=True, text=True)
         assert r.returncode == 0, f"bash -n {name} failed: {r.stderr}"
     ups = (REPO / "uninstall.ps1").read_text(encoding="utf-8")
     assert "uninstall.py" in ups

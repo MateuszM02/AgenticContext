@@ -270,6 +270,29 @@ def safe_is_file(path: Path) -> bool:
         return False
 
 
+def find_bash() -> str | None:
+    """Returns a POSIX bash executable path, skipping Windows WSL System32/Sysnative stubs."""
+    import shutil
+
+    bash_bin = shutil.which("bash")
+    if os.name != "nt":
+        return bash_bin
+    if bash_bin and not bash_bin.replace("\\", "/").lower().endswith(("system32/bash.exe", "sysnative/bash.exe")):
+        return bash_bin
+    candidates: list[Path] = []
+    git_bin = shutil.which("git")
+    if git_bin:
+        git_dir = Path(git_bin).resolve().parent
+        for rel in ("../../bin/bash.exe", "../../usr/bin/bash.exe", "../bin/bash.exe", "../usr/bin/bash.exe"):
+            candidates.append(git_dir / rel)
+    pf = os.environ.get("ProgramFiles") or r"C:\Program Files"
+    candidates.extend([Path(pf) / "Git" / "bin" / "bash.exe", Path(pf) / "Git" / "usr" / "bin" / "bash.exe"])
+    for cand in candidates:
+        if safe_is_file(cand):
+            return str(cand)
+    return None
+
+
 def is_real_user_home(home: Path) -> bool:
     """Returns True when `home` matches the current OS user's real home directory."""
     try:

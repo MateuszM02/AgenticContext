@@ -255,7 +255,7 @@ def _find_bash() -> str | None:
     bash_bin = shutil.which("bash")
     if os.name != "nt":
         return bash_bin
-    if bash_bin and not bash_bin.replace("\\", "/").lower().endswith("system32/bash.exe"):
+    if bash_bin and not bash_bin.replace("\\", "/").lower().endswith(("system32/bash.exe", "sysnative/bash.exe")):
         return bash_bin
     candidates: list[Path] = []
     git_bin = shutil.which("git")

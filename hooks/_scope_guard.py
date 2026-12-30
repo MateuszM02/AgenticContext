@@ -39,12 +39,38 @@ def extract_target_and_text(ti: dict) -> tuple[str, str]:
     return raw_p, "\n".join(chunks)
 
 
+def _resolve_stepwise(p: Path) -> Path:
+    parts = p.parts
+    if not parts:
+        return p
+    cur = Path(parts[0])
+    for part in parts[1:]:
+        if not part or part == ".":
+            continue
+        if part == "..":
+            try:
+                cur = cur.resolve().parent
+            except OSError:
+                cur = cur.parent
+            continue
+        cur = cur / part
+        try:
+            if cur.is_symlink():
+                cur = cur.resolve()
+        except OSError:
+            pass
+    try:
+        return cur.resolve()
+    except OSError:
+        return cur
+
+
 def _resolve_target_path(raw_p: str, cwd: str) -> Path:
     p = Path(os.path.expandvars(os.path.expanduser(raw_p)))
     if not p.is_absolute() and cwd:
         p = Path(os.path.expandvars(os.path.expanduser(cwd))) / p
     try:
-        return p.resolve()
+        return _resolve_stepwise(p)
     except OSError:
         return Path(norm(raw_p, cwd))
 

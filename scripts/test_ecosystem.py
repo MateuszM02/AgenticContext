@@ -15,9 +15,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+for _p in (str(REPO), str(HERE)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from agentic.common import find_bash  # noqa: E402
 from _test_ecosystem_roundtrip import test_five_agent_install_uninstall_roundtrip, test_readme_craft_audit  # noqa: E402
 
 
@@ -99,11 +101,12 @@ def test_upgrade_loop_metrics_and_compare() -> None:
 
 
 def test_uninstaller_cli_and_flags() -> None:
+    bash_bin = find_bash() or "bash"
     assert "AGENTIC_CONTEXT_AUTO_UNINSTALL" in _run_py(REPO / "scripts" / "agentic_cli.py", ["uninstall", "--help"]).stdout.decode()
-    r2 = subprocess.run(["bash", str(REPO / "uninstall.sh"), "--help"], capture_output=True, text=True, timeout=10)
+    r2 = subprocess.run([bash_bin, str(REPO / "uninstall.sh"), "--help"], capture_output=True, text=True, timeout=10)
     assert r2.returncode == 0 and "--yes" in r2.stdout and "AGENTIC_CONTEXT_AUTO_UNINSTALL" in r2.stdout
     with tempfile.TemporaryDirectory() as d:
-        r3 = subprocess.run(["bash", str(REPO / "uninstall.sh"), "--home", d, "--yes"], capture_output=True, text=True, timeout=15)
+        r3 = subprocess.run([bash_bin, str(REPO / "uninstall.sh"), "--home", d, "--yes"], capture_output=True, text=True, timeout=15)
         assert r3.returncode == 0 and "Uninstalling AgenticContext" in r3.stdout
 
 
@@ -211,16 +214,17 @@ def test_wave_regressions_and_features() -> None:
             wr_mod.build_opener = orig_build_opener
             wr_mod._check_public_host = orig_check_host
 
-        assert subprocess.run(["bash", "-n", str(REPO / "install.sh")]).returncode == 0
-        assert subprocess.run(["bash", "-n", str(REPO / "uninstall.sh")]).returncode == 0
-        r_ish = subprocess.run(["bash", str(REPO / "install.sh"), "--home", str(tmp), "--help"], capture_output=True, text=True, timeout=10)
+        bash_bin = find_bash() or "bash"
+        assert subprocess.run([bash_bin, "-n", str(REPO / "install.sh")]).returncode == 0
+        assert subprocess.run([bash_bin, "-n", str(REPO / "uninstall.sh")]).returncode == 0
+        r_ish = subprocess.run([bash_bin, str(REPO / "install.sh"), "--home", str(tmp), "--help"], capture_output=True, text=True, timeout=10)
         assert r_ish.returncode == 0 and "Usage:" in r_ish.stdout, (r_ish.returncode, r_ish.stdout, r_ish.stderr)
         for cf in ("_agentic-context", "agentic-context.bash", "agentic-context-completer.ps1"):
             txt = (REPO / "completions" / cf).read_text(encoding="utf-8")
             assert "gotcha" not in txt and "architecture" not in txt and "pitfall" in txt, cf
         if shutil.which("zsh"):
             assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
-        assert subprocess.run(["bash", "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
+        assert subprocess.run([bash_bin, "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
         assert subprocess.run([sys.executable, "-B", "-I", str(REPO / ".rulesync" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)], capture_output=True, text=True, timeout=10).returncode == 0
 
         cx_skill = home / ".agents" / "skills" / "demo-skill" / "SKILL.md"

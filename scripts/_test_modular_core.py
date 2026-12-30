@@ -131,6 +131,42 @@ def test_common_utils() -> None:
         empty_json.write_text("", encoding="utf-8")
         assert common.read_json(empty_json) == {}
 
+    from pathlib import PureWindowsPath as _PWP
+
+    class _FakeWinPath:
+        def __init__(self, p: object) -> None:
+            self._p = _PWP(str(p))
+
+        @property
+        def parent(self) -> "_FakeWinPath":
+            return _FakeWinPath(self._p.parent)
+
+        def resolve(self) -> "_FakeWinPath":
+            return self
+
+        def __truediv__(self, other: object) -> "_FakeWinPath":
+            parts = list(self._p.parts)
+            for seg in str(other).replace("\\", "/").split("/"):
+                if seg == "..":
+                    if len(parts) > 1:
+                        parts.pop()
+                elif seg and seg != ".":
+                    parts.append(seg)
+            return _FakeWinPath(_PWP(*parts))
+
+        def is_file(self) -> bool:
+            return str(self._p).replace("\\", "/").lower() == "d:/tools/git/bin/bash.exe"
+
+        def __str__(self) -> str:
+            return str(self._p)
+
+    for wsl_stub in (r"C:\Windows\System32\bash.exe", r"C:\Windows\Sysnative\bash.exe"):
+        with unittest.mock.patch.object(common.os, "name", "nt"), \
+             unittest.mock.patch.object(common, "Path", _FakeWinPath), \
+             unittest.mock.patch("shutil.which", side_effect=lambda n, s=wsl_stub: s if n == "bash" else (r"D:\Tools\Git\cmd\git.exe" if n == "git" else None)):
+            found = common.find_bash()
+            assert found and found.replace("\\", "/").lower() == "d:/tools/git/bin/bash.exe", (wsl_stub, found)
+
 
 def test_yaml_frontmatter() -> None:
     doc = (
