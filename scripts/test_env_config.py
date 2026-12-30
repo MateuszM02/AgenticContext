@@ -20,11 +20,12 @@ from agentic.cli_commands import cmd_env  # noqa: E402
 from agentic.common import ENV_KEYS, MANIFEST_REL, read_json, write_json  # noqa: E402
 from agentic.installer.env_picker import (  # noqa: E402
     MANAGED_ENV_SPECS,
+    _pick_linux,
+    _pick_macos,
     _pick_windows,
     apply_env_vars,
     default_env_map,
     discover_local_env,
-    pick_path_in_explorer,
     prompt_env_var,
     resolve_install_env_vars,
 )
@@ -207,15 +208,14 @@ class TestExplorerBackends(unittest.TestCase):
             ok_res = subprocess.CompletedProcess([], 0, stdout=f"{td}/\n", stderr="")
             cancel_res = subprocess.CompletedProcess([], 1, stdout="", stderr="User canceled. (-128)")
             with (
-                unittest.mock.patch("agentic.installer.env_picker.sys.platform", "darwin"),
-                unittest.mock.patch("agentic.installer.env_picker.os.name", "posix"),
                 unittest.mock.patch("agentic.installer.env_picker.shutil.which", return_value="/usr/bin/osascript"),
                 unittest.mock.patch("agentic.installer.env_picker.subprocess.run", side_effect=[ok_res, cancel_res]) as m_run,
             ):
-                p, err = pick_path_in_explorer("Pick dir", kind="dir", initial=Path(td))
+                p, err = _pick_macos("Pick dir", "dir", Path(td), "g.json")
                 self.assertEqual((p, err), (td, None))
                 self.assertEqual(m_run.call_args_list[0][0][0][0], "osascript")
-                p2, err2 = pick_path_in_explorer("Pick file", kind="file", initial=Path(td) / "g.json")
+                self.assertIn("--", m_run.call_args_list[0][0][0])
+                p2, err2 = _pick_macos("Pick file", "file", Path(td), "g.json")
                 self.assertEqual((p2, err2), (None, "cancelled"))
 
     def test_windows_powershell_sta_file_and_dir(self) -> None:
@@ -237,28 +237,24 @@ class TestExplorerBackends(unittest.TestCase):
     def test_linux_zenity_kdialog_and_headless(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             ok_res = subprocess.CompletedProcess([], 0, stdout=f"{td}\n", stderr="")
-            with (
-                unittest.mock.patch("agentic.installer.env_picker.sys.platform", "linux"),
-                unittest.mock.patch("agentic.installer.env_picker.os.name", "posix"),
-            ):
-                with unittest.mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=False):
-                    with (
-                        unittest.mock.patch("agentic.installer.env_picker.shutil.which", side_effect=lambda x: "/usr/bin/zenity" if x == "zenity" else None),
-                        unittest.mock.patch("agentic.installer.env_picker.subprocess.run", return_value=ok_res) as m_run,
-                    ):
-                        self.assertEqual(pick_path_in_explorer("Pick", kind="dir", initial=Path(td)), (td, None))
-                        self.assertEqual(m_run.call_args[0][0][0], "zenity")
-                    with (
-                        unittest.mock.patch("agentic.installer.env_picker.shutil.which", side_effect=lambda x: "/usr/bin/kdialog" if x == "kdialog" else None),
-                        unittest.mock.patch("agentic.installer.env_picker.subprocess.run", return_value=ok_res) as m_run,
-                    ):
-                        self.assertEqual(pick_path_in_explorer("Pick", kind="file", initial=Path(td) / "a.json"), (td, None))
-                        self.assertEqual(m_run.call_args[0][0][0], "kdialog")
-                clean = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-                with unittest.mock.patch.dict(os.environ, clean, clear=True):
-                    p, err = pick_path_in_explorer("Pick", kind="dir", initial=Path(td))
-                    self.assertIsNone(p)
-                    self.assertIn("no GUI file explorer", err or "")
+            with unittest.mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=False):
+                with (
+                    unittest.mock.patch("agentic.installer.env_picker.shutil.which", side_effect=lambda x: "/usr/bin/zenity" if x == "zenity" else None),
+                    unittest.mock.patch("agentic.installer.env_picker.subprocess.run", return_value=ok_res) as m_run,
+                ):
+                    self.assertEqual(_pick_linux("Pick", "dir", Path(td), "a.json"), (td, None))
+                    self.assertEqual(m_run.call_args[0][0][0], "zenity")
+                with (
+                    unittest.mock.patch("agentic.installer.env_picker.shutil.which", side_effect=lambda x: "/usr/bin/kdialog" if x == "kdialog" else None),
+                    unittest.mock.patch("agentic.installer.env_picker.subprocess.run", return_value=ok_res) as m_run,
+                ):
+                    self.assertEqual(_pick_linux("Pick", "file", Path(td), "a.json"), (td, None))
+                    self.assertEqual(m_run.call_args[0][0][0], "kdialog")
+            clean = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+            with unittest.mock.patch.dict(os.environ, clean, clear=True):
+                p, err = _pick_linux("Pick", "dir", Path(td), "a.json")
+                self.assertIsNone(p)
+                self.assertIn("no GUI file explorer", err or "")
 
 
 class TestEnvCli(unittest.TestCase):
