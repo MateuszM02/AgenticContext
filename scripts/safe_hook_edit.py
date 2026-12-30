@@ -55,7 +55,7 @@ def safe_replace_hook(
                 "m=importlib.util.module_from_spec(s); s.loader.exec_module(m)"
             )
             try:
-                res = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, timeout=15)
+                res = subprocess.run([sys.executable, "-I", "-B", "-c", probe], capture_output=True, text=True, timeout=15)
             except subprocess.TimeoutExpired:
                 return False, "isolated import probe timed out after 15s"
             if res.returncode != 0:
