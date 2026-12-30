@@ -43,6 +43,17 @@ from agentic.installer.ecosystem import (
     sync_cross_agent_mcps,
 )
 from agentic.installer.env import launcher, link_commands, record_manifest, set_user_env, update_shell_profile, user_bin
+from agentic.installer.env_picker import (
+    ENV_SPEC_BY_KEY,
+    MANAGED_ENV_SPECS,
+    apply_env_vars,
+    default_env_map,
+    default_env_value,
+    discover_local_env,
+    pick_path_in_explorer,
+    prompt_env_var,
+    resolve_install_env_vars,
+)
 from agentic.installer.uninstall import (
     clean_agy_cli_settings,
     clean_agy_hooks,
@@ -58,7 +69,10 @@ from agentic.installer.uninstall import (
 
 __all__ = [
     "COMPLETION_FILES",
+    "ENV_SPEC_BY_KEY",
+    "MANAGED_ENV_SPECS",
     "RULES",
+    "apply_env_vars",
     "bin_path",
     "check_install_mismatch",
     "clean_agy_cli_settings",
@@ -71,6 +85,9 @@ __all__ = [
     "clean_git_hook",
     "clean_mcp_file",
     "clean_rules_and_skills",
+    "default_env_map",
+    "default_env_value",
+    "discover_local_env",
     "ensure_antigravity_disabled_plugins",
     "ensure_mcpls_config",
     "ensure_node_modules",
@@ -91,9 +108,12 @@ __all__ = [
     "managed_permission_denies",
     "merge_claude_settings",
     "parse_release_notes",
+    "pick_path_in_explorer",
+    "prompt_env_var",
     "read_git_head_info",
     "read_version",
     "record_manifest",
+    "resolve_install_env_vars",
     "resolve_install_memory_dir",
     "restore_user_permissions",
     "rulesync_generate",

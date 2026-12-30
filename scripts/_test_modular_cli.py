@@ -127,7 +127,7 @@ def test_cli_regressions() -> None:
 
 def _check_cli_help_and_completions(cli_script: Path, cli_meta) -> None:
     for script, expected_toks in (
-        (cli_script, ("Usage: agentic-context", "update", "version", "status", "doctor", "budget", "usage", "harden-repo", "tools", "memory", "scan", "sync-prefs", "build-plugin", "completion")),
+        (cli_script, ("Usage: agentic-context", "update", "version", "status", "doctor", "budget", "usage", "harden-repo", "tools", "env", "memory", "scan", "sync-prefs", "build-plugin", "completion")),
         (REPO / "scripts" / "memory_store.py", ("Usage: agent-memory", "recall", "write", "sync")),
         (REPO / "scripts" / "doctor.py", ("Usage: agentic-doctor", "--fix", "--json")),
         (REPO / "scripts" / "scan.py", ("Usage: security-scan", "--all", "Exit codes:")),

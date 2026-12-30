@@ -51,7 +51,7 @@ _agentic_context_complete() {
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
-  local cmds="help version update status doctor budget usage harden-repo tools memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
+  local cmds="help version update status doctor budget usage harden-repo tools env memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
     _ac_comp_words "$cmds -h --help --version" "$cur"
@@ -60,7 +60,7 @@ _agentic_context_complete() {
 
   case "$cmd" in
     help) _ac_comp_words "$cmds" "$cur" ;;
-    update) _ac_comp_words "--dry-run --force --antigravity-plugin --with-git-hook -h --help" "$cur" ;;
+    update) _ac_comp_words "--dry-run --force -y --yes --defaults --antigravity-plugin --with-git-hook -h --help" "$cur" ;;
     version|status) _ac_comp_words "--json -h --help" "$cur" ;;
     doctor)
       if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--fix --home --json -h --help" "$cur"; fi
@@ -85,6 +85,19 @@ _agentic_context_complete() {
         _ac_comp_words "--agent --home --json -h --help" "$cur"
       fi
       ;;
+    env)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        _ac_comp_words "list edit set reset --home --json -h --help" "$cur"
+      elif [ "$prev" = "--home" ]; then
+        _ac_comp_files d "$cur"
+      elif [[ "$cur" == -* ]]; then
+        _ac_comp_words "--browse --default --home --json -h --help" "$cur"
+      elif [ "$COMP_CWORD" -eq 3 ]; then
+        _ac_comp_words "AGENTIC_CONTEXT_DIR CLAUDE_GLOBAL_DIR APPFORGE_MEMORY_DIR AGENTIC_LOCAL_GUARDS_FILE" "$cur"
+      else
+        _ac_comp_files f "$cur"
+      fi
+      ;;
     memory) _agentic_memory_complete 2 ;;
     scan)
       if [[ "$cur" == -* ]]; then _ac_comp_words "--all -h --help" "$cur"; else _ac_comp_files f "$cur"; fi
@@ -96,7 +109,7 @@ _agentic_context_complete() {
       if [ "$prev" = "--out" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--out --no-mcp --validate -h --help" "$cur"; fi
       ;;
     install)
-      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --antigravity-plugin --with-git-hook --quiet-notes -h --help" "$cur"; fi
+      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --antigravity-plugin --with-git-hook -y --yes --defaults --reconfigure-env --quiet-notes -h --help" "$cur"; fi
       ;;
     uninstall)
       if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "-y --yes --keep-tools --keep-node-modules --keep-system-deps --home -h --help" "$cur"; fi

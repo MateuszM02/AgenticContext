@@ -220,15 +220,24 @@ def statusline_command() -> str:
     )
 
 
-def merge_claude_settings(home: Path, memory_dir: Path | None = None) -> list[str]:
+def merge_claude_settings(home: Path, memory_dir: Path | None = None, env_vars: dict[str, str] | None = None) -> list[str]:
     """Merges claude/settings.json, env vars, and default statusLine into home/.claude/settings.json."""
     path = home / ".claude" / "settings.json"
     current = read_json(path)
     extra = json.loads((REPO / "claude" / "settings.json").read_text(encoding="utf-8"))
     env = extra.setdefault("env", {})
-    env["AGENTIC_CONTEXT_DIR"] = REPO.as_posix()
-    env["CLAUDE_GLOBAL_DIR"] = REPO.as_posix()
-    env["APPFORGE_MEMORY_DIR"] = (memory_dir or (REPO / "memory-engine" / "store")).as_posix()
+    if env_vars:
+        for k in ("AGENTIC_CONTEXT_DIR", "CLAUDE_GLOBAL_DIR", "APPFORGE_MEMORY_DIR", "AGENTIC_LOCAL_GUARDS_FILE"):
+            val = env_vars.get(k)
+            if val:
+                env[k] = Path(val).as_posix()
+        env.setdefault("AGENTIC_CONTEXT_DIR", REPO.as_posix())
+        env.setdefault("CLAUDE_GLOBAL_DIR", env["AGENTIC_CONTEXT_DIR"])
+        env.setdefault("APPFORGE_MEMORY_DIR", (memory_dir or (REPO / "memory-engine" / "store")).as_posix())
+    else:
+        env["AGENTIC_CONTEXT_DIR"] = REPO.as_posix()
+        env["CLAUDE_GLOBAL_DIR"] = REPO.as_posix()
+        env["APPFORGE_MEMORY_DIR"] = (memory_dir or (REPO / "memory-engine" / "store")).as_posix()
     cur_sl = current.get("statusLine")
     cur_cmd = cur_sl.get("command") if isinstance(cur_sl, dict) else None
     if not isinstance(cur_sl, dict) or not isinstance(cur_cmd, str) or not cur_cmd.strip() or any(m in cur_cmd for m in STATUSLINE_MARKERS):

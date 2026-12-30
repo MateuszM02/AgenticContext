@@ -30,6 +30,7 @@ $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install 
 | `agentic-context usage [--refresh] [--json]` | Show cached subscription quota remaining (`agy`, `claude`, `codex`, `cursor`) |
 | `agentic-context harden-repo [REPO\|--all] [--dry-run] [--json]` | Protect default branch, lock Actions token to `read`, disable auto-merge, and enable secret scanning on public repos |
 | `agentic-context tools [list\|enable\|disable]` | Inspect or toggle optional plugins (`cbm`, `fast-anything`, `egm`) and MCPs (`chrome-devtools`, `mcpls`, `context7`) |
+| `agentic-context env [list\|edit\|set\|reset]` | View or edit managed env var paths (`AGENTIC_CONTEXT_DIR`, `CLAUDE_GLOBAL_DIR`, `APPFORGE_MEMORY_DIR`, `AGENTIC_LOCAL_GUARDS_FILE`) via default or OS file explorer |
 | `agentic-context update [--dry-run] [--force]` | Pull updates, re-run `install.py`, and print delta notes from `CHANGELOG.md` |
 | `agentic-context memory recall "<query>"` | Query the shared Markdown memory store (`write`, `update`, `sync`, `consolidate`) |
 | `agentic-context scan [PATH] [--all]` | Run offline Trivy + Opengrep scan (`security-scan`) |
@@ -47,11 +48,12 @@ $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install 
 - [Security scan](#security-scan)
 - [Dependencies](#dependencies)
 - [Known gaps](#known-gaps)
+- [License](#license)
 
 ## What `install.py` configures
 
 - Regenerates the `memory-archive` skill from `memory-engine/store` and installs pinned, non-deprecated npm packages (`rulesync`, language servers) into `node_modules/`.
-- Sets `AGENTIC_CONTEXT_DIR`, `CLAUDE_GLOBAL_DIR` (compat alias), and `APPFORGE_MEMORY_DIR` (Windows user env or managed block in `~/.zshrc` / `~/.bashrc`) and adds `~/.local/bin` to `PATH`.
+- Sets `AGENTIC_CONTEXT_DIR`, `CLAUDE_GLOBAL_DIR` (compat alias), `APPFORGE_MEMORY_DIR`, and `AGENTIC_LOCAL_GUARDS_FILE` (Windows user env or managed block in `~/.zshrc` / `~/.bashrc`) and adds `~/.local/bin` to `PATH`. On first install (or update when a new env var is missing locally), interactive runs prompt for each unconfigured variable with its default shown in parentheses or the OS-native file explorer (`--defaults`/`-y` accepts defaults; `--reconfigure-env` re-prompts all; `agentic-context env edit` changes them later).
 - Installs pinned `rtk` (Apache-2.0 edition), `trivy`, `opengrep`, `mcpls`, and `codebase-memory-mcp` binaries into `~/.local/bin` (Windows, macOS, Linux `x86_64`/`arm64`, SHA-256 checked when published), Opengrep rules into `~/.cache/agentic-context/opengrep-rules`, shell completions (`zsh`, `bash`, `pwsh`), and launchers for `agentic-context`, `agentic-doctor`, `agent-memory`, `security-scan`, `ai-text-detect`, `web-research`, and both language servers.
 - Runs [rulesync](https://github.com/dyoshikawa/rulesync) across `claudecode`, `antigravity-ide`, `antigravity-cli`, `codexcli`, `copilot`, `copilotcli`, and `cursor`, preserving user-owned `mcpServers`, non-managed hooks, and permissions.
 - Configures `mcpls` and `context7` for non-Antigravity agents (Antigravity uses Marketplace plugins). `chrome-devtools` MCP is opt-in (`agentic-context tools enable chrome-devtools`) and Antigravity plugins `cbm`, `fast-anything`, and `egm` install disabled by default (0 startup tokens).
@@ -170,3 +172,7 @@ Pinned files (`node_modules`, Windows + macOS/Linux `arm64`/`x86_64` tool binari
 - Inside the Agensi repo, its local-scope `agensi` MCP overrides the global one.
 - Cloud sessions and claude.ai chat do not load local hooks or files; chat uses `chat/preferences.md`.
 - Binary auto-downloads cover Windows (`x86_64`), macOS (`arm64`/`x86_64`), and Linux (`x86_64`/`arm64`).
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE.md) (`Copyright 2026 MateuszM02`): free to use, modify, and redistribute with attribution, while requiring notice of changes and prohibiting claiming ownership or using the author's name/trademarks as endorsement.

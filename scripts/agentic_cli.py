@@ -16,6 +16,7 @@ from agentic.cli_commands import (  # noqa: E402
     _run_install_py,
     cmd_budget,
     cmd_completion,
+    cmd_env,
     cmd_harden_repo,
     cmd_impact,
     cmd_lint_os,
@@ -43,6 +44,7 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   usage [--refresh] [--json]     show cached subscription quota remaining (agy/claude/codex/cursor)
   harden-repo [REPO|--all]       protect default branch, lock Actions token, and enable secret scanning
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
+  env [list|edit|set|reset]      view or edit managed env var paths (default vs file explorer)
   memory <args...>               manage shared memory store (delegates to agent-memory)
   scan [PATH] [--all]            run offline Trivy + Opengrep scan (delegates to security-scan)
   lint-os [PATH...] [--json]     scan Python code and .gitattributes for cross-OS hazards
@@ -74,7 +76,7 @@ _PASS_THROUGH = {
 }
 _HELP_TOPICS = {
     "memory", "scan", "lint-os", "impact", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
-    "version", "update", "status", "budget", "usage", "harden-repo", "tools", "completion",
+    "version", "update", "status", "budget", "usage", "harden-repo", "tools", "env", "completion",
 }
 _CMD_HANDLERS = {
     "version": cmd_version,
@@ -85,6 +87,7 @@ _CMD_HANDLERS = {
     "lint-os": cmd_lint_os,
     "impact": cmd_impact,
     "tools": cmd_tools,
+    "env": cmd_env,
     "completion": cmd_completion,
 }
 
@@ -122,6 +125,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_upd = sub.add_parser("update")
     p_upd.add_argument("--dry-run", action="store_true")
     p_upd.add_argument("--force", action="store_true")
+    p_upd.add_argument("-y", "--yes", "--defaults", dest="defaults", action="store_true",
+                       help="accept default locations for newly added env vars without prompting")
     p_upd.add_argument("--antigravity-plugin", action="store_true")
     p_upd.add_argument("--with-git-hook", action="store_true")
 
@@ -158,6 +163,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_im = sub.add_parser("impact")
     p_im.add_argument("paths", nargs="+", help="target relative paths to analyze")
     p_im.add_argument("--json", action="store_true")
+
+    p_ev = sub.add_parser("env")
+    p_ev.add_argument("action", nargs="?", choices=("list", "edit", "set", "reset"), default="list")
+    p_ev.add_argument("var", nargs="?", help="managed env var name")
+    p_ev.add_argument("value", nargs="?", help="target path for `env set <VAR> <VALUE>`")
+    p_ev.add_argument("--browse", action="store_true", help="choose path in the OS-native file explorer")
+    p_ev.add_argument("--default", dest="use_default", action="store_true", help="set variable to its default path")
+    p_ev.add_argument("--home", type=Path, help="manage configs under this folder instead of HOME")
+    p_ev.add_argument("--json", action="store_true")
 
     sub.add_parser("completion").add_argument("shell", choices=("zsh", "bash", "pwsh"))
     return ap

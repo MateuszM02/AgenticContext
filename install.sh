@@ -16,7 +16,7 @@ DIR=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help)
-      echo "Usage: bash install.sh [DIR] [--antigravity-plugin] [--with-git-hook] [--home DIR]"
+      echo "Usage: bash install.sh [DIR] [--antigravity-plugin] [--with-git-hook] [--defaults] [--reconfigure-env] [--home DIR]"
       exit 0
       ;;
     --home)
@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
       INSTALL_ARGS+=("$1")
       shift
       ;;
-    --antigravity-plugin|--with-git-hook|-*)
+    -y|--yes|--defaults|--reconfigure-env|--antigravity-plugin|--with-git-hook|-*)
       INSTALL_ARGS+=("$1")
       shift
       ;;

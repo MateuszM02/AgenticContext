@@ -12,6 +12,7 @@ _agentic_context_comp() {
     'usage:show subscription quota remaining (agy/claude/codex/cursor)'
     'harden-repo:protect default branch, lock Actions token, and enable secret scanning'
     'tools:list/enable/disable optional plugins and MCP servers'
+    'env:view or edit managed env var paths (default vs file explorer)'
     'memory:manage shared memory store (agent-memory)'
     'scan:run offline Trivy + Opengrep security scan'
     'lint-os:scan Python code and .gitattributes for cross-OS hazards'
@@ -131,6 +132,9 @@ _agentic_context_comp() {
       flags=(
         '--dry-run:check updates without pulling or installing'
         '--force:discard local repo changes and force reinstall'
+        '-y:accept default locations for new env vars'
+        '--yes:accept default locations for new env vars'
+        '--defaults:accept default locations for new env vars'
         '--antigravity-plugin:install Antigravity bundle as plugin'
         '--with-git-hook:install global git pre-commit hook'
         '-h:show help'
@@ -192,6 +196,31 @@ _agentic_context_comp() {
       flags=('--agent:target agent' '--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
       _describe -t flags 'tools flag' flags
       ;;
+    env)
+      local -a env_cmds env_vars
+      env_cmds=('list:list managed env vars' 'edit:edit via default vs file explorer prompt' 'set:set env var path' 'reset:reset env var(s) to defaults')
+      env_vars=('AGENTIC_CONTEXT_DIR:repo directory' 'CLAUDE_GLOBAL_DIR:legacy repo alias' 'APPFORGE_MEMORY_DIR:shared memory store' 'AGENTIC_LOCAL_GUARDS_FILE:local guards JSON')
+      if (( CURRENT == 3 )); then
+        if [[ "$cur" == -* ]]; then
+          flags=('--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
+          _describe -t flags 'env flag' flags
+        else
+          _describe -t subcommands 'env command' env_cmds
+        fi
+        return
+      fi
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      if [[ "$cur" == -* ]]; then
+        flags=('--browse:pick location in file explorer' '--default:use default location' '--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
+        _describe -t flags 'env flag' flags
+      elif (( CURRENT == 4 )); then
+        _describe -t env_vars 'env var' env_vars
+      else
+        _files
+      fi
+      ;;
     memory)
       _agentic_memory_complete 3
       ;;
@@ -221,7 +250,7 @@ _agentic_context_comp() {
       if [[ "$prev" == "--home" ]]; then
         _files -/; return
       fi
-      flags=('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook' '--quiet-notes:suppress release notes' '-h:show help' '--help:show help')
+      flags=('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook' '-y:use default env locations' '--yes:use default env locations' '--defaults:use default env locations' '--reconfigure-env:re-prompt all managed env vars' '--quiet-notes:suppress release notes' '-h:show help' '--help:show help')
       _describe -t flags 'install flag' flags
       ;;
     uninstall)

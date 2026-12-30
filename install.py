@@ -37,6 +37,7 @@ from agentic.common import (  # noqa: E402
 )
 from agentic.installer import (  # noqa: E402
     RULES,
+    apply_env_vars,
     bin_path,
     ensure_antigravity_disabled_plugins,
     ensure_node_modules,
@@ -59,10 +60,9 @@ from agentic.installer import (  # noqa: E402
     read_git_head_info,
     read_version,
     record_manifest,
-    resolve_install_memory_dir,
+    resolve_install_env_vars,
     restore_user_permissions,
     rulesync_generate,
-    set_user_env,
     snapshot_user_permissions,
     stage_antigravity_plugin,
     statusline_command,
@@ -95,6 +95,7 @@ __all__ = [
     "snapshot_user_permissions",
     "statusline_command",
     "strip_jsonc",
+    "update_shell_profile",
     "upsert_managed_block",
     "write_lf",
 ]
@@ -102,24 +103,19 @@ __all__ = [
 ensure_homebrew_path()
 
 
-def _setup_local_env_and_tools(home: Path, memory_dir: Path) -> tuple[dict[str, str], list[str], list[str], Path | None]:
-    seed_store = REPO / "memory-engine" / "store"
-    if memory_dir != seed_store and not memory_dir.exists() and seed_store.is_dir():
-        shutil.copytree(seed_store, memory_dir)
-        print(f"seeded synced memory store: {memory_dir}")
-    env_vars = {
-        "AGENTIC_CONTEXT_DIR": str(REPO),
-        "CLAUDE_GLOBAL_DIR": str(REPO),
-        "APPFORGE_MEMORY_DIR": str(memory_dir),
-    }
-    prof: Path | None = None
-    if os.name == "nt":
-        for k, v in env_vars.items():
-            set_user_env(k, v)
-    else:
-        for k, v in env_vars.items():
-            os.environ[k] = v
-        prof = update_shell_profile(home, env_vars)
+def _setup_local_env_and_tools(home: Path, env_vars: dict[str, str]) -> tuple[dict[str, str], list[str], list[str], Path | None]:
+    applied = apply_env_vars(
+        home,
+        env_vars,
+        repo=REPO,
+        seed_memory=True,
+        sync_claude=False,
+        update_manifest=False,
+    )
+    if applied["seeded_memory"]:
+        print(f"seeded synced memory store: {env_vars['APPFORGE_MEMORY_DIR']}")
+    prof: Path | None = applied["shell_profile"]  # type: ignore[assignment]
+    if prof:
         print(f"updated shell profile: {prof}")
     bin_dir = user_bin()
     installed_bins = [got for tool in deps()["tools"] if (got := ensure_tool(tool, bin_dir))]
@@ -210,11 +206,29 @@ def main() -> None:
                     help="install Antigravity bundle as ~/.gemini/config/plugins/agentic-context/ without loose IDE duplicates")
     ap.add_argument("--with-git-hook", action="store_true",
                     help="install global git pre-commit hook (~/.config/agentic-context/git-hooks) in ~/.gitconfig")
+    ap.add_argument("-y", "--yes", "--defaults", dest="defaults", action="store_true",
+                    help="accept default locations for any unconfigured env vars without prompting")
+    ap.add_argument("--reconfigure-env", action="store_true",
+                    help="re-prompt all managed env vars (default vs OS file explorer)")
     ap.add_argument("--quiet-notes", action="store_true",
                     help="suppress release-note output (used by agentic-context update)")
     args = ap.parse_args()
     home = (args.home or Path.home()).resolve()
-    memory_dir = resolve_install_memory_dir(home, bool(args.home))
+    interactive = (
+        sys.stdin.isatty()
+        and not args.defaults
+        and os.environ.get("AGENTIC_CONTEXT_AUTO_INSTALL") != "1"
+        and not args.home
+    )
+    resolved_env = resolve_install_env_vars(
+        home,
+        REPO,
+        interactive=interactive,
+        use_defaults=args.defaults,
+        reconfigure=args.reconfigure_env,
+        is_temp_home=bool(args.home),
+    )
+    memory_dir = Path(resolved_env["APPFORGE_MEMORY_DIR"])
 
     archive_index = REPO / ".rulesync" / "skills" / "memory-archive" / "references" / "INDEX.md"
     if not args.home or not archive_index.is_file():
@@ -226,13 +240,13 @@ def main() -> None:
         build_archive.main()
     ensure_node_modules()
     env_vars, installed_bins, installed_optional_clis, prof = (
-        ({}, [], [], None) if args.home else _setup_local_env_and_tools(home, memory_dir)
+        ({}, [], [], None) if args.home else _setup_local_env_and_tools(home, resolved_env)
     )
 
     install_completions(home)
     rulesync_generate(home)
     agy_plugin_dir = _configure_antigravity_plugin_state(home, args.antigravity_plugin)
-    plugins = merge_claude_settings(home, memory_dir)
+    plugins = merge_claude_settings(home, memory_dir, env_vars=resolved_env)
     git_hooks_dir = install_git_precommit(home) if args.with_git_hook else None
     installed_plugins = [] if args.home else _install_claude_plugins(plugins)
     if not args.home:

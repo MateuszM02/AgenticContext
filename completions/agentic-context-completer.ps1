@@ -43,7 +43,7 @@ Register-ArgumentCompleter -Native -CommandName @(
         'forget'      = @('--store')
         'reindex'     = @('--store')
     }
-    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'tools', 'memory', 'scan', 'lint-os', 'impact', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
+    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'tools', 'env', 'memory', 'scan', 'lint-os', 'impact', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
 
     $memSub = if ($exeName -eq 'agent-memory' -and $tokens.Count -ge 2) { $tokens[1] } elseif ($tokens.Count -ge 3 -and $tokens[1] -eq 'memory') { $tokens[2] } else { '' }
     $candidates = @()
@@ -91,7 +91,7 @@ Register-ArgumentCompleter -Native -CommandName @(
             $cmd = $tokens[1]
             switch ($cmd) {
                 'help'         { $candidates = $topCmds }
-                'update'       { $candidates = @('--dry-run', '--force', '--antigravity-plugin', '--with-git-hook', '-h', '--help') }
+                'update'       { $candidates = @('--dry-run', '--force', '-y', '--yes', '--defaults', '--antigravity-plugin', '--with-git-hook', '-h', '--help') }
                 'version'      { $candidates = @('--json', '-h', '--help') }
                 'status'       { $candidates = @('--json', '-h', '--help') }
                 'doctor'       { $candidates = @('--fix', '--home', '--json', '-h', '--help') }
@@ -105,10 +105,19 @@ Register-ArgumentCompleter -Native -CommandName @(
                         $candidates = @('--agent', '--home', '--json', '-h', '--help')
                     }
                 }
+                'env'          {
+                    if ($argIdx -le 2) {
+                        $candidates = @('list', 'edit', 'set', 'reset', '--home', '--json', '-h', '--help')
+                    } elseif ($wordToComplete -like '-*') {
+                        $candidates = @('--browse', '--default', '--home', '--json', '-h', '--help')
+                    } elseif ($argIdx -eq 3) {
+                        $candidates = @('AGENTIC_CONTEXT_DIR', 'CLAUDE_GLOBAL_DIR', 'APPFORGE_MEMORY_DIR', 'AGENTIC_LOCAL_GUARDS_FILE')
+                    }
+                }
                 'scan'         { $candidates = @('--all', '-h', '--help') }
                 'sync-prefs'   { $candidates = @('--check', '--write', '--global-md', '--out', '-h', '--help') }
                 'build-plugin' { $candidates = @('--out', '--no-mcp', '--validate', '-h', '--help') }
-                'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook', '--quiet-notes', '-h', '--help') }
+                'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook', '-y', '--yes', '--defaults', '--reconfigure-env', '--quiet-notes', '-h', '--help') }
                 'uninstall'    { $candidates = @('-y', '--yes', '--keep-tools', '--keep-node-modules', '--keep-system-deps', '--home', '-h', '--help') }
                 'completion'   { $candidates = @('zsh', 'bash', 'pwsh') }
                 'memory'       {

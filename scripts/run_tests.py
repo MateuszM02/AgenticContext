@@ -90,6 +90,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/safe_hook_edit.py",
             "scripts/test_safe_hook_edit.py",
             "scripts/test_memory_audit.py",
+            "scripts/test_env_config.py",
             "scripts/update_deps.py",
         }),
     ),
@@ -133,6 +134,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         (".rulesync/skills/readme-craft/", ".rulesync/skills/cross-os-cli-kit/", "chat/", "local/"),
         frozenset({
             "README.md",
+            "LICENSE.md",
             "CHANGELOG.md",
             "VERSION",
             "AGENTS.md",
@@ -323,6 +325,7 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
             _py("scripts/test_helpers_and_mutation.py"),
             _py("scripts/test_safe_hook_edit.py"),
             _py("scripts/test_memory_audit.py"),
+            _py("scripts/test_env_config.py"),
         ),
         "docs": (
             _py(".rulesync/skills/readme-craft/scripts/audit_readme.py", "README.md", no_bytecode=True),

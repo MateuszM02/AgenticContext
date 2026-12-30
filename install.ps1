@@ -4,6 +4,8 @@ param(
     [string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
     [switch]$AntigravityPlugin,
     [switch]$WithGitHook,
+    [Alias('Defaults')][switch]$Yes,
+    [switch]$ReconfigureEnv,
     [Alias('Home')][string]$TargetHome,
     [switch]$Help
 )
@@ -19,6 +21,8 @@ Options:
   -Dir PATH            clone or update repository at PATH
   -AntigravityPlugin   install Antigravity bundle as a plugin
   -WithGitHook         install global git pre-commit hook
+  -Yes / -Defaults     accept default paths for unconfigured env vars without prompting
+  -ReconfigureEnv      re-prompt all managed env vars (default vs File Explorer)
   -Home PATH           pass --home PATH to install.py
   -Help                show this help message and exit
 '@
@@ -93,6 +97,8 @@ if (Test-Path (Join-Path $Dir '.git')) {
 $pyArgs = @('-I', (Join-Path $Dir 'install.py'))
 if ($AntigravityPlugin) { $pyArgs += '--antigravity-plugin' }
 if ($WithGitHook) { $pyArgs += '--with-git-hook' }
+if ($Yes) { $pyArgs += '--defaults' }
+if ($ReconfigureEnv) { $pyArgs += '--reconfigure-env' }
 if ($TargetHome) { $pyArgs += @('--home', $TargetHome) }
 & python @pyArgs
 if ($LASTEXITCODE -ne 0) { throw "install.py failed with exit code $LASTEXITCODE" }
