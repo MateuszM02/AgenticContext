@@ -287,6 +287,65 @@ def agents_context_block(is_agy: bool, target: str = "") -> str:
     return "\n".join(lines)
 
 
+def _resolve_skill_dirs(eff: str) -> list[Path]:
+    home = Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
+    if eff == "codex":
+        return [home / ".agents" / "skills", home / ".codex" / "skills"]
+    if eff == "copilot":
+        return [home / ".copilot" / "skills"]
+    if eff == "cursor":
+        return [home / ".cursor" / "skills"]
+    if eff != "agy":
+        return [home / ".claude" / "skills"]
+    dirs = [home / ".gemini" / "config" / "skills"]
+    plugins_dir = home / ".gemini" / "config" / "plugins"
+    if plugins_dir.is_dir():
+        for p in sorted(plugins_dir.glob("*/skills")):
+            if p.is_dir() and not _is_plugin_disabled(p.parent / "plugin.json"):
+                dirs.append(p)
+    return dirs
+
+
+def discover_skills(is_agy: bool, target: str = "") -> list[str]:
+    """Scans installed skill directories for the active runtime and returns sorted unique skill names."""
+    seen: set[str] = set()
+    for d in _resolve_skill_dirs(target or ("agy" if is_agy else "claude")):
+        if not d.is_dir():
+            continue
+        for entry in sorted(d.iterdir()):
+            skill_md = entry / "SKILL.md"
+            if not entry.is_dir() or not skill_md.is_file():
+                continue
+            try:
+                fm, _ = split_frontmatter(skill_md.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            name = " ".join(str(fm.get("name") or entry.name).split())
+            desc = " ".join(str(fm.get("description") or "").split())
+            if not name or has_secret(name) or has_secret(desc):
+                continue
+            seen.add(name)
+    return sorted(seen, key=str.lower)
+
+
+def skills_context_block(is_agy: bool, target: str = "") -> str:
+    """Formats installed skills as one compact line for runtimes without native <skills> injection."""
+    if os.environ.get("AGENTIC_DISABLE_SKILLS_HINT") == "1":
+        return ""
+    eff = target or ("agy" if is_agy else "claude")
+    skills = discover_skills(is_agy, eff)
+    if not skills:
+        return ""
+    hint_map = {
+        "codex": "installed in ~/.agents/skills",
+        "copilot": "installed in ~/.copilot/skills",
+        "cursor": "installed in ~/.cursor/skills",
+        "claude": "installed in ~/.claude/skills",
+        "agy": "installed in ~/.gemini/config/skills",
+    }
+    return f"Available skills ({hint_map.get(eff, 'installed skills')}): {', '.join(skills)}"
+
+
 def discover_optional_tools(is_agy: bool) -> tuple[list[tuple[str, str]], list[str]]:
     """Finds installed on-demand CLIs and disabled Antigravity plugins (0 startup tokens)."""
     if os.environ.get("AGENTIC_DISABLE_TOOLS_HINT") == "1":
@@ -358,6 +417,7 @@ def main() -> None:
     ap.add_argument("--format", choices=("auto", "claude", "agy"), default="auto")
     ap.add_argument("--target", choices=("auto", "claude", "agy", "codex", "copilot", "cursor"), default="auto")
     ap.add_argument("--no-agents-hint", action="store_true", help="omit subagent directory when runtime injects it natively")
+    ap.add_argument("--no-skills-hint", action="store_true", help="omit skills directory line")
     args = ap.parse_args()
 
     try:
@@ -389,6 +449,13 @@ def main() -> None:
             agents_block = agents_context_block(is_agy, eff_target)
         except Exception:
             agents_block = ""
+    if args.no_skills_hint or eff_target in ("claude", "agy"):
+        skills_block = ""
+    else:
+        try:
+            skills_block = skills_context_block(is_agy, eff_target)
+        except Exception:
+            skills_block = ""
     try:
         tools_block = optional_tools_block(is_agy)
     except Exception:
@@ -397,7 +464,7 @@ def main() -> None:
         usage_block = usage_context_block(eff_target, ev, cwd=cwd)
     except Exception:
         usage_block = ""
-    parts = [p for p in (read_handoff(cwd), mem_block, agents_block, tools_block, usage_block) if p]
+    parts = [p for p in (read_handoff(cwd), mem_block, agents_block, skills_block, tools_block, usage_block) if p]
     msg = "\n\n".join(parts)
 
     if is_agy:

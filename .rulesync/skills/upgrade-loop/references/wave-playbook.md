@@ -34,6 +34,7 @@
 - Replace `ModuleType` attribute monkey-patching with an explicit `reload_config()` method.
 - Decompose high-complexity dispatchers and check runners (`dispatch_request`, `run_doctor`, `run_update`) into cohesive helpers.
 - Fix `audit_layout.py` warnings: add concise `AGENTS.md` (with verify command & pitfalls) and ignore `.env` / `.env.*` in `.gitignore`.
+- **Domain routing**: see **Specialist Subagents & Domain Skills Routing** in `../SKILL.md` to pull in the matching skill/subagent for cross-OS (`cross-os-cli-kit`/`cross-os-auditor`/`ci-cd-workflows`), security & state (`security-auditor`/`sqlite-sync-safe`/`state-and-sync-auditor`), web UI (`frontend-design`/`localhost-web-ui`/`web-ui-verifier`), packaging (`skill-plugin-packager`), research/evals (`web-researcher`/`subscription-cli-llm`/`eval-regression-analyst`), docs/prose (`readme-craft`/`ai-detector`/`text-humanizer`), or reuse (`find-repo`/`check-repo`).
 - **Diff-simplification pass (`feature-workflow` Stage 4: Diff Simplify) before Phase 3**: review `git diff` and strip speculative abstractions, dead code, unnecessary wrappers/indirection, duplicated helpers, noisy comments, and leftover debug residue (`print`, stray temp files).
 
 ## Time-Budget Guard Table

@@ -141,3 +141,49 @@ def test_extended_coverage_wave3() -> None:
         with unittest.mock.patch.dict(os.environ, {"APPFORGE_MEMORY_DIR": str(mem)}, clear=False):
             mc.handle_event({"toolCall": {"name": "memory_write", "args": {"title": "err"}}, "error": "failed"})
         assert subprocess.check_output(["git", "-C", str(mem), "rev-list", "--count", "HEAD"], text=True).strip() == "1"
+
+        # 7. session_start & hook_adapter skills_context_block: codex/copilot/cursor emit; secret filtered;
+        #    AGENTIC_DISABLE_SKILLS_HINT=1 suppresses; claude/agy skip duplicate native <skills> injection.
+        sk_home = tmp / "sk_home"
+        fake_tok = "ghp_" + "a1B2" * 9
+        for rel in (
+            ".agents/skills/demo-cx",
+            ".copilot/skills/demo-cp",
+            ".cursor/skills/demo-cu",
+            ".claude/skills/demo-cl",
+            ".gemini/config/skills/demo-ag",
+        ):
+            sdir = sk_home / rel
+            sdir.mkdir(parents=True)
+            (sdir / "SKILL.md").write_text(f"---\nname: {sdir.name}\ndescription: Valid skill\n---\n", encoding="utf-8")
+        leak_dir = sk_home / ".agents" / "skills" / "leaky-sk"
+        leak_dir.mkdir(parents=True)
+        (leak_dir / "SKILL.md").write_text(f"---\nname: leaky-sk\ndescription: tok {fake_tok}\n---\n", encoding="utf-8")
+        sk_env = {
+            "HOME": str(sk_home),
+            "USERPROFILE": str(sk_home),
+            "APPFORGE_MEMORY_DIR": str(tmp / "nomem"),
+            "AGENTIC_DISABLE_AGENTS_HINT": "1",
+            "AGENTIC_DISABLE_TOOLS_HINT": "1",
+        }
+        r_cx = subprocess.run(
+            [sys.executable, "-I", str(HERE / "session_start.py"), "--format", "claude", "--target", "codex"],
+            input=json.dumps({"cwd": str(sk_home)}), env={**os.environ, **sk_env}, capture_output=True, text=True, check=True,
+        )
+        assert "Available skills (installed in ~/.agents/skills): demo-cx" in r_cx.stdout and "leaky-sk" not in r_cx.stdout and fake_tok not in r_cx.stdout, r_cx.stdout
+        r_cp = run_hook("hook_adapter.py", {"cwd": str(sk_home)}, sk_env, args=("--target", "copilot", "--script", "session_start.py", "--event", "start"))
+        assert "demo-cp" in r_cp.get("additionalContext", "") and "~/.copilot/skills" in r_cp.get("additionalContext", ""), r_cp
+        r_cu = run_hook("hook_adapter.py", {"cwd": str(sk_home)}, sk_env, args=("--target", "cursor", "--script", "session_start.py", "--event", "start"))
+        assert "demo-cu" in r_cu.get("additionalContext", "") and "~/.cursor/skills" in r_cu.get("additionalContext", ""), r_cu
+        r_off = subprocess.run(
+            [sys.executable, "-I", str(HERE / "session_start.py"), "--format", "claude", "--target", "codex"],
+            input=json.dumps({"cwd": str(sk_home)}), env={**os.environ, **sk_env, "AGENTIC_DISABLE_SKILLS_HINT": "1"}, capture_output=True, text=True, check=True,
+        )
+        assert "Available skills" not in r_off.stdout, r_off.stdout
+        r_cl = subprocess.run(
+            [sys.executable, "-I", str(HERE / "session_start.py"), "--format", "claude", "--target", "claude"],
+            input=json.dumps({"cwd": str(sk_home)}), env={**os.environ, **sk_env}, capture_output=True, text=True, check=True,
+        )
+        assert "Available skills" not in r_cl.stdout and "demo-cl" not in r_cl.stdout, r_cl.stdout
+        r_ag = run_hook("session_start.py", {"workspacePath": str(sk_home)}, sk_env, args=("--format", "agy"))
+        assert r_ag == {}, r_ag

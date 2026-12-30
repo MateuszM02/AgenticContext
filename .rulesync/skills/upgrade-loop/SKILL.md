@@ -4,7 +4,7 @@ description: 2-phase full-repo audit and wave upgrade across correctness, securi
 ---
 # Upgrade Loop
 
-Run a comprehensive, verifiable repository audit and multi-wave optimization using `agentic-loop` discipline: **OBSERVE → ACT → CHECK → VERIFY → RECORD → DECIDE**.
+Run a comprehensive, verifiable repository audit and multi-wave optimization using iterative loop discipline: **OBSERVE → ACT → CHECK → VERIFY → RECORD → DECIDE** (if `agentic-loop` is installed, follow its intake/contract discipline too).
 
 ## Default 2-Phase Flow
 
@@ -15,13 +15,16 @@ Always run **Phase 1** first and pause for explicit user approval (selected wave
 1. **Mechanical checks (zero LLM):**
    - Run `python3 scripts/repo_metrics.py <repo_path> [--src SUBDIR] --with-layout-audit --json` (use `python` on Windows; reports LOC, oversized files, Python AST cyclomatic complexity, duplicate function names, layout hygiene).
    - Run `security-scan <repo_path>` (Trivy + Opengrep; note if Trivy DB is offline).
+   - Run `agentic-context lint-os <repo_path>` (COS001–COS007 cross-OS AST pitfalls) and `agentic-context impact <paths>` before refactoring shared modules.
    - Run `mcpls` diagnostics (`get_diagnostics`) on the largest/hottest source files if available.
-   - Check project memory with `agent-memory recall "<repo_name>" --scope all --limit 10`.
+   - Check project memory with `agent-memory recall "<repo_name>" --scope all --limit 10` (fallback: `memory-archive`).
 2. **Parallel read-only subagents:**
    - `repo-optimizer`: ranked audit across code clarity, module structure, algorithmic Big-O complexity, LLM token usage & latency, and security.
    - `fast-explorer`: module inventory, import graph, largest functions, and lazy/circular imports.
-   - `cross-os-auditor`: only if the repo ships `.sh`/`.ps1` installers, PowerShell libs, or shell completions.
+   - `cross-os-auditor`: when the repo ships `.sh`/`.ps1` installers, PowerShell libs, or shell completions.
    - `root-cause-debugger`: when isolating non-trivial or flaky P0 bugs (or after a failed fix retry in Phase 2).
+   - `security-auditor`: when diffs touch auth, subprocesses, untrusted inputs, guards, or secrets.
+   - `state-and-sync-auditor`: when the repo writes SQLite DBs, atomic JSON state, or synced files.
    - `plan-critic`: optional pre-mortem check on the proposed waves before starting Phase 2.
 3. **Spot-check directly:** Open the exact lines cited for every P0/P1 finding before proposing it so no stale or unverified claim enters the plan.
 4. **Present 4 ranked atomic waves** (see `references/wave-playbook.md`) and pause to ask the user:
@@ -29,9 +32,9 @@ Always run **Phase 1** first and pause for explicit user approval (selected wave
    - Hard wall-clock time cap (e.g., 30 min)
    - Any protected/out-of-scope paths (e.g., user data, output folders, vendored clones; optionally enforce with `.agentic-scope.json`)
 
-### Phase 2: `agentic-loop` Wave Execution
+### Phase 2: Iterative Wave Execution
 
-Read and follow the `agentic-loop` skill contract before making edits.
+If the `agentic-loop` skill is installed, follow its contract; otherwise enforce the built-in Phase 2 contract below before making edits.
 
 1. **Pre-flight & baseline (before Wave 1):**
    - Record `start_epoch` and `deadline_epoch = start_epoch + budget_sec`.
@@ -56,6 +59,17 @@ Read and follow the `agentic-loop` skill contract before making edits.
    - Elapsed time vs cap, commit hashes on current branch (explicitly noting pushed vs not pushed).
    - **Before vs. After** Markdown table (runtime microbenchmarks, token/call counts, LOC, largest file, max CC, tests passed, layout warnings, security findings).
    - If live runs were skipped, provide an explicit **Estimated Live-Run Savings** section labeling all assumptions as estimates.
+
+## Specialist Subagents & Domain Skills Routing
+
+Load only the skills/subagents whose trigger matches the repo under audit (all 14 skills and 15 subagents):
+
+- **Core loop & planning**: `upgrade-loop`, `feature-workflow` (Divergence Gate, `AC-N` Spec Gate, Diff Simplify), `repo-architect` (layout/splits), `find-repo` / `check-repo` (reuse before building new code), `plan-critic`, `fast-explorer`, `repo-optimizer`, `adversarial-verifier`.
+- **Testing & debugging**: `testing-workflow` (TDD, attack matrix, mutation-kill), `repro-fixture-engineer` (offline failing repros), `root-cause-debugger` (flaky/non-trivial bugs), `eval-regression-analyst` (offline LLM eval diffs).
+- **Cross-OS, CI & packaging**: `cross-os-cli-kit`, `cross-os-auditor` (`.sh`/`.ps1`/completions/PS 5.1+7), `ci-cd-workflows` (3-OS GitHub Actions), `skill-plugin-packager` (skills/plugins/hooks/rulesync bundles).
+- **Security, state & persistence**: `security-auditor`, `sqlite-sync-safe`, `state-and-sync-auditor` (atomic writes, SQLite WAL, conflict merges).
+- **Web UI, research & LLM CLIs**: `frontend-design`, `localhost-web-ui`, `web-ui-verifier` (routes, reload, API errors, secrets), `web-researcher` (keyless search + clean text), `subscription-cli-llm`.
+- **Docs, memory & prose**: `readme-craft`, `memory-archive` (fallback AppForge lessons), `ai-detector`, `text-humanizer`.
 
 ## Reference Index
 

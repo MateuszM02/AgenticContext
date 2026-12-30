@@ -12,9 +12,9 @@ Lightweight delivery loop for non-trivial features and multi-file changes (no ma
 
 1. **Research (read-only; no code changes)**
    - Preflight `git status -sb`, branch, and dirty files; avoid mixing unrelated features on one branch.
-   - Check for prior work / existing helpers before building new code (`find-repo`, `check-repo`, codebase grep).
+   - Check for prior work / existing helpers before building new code (`find-repo`, `check-repo`, codebase grep, `web-researcher` for external docs).
    - Run `<cli> --help`, inspect live CI/runner manifests, and check `agentic-context impact <paths>` before guessing flags, versions, or frozen-test contracts.
-   - Map every file to edit plus **one hop** of callers and dependencies both ways; read entry points, adjacent modules, and existing tests.
+   - Map every file to edit plus **one hop** of callers and dependencies both ways (delegate broad surveys to `fast-explorer`); read entry points, adjacent modules, and existing tests.
    - Run the **Divergence Gate**: if the request conflicts with existing specs, docs, or code, **stop and ask** before guessing.
    - Ask only **FAR** questions (**F**actual, **A**ctionable, **R**elevant) — batch them together.
 
@@ -47,8 +47,15 @@ Lightweight delivery loop for non-trivial features and multi-file changes (no ma
 
 ## Bug Fixes & Changed Requirements
 
-- **Non-trivial or flaky bugs**: follow the 6-step evidence-first protocol in [references/debug-protocol.md](references/debug-protocol.md) (or delegate read-only isolation to `root-cause-debugger`).
+- **Non-trivial or flaky bugs**: follow the 6-step evidence-first protocol in [references/debug-protocol.md](references/debug-protocol.md) (delegate read-only isolation to `root-cause-debugger`, then build the failing repro via `repro-fixture-engineer`).
 - **Mid-flight requirement changes**: follow the Course-Correction checklist in [references/spec-and-validation.md](references/spec-and-validation.md) before patching.
+
+## Domain Skills & Specialist Auditors
+
+- Cross-OS & CI: `cross-os-cli-kit`, `cross-os-auditor`, `ci-cd-workflows`
+- Web UI & localhost dashboards: `frontend-design`, `localhost-web-ui`, `web-ui-verifier`
+- Persistence, sync & LLM CLIs: `sqlite-sync-safe`, `state-and-sync-auditor`, `subscription-cli-llm`, `eval-regression-analyst`
+- Repo structure, bundles & docs: `repo-architect`, `skill-plugin-packager`, `readme-craft`, `ai-detector`, `text-humanizer`
 
 ## Reference Index
 

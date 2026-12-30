@@ -283,6 +283,10 @@ def _session_start_inprocess(
                 "" if target_flag in ("claude", "agy")
                 else _safe_call(lambda: mod.agents_context_block(is_agy, target_flag))
             )
+            skills_block = (
+                "" if target_flag in ("claude", "agy")
+                else _safe_call(lambda: mod.skills_context_block(is_agy, target_flag))
+            )
             tools_key = ("tools", is_agy)
             if shared_cache is not None and tools_key in shared_cache:
                 tools_block = str(shared_cache[tools_key])
@@ -294,7 +298,7 @@ def _session_start_inprocess(
             usage_block = _safe_call(
                 lambda: mod.usage_context_block(target_flag, ev, cwd=cwd_s, allow_bg_refresh=False, read_only=True)
             )
-            parts = [p for p in (handoff, mem_block, agents_block, tools_block, usage_block) if p]
+            parts = [p for p in (handoff, mem_block, agents_block, skills_block, tools_block, usage_block) if p]
             return len("\n\n".join(parts))
         except Exception:
             return None

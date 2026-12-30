@@ -143,6 +143,26 @@ def _assert_installed_outputs(home: Path) -> None:
     )
     for p in expected_files:
         assert p.is_file(), f"missing generated file: {p}"
+    all_skills = sorted(d.name for d in (REPO / ".rulesync" / "skills").iterdir() if d.is_dir())
+    all_agents = sorted(f.stem for f in (REPO / ".rulesync" / "subagents").glob("*.md"))
+    for sk in all_skills:
+        for base in (
+            home / ".claude" / "skills",
+            home / ".gemini" / "config" / "skills",
+            home / ".agents" / "skills",
+            home / ".copilot" / "skills",
+            home / ".cursor" / "skills",
+        ):
+            assert (base / sk / "SKILL.md").is_file(), f"missing skill {sk} in {base}"
+    for ag in all_agents:
+        for target_file in (
+            home / ".claude" / "agents" / f"{ag}.md",
+            home / ".gemini" / "config" / "agents" / f"{ag}.md",
+            home / ".codex" / "agents" / f"{ag}.toml",
+            home / ".copilot" / "agents" / f"{ag}.agent.md",
+            home / ".cursor" / "agents" / f"{ag}.md",
+        ):
+            assert target_file.is_file(), f"missing agent {ag} at {target_file}"
     for hpath in (
         home / ".gemini" / "config" / "hooks.json",
         home / ".claude" / "settings.json",
