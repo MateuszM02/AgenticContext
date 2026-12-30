@@ -471,7 +471,7 @@ def check_scope_lock(ti: dict, cwd: str) -> tuple[str, str] | None:
     try:
         cfg = json.loads(scope_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ("ask", f"invalid scope lock JSON in {scope_path.name}; fix or set AGENTIC_ALLOW_OUT_OF_SCOPE=1.")
+        cfg = None
     if not isinstance(cfg, dict):
         return ("ask", f"invalid scope lock JSON in {scope_path.name}; fix or set AGENTIC_ALLOW_OUT_OF_SCOPE=1.")
     mode = "deny" if str(cfg.get("mode") or "ask").lower() == "deny" else "ask"
@@ -487,19 +487,14 @@ def check_scope_lock(ti: dict, cwd: str) -> tuple[str, str] | None:
     allowed = [p for p in (raw_allowed or []) if isinstance(p, str) and p.strip()]
     if not allowed:
         return None
-    scope_root = git_root or scope_path.parent
     try:
-        rel = target_res.relative_to(scope_root.resolve()).as_posix()
-        in_root = True
+        rel, in_root = target_res.relative_to((git_root or scope_path.parent).resolve()).as_posix(), True
     except (OSError, ValueError):
-        rel = target_res.as_posix()
-        in_root = False
+        rel, in_root = target_res.as_posix(), False
     target_posix = target_res.as_posix()
     for pat in allowed:
         pat_n = pat.replace("\\", "/")
         is_abs = pat_n.startswith("/") or (len(pat_n) >= 3 and pat_n[1:3] == ":/")
-        if not is_abs and not in_root:
-            continue
-        if _match_scope_glob(target_posix if is_abs else rel, pat_n):
+        if (is_abs or in_root) and _match_scope_glob(target_posix if is_abs else rel, pat_n):
             return None
     return (mode, f"{rel} is outside {scope_path.name} allowed_paths (update scope or set AGENTIC_ALLOW_OUT_OF_SCOPE=1).")
