@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Unit tests for scripts/safe_hook_edit.py."""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO / "scripts") not in sys.path:
+    sys.path.insert(0, str(REPO / "scripts"))
+
+import safe_hook_edit  # noqa: E402
+
+
+class TestSafeHookEdit(unittest.TestCase):
+    def test_valid_swap_and_broken_candidate_preserves_original(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            hook = Path(td) / "demo_hook.py"
+            hook.write_bytes(b"VAL = 1\n")
+            ok_bad, msg_bad = safe_hook_edit.safe_replace_hook(hook, b"def broken(:\n")
+            self.assertFalse(ok_bad)
+            self.assertIn("syntax error", msg_bad)
+            self.assertEqual(hook.read_bytes(), b"VAL = 1\n")
+
+            ok_imp, msg_imp = safe_hook_edit.safe_replace_hook(hook, b"import nonexistent_pkg_xyz_123\n")
+            self.assertFalse(ok_imp)
+            self.assertIn("import failed", msg_imp)
+            self.assertEqual(hook.read_bytes(), b"VAL = 1\n")
+
+            ok_good, _ = safe_hook_edit.safe_replace_hook(hook, b"VAL = 2\n")
+            self.assertTrue(ok_good)
+            self.assertEqual(hook.read_bytes(), b"VAL = 2\n")
+
+    def test_refuses_protected_path_without_env(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENTIC_ALLOW_SELF_EDIT", None)
+            ok, msg = safe_hook_edit.safe_replace_hook(REPO / "hooks" / "pretool.py", b"X = 1\n")
+            self.assertFalse(ok)
+            self.assertIn("protected path", msg)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
