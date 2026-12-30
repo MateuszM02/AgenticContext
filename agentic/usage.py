@@ -421,6 +421,7 @@ def get_provider_usage(
     *,
     home: Path | None = None,
     allow_bg_refresh: bool = True,
+    read_only: bool = False,
     now: float | None = None,
     cache_file: Path | None = None,
 ) -> dict | None:
@@ -433,12 +434,12 @@ def get_provider_usage(
         live = read_codex_rollout_usage(home=home, now=ts)
         if live and (not cached or float(live.get("updated_at") or 0) >= float(cached.get("updated_at") or 0)):
             explicit_cache = cache_file is not None or bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
-            if explicit_cache or not (home is not None and _is_temp_dir(str(home))):
+            if not read_only and (explicit_cache or not (home is not None and _is_temp_dir(str(home)))):
                 _save_provider("codex", live, cache_file)
             return live
         return cached
     if provider == "agy":
-        if allow_bg_refresh:
+        if allow_bg_refresh and not read_only:
             warn_pct = _env_float("AGENTIC_USAGE_WARN_PCT", DEFAULT_WARN_PCT, 1.0, 95.0)
             age = ts - float(cached.get("updated_at") or 0) if cached else float("inf")
             active = _active_buckets(list(cached.get("buckets") or []), ts, updated_at=cached.get("updated_at")) if cached else []
@@ -466,6 +467,7 @@ def evaluate_usage_alert(
     ev: dict | None = None,
     home: Path | None = None,
     allow_bg_refresh: bool = True,
+    read_only: bool = False,
     now: float | None = None,
     cache_file: Path | None = None,
     snap: dict | None = None,
@@ -475,7 +477,14 @@ def evaluate_usage_alert(
         return None
     ts = time.time() if now is None else float(now)
     if snap is None:
-        snap = get_provider_usage(provider, home=home, allow_bg_refresh=allow_bg_refresh, now=ts, cache_file=cache_file)
+        snap = get_provider_usage(
+            provider,
+            home=home,
+            allow_bg_refresh=allow_bg_refresh,
+            read_only=read_only,
+            now=ts,
+            cache_file=cache_file,
+        )
     if not snap:
         return None
     buckets = _active_buckets(list(snap.get("buckets") or []), ts, updated_at=snap.get("updated_at"))

@@ -231,4 +231,11 @@ def test_agentic_cli_and_completions() -> None:
             assert agentic_cli.cmd_status(_types.SimpleNamespace(json=True), repo=REPO, home=doc_home) == 0
         st_data = json.loads(buf.getvalue())
         assert st_data["version"] == cli_meta.read_version(REPO) and st_data["targets"]["antigravity_plugin"] is True
+        from agentic.tools_mgr import set_tool_state
+
+        try:
+            set_tool_state("mcpls", True, home=doc_home, agent="antigravity")
+            raise AssertionError("expected ValueError for invalid agent name")
+        except ValueError as exc:
+            assert "unknown agent" in str(exc)
         _check_cmd_update_flow(agentic_cli, tmp, home)

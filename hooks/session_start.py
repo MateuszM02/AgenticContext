@@ -325,7 +325,14 @@ def optional_tools_block(is_agy: bool) -> str:
     return "On-demand tools (0-token until used): " + "; ".join(segs) + "."
 
 
-def usage_context_block(target: str, ev: dict | None = None, cwd: str = "") -> str:
+def usage_context_block(
+    target: str,
+    ev: dict | None = None,
+    cwd: str = "",
+    *,
+    allow_bg_refresh: bool | None = None,
+    read_only: bool = False,
+) -> str:
     """Returns compact subscription quota warning (0 tokens when healthy unless AGENTIC_USAGE_SHOW_HEALTHY=1)."""
     explicit_cache = bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
     eff_cwd = cwd or str((ev or {}).get("workspacePath") or (ev or {}).get("cwd") or "")
@@ -333,7 +340,8 @@ def usage_context_block(target: str, ev: dict | None = None, cwd: str = "") -> s
         return ""
     from agentic.usage import evaluate_usage_alert
 
-    alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
+    eff_bg = (target == "agy") if allow_bg_refresh is None else allow_bg_refresh
+    alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=eff_bg, read_only=read_only)
     if not alert:
         return ""
     if alert["level"] in ("warn", "critical"):

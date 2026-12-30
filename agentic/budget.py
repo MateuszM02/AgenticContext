@@ -211,7 +211,7 @@ def _session_start_chars(
     repo: Path,
     target_flag: str,
     cwd: Path,
-    shared_cache: dict[Path, tuple[str, str]] | None = None,
+    shared_cache: dict[object, object] | None = None,
 ) -> int:
     ss = repo / "hooks" / "session_start.py"
     if not ss.is_file():
@@ -222,7 +222,7 @@ def _session_start_chars(
             is_agy = target_flag == "agy"
             cwd_s = str(cwd)
             if shared_cache is not None and cwd in shared_cache:
-                handoff, mem_block = shared_cache[cwd]
+                handoff, mem_block = shared_cache[cwd]  # type: ignore[misc]
             else:
                 handoff = mod.read_handoff(cwd_s)
                 try:
@@ -238,13 +238,19 @@ def _session_start_chars(
                     agents_block = mod.agents_context_block(is_agy, target_flag)
                 except Exception:
                     agents_block = ""
-            try:
-                tools_block = mod.optional_tools_block(is_agy)
-            except Exception:
-                tools_block = ""
+            tools_key = ("tools", is_agy)
+            if shared_cache is not None and tools_key in shared_cache:
+                tools_block = str(shared_cache[tools_key])
+            else:
+                try:
+                    tools_block = mod.optional_tools_block(is_agy)
+                except Exception:
+                    tools_block = ""
+                if shared_cache is not None:
+                    shared_cache[tools_key] = tools_block
             ev = {"workspacePath": cwd_s} if is_agy else {"cwd": cwd_s}
             try:
-                usage_block = mod.usage_context_block(target_flag, ev, cwd=cwd_s)
+                usage_block = mod.usage_context_block(target_flag, ev, cwd=cwd_s, allow_bg_refresh=False, read_only=True)
             except Exception:
                 usage_block = ""
             parts = [p for p in (handoff, mem_block, agents_block, tools_block, usage_block) if p]

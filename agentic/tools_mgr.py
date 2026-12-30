@@ -157,6 +157,61 @@ def list_tools(home: Path, bin_dir: Path | None = None) -> list[dict]:
     return out
 
 
+def _toggle_plugin(name: str, enabled: bool, home: Path, real_home: bool) -> list[str]:
+    pj = home / ".gemini" / "config" / "plugins" / name / "plugin.json"
+    if not pj.is_file():
+        raise ValueError(f"plugin {name!r} is not installed at {pj}")
+    meta = read_json(pj)
+    meta["disabled"] = not enabled
+    write_json(pj, meta)
+    changed = [f"agy plugin.json ({'enabled' if enabled else 'disabled'})"]
+    agy_exe = shutil.which("agy") if real_home else None
+    if agy_exe:
+        action = "enable" if enabled else "disable"
+        subprocess.run([agy_exe, "plugin", action, name], check=False, capture_output=True)
+        changed.append(f"agy plugin {action} {name}")
+    return changed
+
+
+def _toggle_codex_mcp(name: str, enabled: bool, home: Path, eff_bin: Path) -> bool:
+    codex_toml = home / ".codex" / "config.toml"
+    if not (codex_toml.is_file() or (enabled and (home / ".codex").is_dir())):
+        return False
+    servers = _read_codex_managed_block(codex_toml, home, eff_bin)
+    if enabled:
+        servers[name] = _mcp_spec(name, home, eff_bin)
+        _upsert_codex_mcp_block(codex_toml, servers)
+        return True
+    if name not in servers:
+        return False
+    del servers[name]
+    if servers:
+        _upsert_codex_mcp_block(codex_toml, servers)
+    else:
+        strip_codex_mcp_block(codex_toml)
+    return True
+
+
+def _toggle_json_mcp(ag: str, name: str, enabled: bool, home: Path, eff_bin: Path) -> bool:
+    rel = _MCP_FILES.get(ag)
+    if not rel:
+        return False
+    p = home / rel
+    if not p.is_file() and not (enabled and p.parent.is_dir()):
+        return False
+    data = read_json(p)
+    servers = dict(mcp_servers_of(data, p))
+    if enabled:
+        servers[name] = _mcp_spec(name, home, eff_bin)
+    elif name in servers:
+        del servers[name]
+    else:
+        return False
+    data["mcpServers"] = servers
+    write_json(p, data)
+    return True
+
+
 def set_tool_state(
     name: str,
     enabled: bool,
@@ -167,69 +222,19 @@ def set_tool_state(
     """Enables or disables a managed Antigravity plugin or MCP server."""
     if name not in _TOOL_CATALOG:
         raise ValueError(f"unknown tool {name!r}; expected one of: {', '.join(sorted(_TOOL_CATALOG))}")
+    if agent != "all" and agent not in _ALL_MCP_AGENTS:
+        raise ValueError(f"unknown agent {agent!r}; expected 'all' or one of: {', '.join(_ALL_MCP_AGENTS)}")
     info = _TOOL_CATALOG[name]
-    eff_bin = bin_dir or (home / ".local" / "bin")
-    real_home = _is_real_home(home)
-    changed: list[str] = []
-
     if info["kind"] == "cli":
         raise ValueError(f"{name!r} is a 0-token CLI tool; nothing to toggle")
-
+    eff_bin = bin_dir or (home / ".local" / "bin")
     if info["kind"] == "plugin":
-        pj = home / ".gemini" / "config" / "plugins" / name / "plugin.json"
-        if not pj.is_file():
-            raise ValueError(f"plugin {name!r} is not installed at {pj}")
-        meta = read_json(pj)
-        meta["disabled"] = not enabled
-        write_json(pj, meta)
-        changed.append(f"agy plugin.json ({'enabled' if enabled else 'disabled'})")
-        agy_exe = shutil.which("agy") if real_home else None
-        if agy_exe:
-            action = "enable" if enabled else "disable"
-            subprocess.run([agy_exe, "plugin", action, name], check=False, capture_output=True)
-            changed.append(f"agy plugin {action} {name}")
-        return {"name": name, "enabled": enabled, "changed": changed}
-
-    # MCP server toggle
+        return {"name": name, "enabled": enabled, "changed": _toggle_plugin(name, enabled, home, _is_real_home(home))}
     targets = list(_ALL_MCP_AGENTS) if agent == "all" else [agent]
-    for ag in targets:
-        if ag == "codex":
-            codex_toml = home / ".codex" / "config.toml"
-            if not (codex_toml.is_file() or (enabled and (home / ".codex").is_dir())):
-                continue
-            servers = _read_codex_managed_block(codex_toml, home, eff_bin)
-            if enabled:
-                servers[name] = _mcp_spec(name, home, eff_bin)
-                _upsert_codex_mcp_block(codex_toml, servers)
-                changed.append("codex")
-            elif name in servers:
-                del servers[name]
-                if servers:
-                    _upsert_codex_mcp_block(codex_toml, servers)
-                else:
-                    strip_codex_mcp_block(codex_toml)
-                changed.append("codex")
-            continue
-
-        rel = _MCP_FILES.get(ag)
-        if not rel:
-            continue
-        p = home / rel
-        if not p.is_file() and not (enabled and p.parent.is_dir()):
-            continue
-        data = read_json(p)
-        servers = dict(mcp_servers_of(data, p))
-        if enabled:
-            servers[name] = _mcp_spec(name, home, eff_bin)
-            data["mcpServers"] = servers
-            write_json(p, data)
-            changed.append(ag)
-        elif name in servers:
-            del servers[name]
-            data["mcpServers"] = servers
-            write_json(p, data)
-            changed.append(ag)
-
+    changed = [
+        ag for ag in targets
+        if (_toggle_codex_mcp(name, enabled, home, eff_bin) if ag == "codex" else _toggle_json_mcp(ag, name, enabled, home, eff_bin))
+    ]
     return {"name": name, "enabled": enabled, "changed": changed}
 
 

@@ -378,6 +378,9 @@ def check_privacy_leak(ti: dict, cwd: str) -> str | None:
     allow_repos = {r.lower() for r in (cfg.get("private_allowlist_repos") or []) if isinstance(r, str)}
     if git_root.name.lower() in allow_repos:
         return None
+    hit = check_privacy_text(text, cfg)
+    if not hit:
+        return None
     try:
         rel = target.resolve().relative_to(git_root.resolve()).as_posix()
     except (OSError, ValueError):
@@ -392,7 +395,7 @@ def check_privacy_leak(ti: dict, cwd: str) -> str | None:
             return None
     except Exception:
         pass
-    return check_privacy_text(text, cfg)
+    return hit
 
 
 def is_protected_live_data(path_str: str) -> bool:
