@@ -23,6 +23,7 @@ WRITE_TOOLS = {
     "Edit",
     "Write",
     "MultiEdit",
+    "NotebookEdit",
 }
 
 _AGY_MODE_DEFAULT_RE = re.compile(r"\bagy\b[^\n;&|]*--mode(?:=|\s+)[\"']?default\b")
@@ -72,7 +73,7 @@ def _is_test_or_doc(path_str: str) -> bool:
 
 def _extract_written_text(ti: dict) -> str:
     chunks: list[str] = []
-    for k in ("content", "new_string", "Content", "CodeContent", "Replacement", "ReplacementContent"):
+    for k in ("content", "new_string", "new_source", "Content", "CodeContent", "Replacement", "ReplacementContent"):
         v = ti.get(k)
         if isinstance(v, str) and v:
             chunks.append(v)
@@ -131,11 +132,19 @@ _IS_AGY = False
 def check_payload(tool: str, ti: dict, cwd: str = ".") -> tuple[str, str] | None:
     """Checks a normalized PreToolUse tool payload; returns ('deny'|'ask', reason) or None."""
     if tool in CMD_TOOLS:
-        cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
+        val = ti.get("CommandLine") if ti.get("CommandLine") is not None else ti.get("command")
+        cmd = str(val) if val is not None else ""
         return _check_command(cmd)
     if tool in WRITE_TOOLS:
         path_str = str(
-            ti.get("file_path") or ti.get("Path") or ti.get("AbsolutePath") or ti.get("TargetFile") or ""
+            ti.get("file_path")
+            or ti.get("notebook_path")
+            or ti.get("path")
+            or ti.get("filePath")
+            or ti.get("Path")
+            or ti.get("AbsolutePath")
+            or ti.get("TargetFile")
+            or ""
         )
         return _check_write(path_str, _extract_written_text(ti))
     return None

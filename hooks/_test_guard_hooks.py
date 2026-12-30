@@ -488,3 +488,78 @@ def test_scope_lock() -> None:
         t0 = _time.monotonic()
         assert _dg._match_scope_glob("a/" * 25 + "b", "**/" * 15 + "c") is False
         assert (_time.monotonic() - t0) < 0.2, "scope glob backtracking regression"
+
+        # 7. Wave 1 (v1.7.5) regressions: precedence, symlinks, cwd fallback, rel AGENTIC_SCOPE_FILE, glob edges, NotebookEdit, multi-file patch
+        assert _dg._match_scope_glob("src/a.py", "src/*/") is False
+        assert _dg._match_scope_glob("src/sub/a.py", "src/*/") is True
+        assert _dg._match_scope_glob("src/a/b.py", "src/**/") is True
+        assert _dg._match_scope_glob("docs/a.md", "**/docs/") is True
+        assert _dg._match_scope_glob("a.py", "./") is True
+        assert _dg._match_scope_glob("src/a.py", ".//src/*.py") is True
+        assert _dg._match_scope_glob("src", "src/**") is False
+
+        # Precedence: ask (scope-lock & privacy) must NOT shadow agy_guard deny; multiple asks combine
+        scope_file.write_text(json.dumps({"allowed_paths": ["src/**"], "mode": "ask"}), encoding="utf-8")
+        email_s = "alice" + "@" + "gmail.com"
+        bad_mode = '{"agent' + 'Mode": "def' + 'ault"}\n'
+        r_prec = run_hook(
+            "dispatch.py",
+            {"toolCall": {"name": "write_file", "args": {"Path": str(repo / "cfg.json"), "Content": bad_mode}}},
+            base_env,
+            args=("--target", "agy", "--event", "pre"),
+        )
+        assert r_prec.get("decision") == "deny" and "agy-guard:" in r_prec.get("reason", ""), r_prec
+        r_combo = run_hook(
+            "dispatch.py",
+            {"toolCall": {"name": "write_file", "args": {"Path": str(repo / "cfg.json"), "Content": f'{{"email": "{email_s}"}}\n'}}},
+            base_env,
+            args=("--target", "agy", "--event", "pre"),
+        )
+        assert r_combo.get("decision") == "ask" and "scope-lock:" in r_combo.get("reason", "") and "privacy:" in r_combo.get("reason", ""), r_combo
+
+        # Symlink+.. and outside->inside symlink and ../outside.py with cwd=repo
+        scope_file.write_text(json.dumps({"allowed_paths": ["src/**"], "mode": "deny"}), encoding="utf-8")
+        (repo / "src").mkdir(exist_ok=True)
+        (repo / "other").mkdir(exist_ok=True)
+        link_in = repo / "src" / "link_to_other"
+        link_in.symlink_to(repo / "other")
+        assert write_agy(repo / "src" / "link_to_other" / ".." / "secret.py").get("decision") == "deny"
+        ext_link = tmp / "ext_to_repo.py"
+        ext_link.symlink_to(repo / "forbidden.py")
+        assert write_agy(ext_link).get("decision") == "deny"
+        r_out_cwd = run_hook(
+            "dispatch.py",
+            {"tool_name": "Write", "tool_input": {"file_path": "../outside.py", "content": "x = 1\n"}, "cwd": str(repo)},
+            base_env,
+            args=("--target", "claude", "--event", "pre"),
+        )
+        assert (r_out_cwd.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny", r_out_cwd
+
+        # Relative AGENTIC_SCOPE_FILE resolves against hook cwd, not process os.getcwd()
+        r_rel_scope = run_hook(
+            "dispatch.py",
+            {"tool_name": "Write", "tool_input": {"file_path": "drop.txt", "content": "x\n"}, "cwd": str(ext_dir)},
+            dict(base_env, AGENTIC_SCOPE_FILE="custom-scope.json"),
+            args=("--target", "claude", "--event", "pre"),
+        )
+        assert (r_rel_scope.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny", r_rel_scope
+
+        # Unresolved symlinked absolute allowed_paths prefix matches resolved target
+        sym_parent = tmp / "sym_dir"
+        sym_parent.symlink_to(other_dir)
+        ext_scope.write_text(json.dumps({"allowed_paths": [(sym_parent / "allowed_abs.py").as_posix()], "mode": "deny"}), encoding="utf-8")
+        assert write_agy(other_dir / "allowed_abs.py", {"AGENTIC_SCOPE_FILE": str(ext_scope)}).get("decision") == "allow"
+
+        # path / filePath keys and NotebookEdit agy_guard new_source
+        assert run_hook("dispatch.py", {"tool_name": "Write", "tool_input": {"path": str(repo / "bad.py"), "content": "x\n"}, "cwd": str(repo)}, base_env, args=("--target", "claude", "--event", "pre")).get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+        assert run_hook("dispatch.py", {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": str(repo / "src" / "n.ipynb"), "new_source": bad_mode}, "cwd": str(repo)}, base_env, args=("--target", "claude", "--event", "pre")).get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+
+        # Multi-file Codex apply_patch validates file #2 (not just file #1)
+        patch_txt = "*** Begin Patch\n*** Update File: src/ok.py\n+x=1\n*** Update File: forbidden.py\n+y=2\n*** End Patch\n"
+        r_patch = run_hook(
+            "dispatch.py",
+            {"tool_name": "apply_patch", "tool_input": {"patch": patch_txt}, "cwd": str(repo)},
+            base_env,
+            args=("--target", "codex", "--event", "pre"),
+        )
+        assert (r_patch.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny" and "forbidden.py" in (r_patch.get("hookSpecificOutput") or {}).get("permissionDecisionReason", ""), r_patch

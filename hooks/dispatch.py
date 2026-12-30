@@ -56,6 +56,11 @@ __all__ = [
 ]
 
 
+def _cmd_str(ti: dict) -> str:
+    val = ti.get("CommandLine") if ti.get("CommandLine") is not None else ti.get("command")
+    return str(val) if val is not None else ""
+
+
 def _check_live_personal_data(tool: str, ti: dict, cwd: str) -> str | None:
     from _dispatch_guards import check_live_personal_data
 
@@ -125,8 +130,8 @@ def _run_core_guard(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd: str
         if tool in READ_TOOLS or tool in WRITE_TOOLS:
             check_file_access(ti, cwd, is_write=tool in WRITE_TOOLS)
         elif tool in CMD_TOOLS:
-            key = "CommandLine" if "CommandLine" in ti else "command"
-            cmd = str(ti.get(key) or "")
+            key = "CommandLine" if ti.get("CommandLine") is not None else "command"
+            cmd = _cmd_str(ti)
             check_bash(cmd, cwd)
             if tool in ("Bash", "run_command") and eff_target in ("claude", "agy"):
                 rewritten = quiet_rewrite_cmd(cmd, is_agy) or (rtk_rewrite_cmd(cmd, is_agy) if is_agy else None)
@@ -141,8 +146,7 @@ def _run_core_guard(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd: str
 
 def _run_secondary_guards(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
     if tool in CMD_TOOLS:
-        cmd_s = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
-        if "commit" in cmd_s:
+        if "commit" in _cmd_str(ti):
             try:
                 import commit_guard  # noqa: E402
 
@@ -163,33 +167,58 @@ def _run_secondary_guards(tool: str, ti: dict, cwd: str) -> tuple[str, str] | No
     return None
 
 
-def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
-    """Evaluates PreToolUse guards in-process and returns (effective_target, json_stdout)."""
-    eff_target, is_agy, tool, ti, cwd = _parse_pretool_event(ev, target)
+def _eval_single_target(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd: str, asks: list[str]) -> tuple[str | None, tuple[dict, str, str] | None]:
     guard_err, updated = _run_core_guard(eff_target, is_agy, tool, ti, cwd)
     if guard_err:
-        return eff_target, _format_decision(eff_target, "deny", guard_err)
-
+        return guard_err, None
     if tool in WRITE_TOOLS or tool in CMD_TOOLS:
         live_hit = _check_live_personal_data(tool, ti, cwd)
         if live_hit:
-            return eff_target, _format_decision(eff_target, "deny", f"guard: {live_hit}")
-
+            return f"guard: {live_hit}", None
     if tool in WRITE_TOOLS:
         hyg_hit = _check_write_hygiene(ti, cwd)
         if hyg_hit:
-            return eff_target, _format_decision(eff_target, "deny", f"hygiene: {hyg_hit}")
+            return f"hygiene: {hyg_hit}", None
         scope_hit = _check_scope_lock(ti, cwd)
         if scope_hit:
-            return eff_target, _format_decision(eff_target, scope_hit[0], f"scope-lock: {scope_hit[1]}")
+            msg = f"scope-lock: {scope_hit[1]}"
+            if scope_hit[0] == "deny":
+                return msg, None
+            if msg not in asks:
+                asks.append(msg)
         priv_hit = _check_privacy_leak(ti, cwd)
         if priv_hit:
-            return eff_target, _format_decision(eff_target, "ask", f"privacy: {priv_hit}")
-
+            msg = f"privacy: {priv_hit}"
+            if msg not in asks:
+                asks.append(msg)
     sec_hit = _run_secondary_guards(tool, ti, cwd)
     if sec_hit:
-        return eff_target, _format_decision(eff_target, sec_hit[0], sec_hit[1])
+        if sec_hit[0] == "deny":
+            return sec_hit[1], None
+        if sec_hit[1] not in asks:
+            asks.append(sec_hit[1])
+    return None, updated
 
+
+def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
+    """Evaluates PreToolUse guards in-process and returns (effective_target, json_stdout)."""
+    eff_target, is_agy, tool, ti, cwd = _parse_pretool_event(ev, target)
+    patch_files = ti.get("_patch_files") if tool in WRITE_TOOLS else None
+    targets = (
+        [dict(ti, file_path=fp) for fp in patch_files if isinstance(fp, str) and fp.strip()]
+        if isinstance(patch_files, list) and len(patch_files) > 1
+        else [ti]
+    )
+    asks: list[str] = []
+    updated: tuple[dict, str, str] | None = None
+    for sub_ti in targets:
+        deny_msg, sub_updated = _eval_single_target(eff_target, is_agy, tool, sub_ti, cwd, asks)
+        if deny_msg:
+            return eff_target, _format_decision(eff_target, "deny", deny_msg)
+        if sub_updated is not None and updated is None:
+            updated = sub_updated
+    if asks:
+        return eff_target, _format_decision(eff_target, "ask", "; ".join(asks))
     return eff_target, _format_decision(eff_target, "allow", "", updated=updated)
 
 

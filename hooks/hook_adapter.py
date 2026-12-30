@@ -83,9 +83,11 @@ def _extract_patch_file(ti: dict) -> None:
     if "file_path" in ti:
         return
     patch_txt = str(ti.get("patch") or ti.get("input") or "")
-    m = re.search(r"\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+)", patch_txt)
-    if m:
-        ti["file_path"] = m.group(1).strip()
+    matches = [m.strip() for m in re.findall(r"\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+)", patch_txt) if m.strip()]
+    if matches:
+        ti["file_path"] = matches[0]
+        if len(matches) > 1:
+            ti["_patch_files"] = matches
     if "new_string" not in ti and patch_txt:
         ti["new_string"] = patch_txt
 
