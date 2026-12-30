@@ -112,12 +112,10 @@ def _read_profile_env(home: Path) -> dict[str, str]:
             if not m_exp:
                 continue
             k = m_exp.group(1)
-            if m_exp.group(2) is not None:
-                val = _SH_DQ_UNESCAPE_RE.sub(r"\1", m_exp.group(2))
-            elif m_exp.group(3) is not None:
-                val = m_exp.group(3)
-            else:
-                val = m_exp.group(4) or ""
+            val = (
+                _SH_DQ_UNESCAPE_RE.sub(r"\1", m_exp.group(2)) if m_exp.group(2) is not None
+                else (m_exp.group(3) if m_exp.group(3) is not None else (m_exp.group(4) or ""))
+            )
             if k in ENV_KEYS and val.strip() and k not in found:
                 found[k] = val.strip()
     return found

@@ -99,6 +99,65 @@ def _is_os_obj(node: ast.AST) -> bool:
     return (isinstance(node, ast.Name) and node.id == "os") or (isinstance(node, ast.Attribute) and node.attr == "os")
 
 
+def _check_cos001_004(
+    node: ast.Call,
+    rel_path: str,
+    lineno: int,
+    *,
+    posix_guarded: bool,
+    zsh_guarded: bool,
+) -> dict[str, object] | None:
+    fn = node.func
+    if not posix_guarded and _is_attr(fn, "shlex", "split"):
+        if not any(kw.arg == "posix" for kw in node.keywords):
+            return _issue(rel_path, lineno, "COS001", "shlex.split() without posix= strips Windows backslashes")
+    if isinstance(fn, ast.Attribute) and fn.attr in _SUBPROC_FUNCS and isinstance(fn.value, ast.Name) and fn.value.id == "subprocess":
+        if node.args and isinstance(node.args[0], (ast.List, ast.Tuple)) and node.args[0].elts:
+            first = node.args[0].elts[0]
+            if isinstance(first, ast.Constant) and first.value in ("bash", "zsh"):
+                if str(first.value) == "zsh" and zsh_guarded:
+                    return None
+                msg = (
+                    "bare 'bash' hits WSL System32\\bash.exe on Windows; use find_bash()"
+                    if first.value == "bash"
+                    else "bare 'zsh' fails on Ubuntu runners without zsh; guard with shutil.which('zsh')"
+                )
+                return _issue(rel_path, lineno, "COS002", msg)
+    if isinstance(fn, ast.Name) and fn.id == "str" and len(node.args) == 1:
+        arg = node.args[0]
+        if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute) and arg.func.attr == "relative_to":
+            return _issue(rel_path, lineno, "COS004", "str(x.relative_to(...)) emits backslashes on Windows; use .as_posix()")
+    return None
+
+
+def _is_patch_target_os_name(node: ast.Call) -> bool:
+    fn = node.func
+    is_patch_call = (isinstance(fn, ast.Name) and fn.id == "patch") or (isinstance(fn, ast.Attribute) and fn.attr == "patch")
+    if is_patch_call and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+        tgt = node.args[0].value
+        return tgt == "os.name" or tgt.endswith(".os.name")
+    return False
+
+
+def _check_cos006_007(node: ast.Call, rel_path: str, lineno: int) -> dict[str, object] | None:
+    fn = node.func
+    if _is_patch_target_os_name(node):
+        return _issue(rel_path, lineno, "COS006", "patching os.name mutates global os and breaks pathlib.Path; pass is_win= explicitly")
+    is_patch_obj = (
+        isinstance(fn, ast.Attribute)
+        and fn.attr == "object"
+        and ((isinstance(fn.value, ast.Name) and fn.value.id == "patch") or (isinstance(fn.value, ast.Attribute) and fn.value.attr == "patch"))
+    )
+    if is_patch_obj and len(node.args) >= 2 and _is_os_obj(node.args[0]) and _is_str_const(node.args[1], "name"):
+        return _issue(rel_path, lineno, "COS006", "patch.object(os, 'name', ...) mutates global os and breaks pathlib.Path; pass is_win= explicitly")
+    if isinstance(fn, ast.Attribute) and fn.attr == "chmod":
+        if _is_attr(fn, "os", "chmod") and len(node.args) >= 2 and _is_zero_int_const(node.args[1]):
+            return _issue(rel_path, lineno, "COS007", "os.chmod(..., 0o000) is a no-op on Windows; mock OSError/PermissionError instead")
+        if not _is_attr(fn, "os", "chmod") and len(node.args) == 1 and _is_zero_int_const(node.args[0]):
+            return _issue(rel_path, lineno, "COS007", ".chmod(0o000) is a no-op on Windows; mock OSError/PermissionError instead")
+    return None
+
+
 def _check_call(
     node: ast.Call,
     rel_path: str,
@@ -107,55 +166,10 @@ def _check_call(
     posix_guarded: bool = False,
     zsh_guarded: bool = False,
 ) -> dict[str, object] | None:
-    fn = node.func
     lineno = getattr(node, "lineno", 1)
     if _suppressed(lines, lineno):
         return None
-    # COS001: shlex.split(...) without posix= kwarg
-    if not posix_guarded and isinstance(fn, ast.Attribute) and fn.attr == "split" and isinstance(fn.value, ast.Name) and fn.value.id == "shlex":
-        if not any(kw.arg == "posix" for kw in node.keywords):
-            return _issue(rel_path, lineno, "COS001", "shlex.split() without posix= strips Windows backslashes")
-    # COS002: subprocess.*(["bash"|"zsh", ...])
-    if isinstance(fn, ast.Attribute) and fn.attr in _SUBPROC_FUNCS and isinstance(fn.value, ast.Name) and fn.value.id == "subprocess":
-        if node.args and isinstance(node.args[0], (ast.List, ast.Tuple)) and node.args[0].elts:
-            first = node.args[0].elts[0]
-            if isinstance(first, ast.Constant) and first.value in ("bash", "zsh"):
-                sh = str(first.value)
-                if sh == "zsh" and zsh_guarded:
-                    return None
-                msg = (
-                    "bare 'bash' hits WSL System32\\bash.exe on Windows; use find_bash()"
-                    if sh == "bash"
-                    else "bare 'zsh' fails on Ubuntu runners without zsh; guard with shutil.which('zsh')"
-                )
-                return _issue(rel_path, lineno, "COS002", msg)
-    # COS004: str(x.relative_to(...)) without .as_posix()
-    if isinstance(fn, ast.Name) and fn.id == "str" and len(node.args) == 1:
-        arg = node.args[0]
-        if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute) and arg.func.attr == "relative_to":
-            return _issue(rel_path, lineno, "COS004", "str(x.relative_to(...)) emits backslashes on Windows; use .as_posix()")
-    # COS006: patching os.name mutates global os module and breaks pathlib.Path
-    is_patch_call = (isinstance(fn, ast.Name) and fn.id == "patch") or (
-        isinstance(fn, ast.Attribute) and fn.attr == "patch"
-    )
-    if is_patch_call and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
-        tgt = node.args[0].value
-        if tgt == "os.name" or tgt.endswith(".os.name"):
-            return _issue(rel_path, lineno, "COS006", "patching os.name mutates global os and breaks pathlib.Path; pass is_win= explicitly")
-    is_patch_obj = (
-        isinstance(fn, ast.Attribute)
-        and fn.attr == "object"
-        and ((isinstance(fn.value, ast.Name) and fn.value.id == "patch") or (isinstance(fn.value, ast.Attribute) and fn.value.attr == "patch"))
-    )
-    if is_patch_obj and len(node.args) >= 2 and _is_os_obj(node.args[0]) and _is_str_const(node.args[1], "name"):
-        return _issue(rel_path, lineno, "COS006", "patch.object(os, 'name', ...) mutates global os and breaks pathlib.Path; pass is_win= explicitly")
-    # COS007: chmod(0o000) / os.chmod(..., 0o000) is a no-op on Windows
-    if isinstance(fn, ast.Attribute) and fn.attr == "chmod":
-        if _is_attr(fn, "os", "chmod") and len(node.args) >= 2 and _is_zero_int_const(node.args[1]):
-            return _issue(rel_path, lineno, "COS007", "os.chmod(..., 0o000) is a no-op on Windows; mock OSError/PermissionError instead")
-        if not _is_attr(fn, "os", "chmod") and len(node.args) == 1 and _is_zero_int_const(node.args[0]):
-            return _issue(rel_path, lineno, "COS007", ".chmod(0o000) is a no-op on Windows; mock OSError/PermissionError instead")
-    return None
+    return _check_cos001_004(node, rel_path, lineno, posix_guarded=posix_guarded, zsh_guarded=zsh_guarded) or _check_cos006_007(node, rel_path, lineno)
 
 
 def _is_path_home_call(node: ast.AST) -> bool:
