@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -207,17 +208,57 @@ def _load_session_start(repo: Path):
         return None
 
 
+_ISOLATE_ENV_KEYS = (
+    "HOME",
+    "USERPROFILE",
+    "APPFORGE_MEMORY_DIR",
+    "BACKUP321_COMMON_DIR",
+    "BACKUP321_HOME",
+    "AGENTIC_AGENTS_DIR",
+    "XDG_STATE_HOME",
+    "LOCALAPPDATA",
+    "AGENTIC_USAGE_CACHE_FILE",
+)
+
+
+def _isolated_home_env(home: Path) -> dict[str, str]:
+    sub_env = {k: v for k, v in os.environ.items() if k not in _ISOLATE_ENV_KEYS}
+    sub_env["HOME"] = str(home)
+    sub_env["USERPROFILE"] = str(home)
+    sub_env["XDG_STATE_HOME"] = str(home / ".local" / "state")
+    sub_env["LOCALAPPDATA"] = str(home / "AppData" / "Local")
+    sub_env["BACKUP321_HOME"] = str(home / ".no-backup321")
+    sub_env["AGENTIC_USAGE_CACHE_FILE"] = str(home / ".local" / "state" / "agentic-context" / "usage-cache.json")
+    return sub_env
+
+
 def _session_start_chars(
     repo: Path,
     target_flag: str,
     cwd: Path,
     shared_cache: dict[object, object] | None = None,
+    home: Path | None = None,
 ) -> int:
     ss = repo / "hooks" / "session_start.py"
     if not ss.is_file():
         return 0
+    is_custom_home = False
+    if home is not None:
+        try:
+            is_custom_home = home.resolve() != Path.home().resolve()
+        except (OSError, RuntimeError):
+            is_custom_home = True
+    isolated_env = _isolated_home_env(home.resolve()) if (is_custom_home and home is not None) else None
     mod = _load_session_start(repo)
     if mod is not None:
+        saved_env: dict[str, str | None] | None = None
+        if isolated_env is not None:
+            saved_env = {k: os.environ.get(k) for k in _ISOLATE_ENV_KEYS}
+            for k in _ISOLATE_ENV_KEYS:
+                if k in isolated_env:
+                    os.environ[k] = isolated_env[k]
+                else:
+                    os.environ.pop(k, None)
         try:
             is_agy = target_flag == "agy"
             cwd_s = str(cwd)
@@ -257,6 +298,13 @@ def _session_start_chars(
             return len("\n\n".join(parts))
         except Exception:
             pass
+        finally:
+            if saved_env is not None:
+                for k, old in saved_env.items():
+                    if old is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = old
     fmt = "agy" if target_flag == "agy" else "claude"
     ev = json.dumps({"workspacePath": str(cwd)} if fmt == "agy" else {"cwd": str(cwd)}).encode("utf-8")
     cmd = [sys.executable, "-I", str(ss), "--format", fmt, "--target", target_flag]
@@ -266,6 +314,7 @@ def _session_start_chars(
         r = subprocess.run(
             cmd,
             input=ev,
+            env=isolated_env,
             capture_output=True,
             timeout=10,
         )
@@ -299,7 +348,7 @@ def compute_budget(home: Path, repo: Path = REPO, run_bench: bool = False) -> di
     for name, spec in _AGENT_PATHS.items():
         rules_chars = _read_rules_chars(home, spec)
         machine_chars = _read_chars([home / r for r in spec["machine"]])
-        ss_chars = _session_start_chars(repo, spec["target_flag"], repo, shared_cache=ss_cache)
+        ss_chars = _session_start_chars(repo, spec["target_flag"], repo, shared_cache=ss_cache, home=home)
         skills_n, skills_chars = _skills_meta_chars([home / d for d in spec["skills"]])
         agents_n, agents_chars = _agents_meta_chars([home / d for d in spec["agents"]], spec["agent_glob"])
         mcp_n = _count_mcp_servers(home, spec)
