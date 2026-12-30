@@ -6,8 +6,8 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Callable, Mapping
 
 from agentic import REPO
 from agentic.common import (
@@ -45,7 +45,7 @@ MANAGED_ENV_SPECS: tuple[dict[str, str], ...] = (
 )
 ENV_SPEC_BY_KEY: dict[str, dict[str, str]] = {s["key"]: s for s in MANAGED_ENV_SPECS}
 _EXPORT_RE = re.compile(r'^\s*(?:export\s+)?([A-Z0-9_]+)=(?:"([^"]*)"|\'([^\']*)\'|(\S+))\s*$')
-_BLOCK_RE = re.compile(rf"{re.escape(BLOCK_START)}\n(.*?)\n{re.escape(BLOCK_END)}", re.S)
+_BLOCK_RE = re.compile(rf"{re.escape(BLOCK_START)}\n(.*?)\n{re.escape(BLOCK_END)}", re.DOTALL)
 
 
 def _norm_path_str(raw: str) -> str:
@@ -182,7 +182,7 @@ def _pick_macos(title: str, kind: str, start_dir: Path, default_name: str) -> tu
             "  return POSIX path of chosen\n"
             "end run"
         )
-        args = ["osascript", "-e", script, title, str(start_dir), default_name]
+        args = ["osascript", "-e", script, "--", title, str(start_dir), default_name]
     else:
         script = (
             "on run argv\n"
@@ -192,7 +192,7 @@ def _pick_macos(title: str, kind: str, start_dir: Path, default_name: str) -> tu
             "  return POSIX path of chosen\n"
             "end run"
         )
-        args = ["osascript", "-e", script, title, str(start_dir)]
+        args = ["osascript", "-e", script, "--", title, str(start_dir)]
     try:
         res = subprocess.run(args, capture_output=True, text=True, timeout=300, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -234,6 +234,10 @@ def _pick_windows(title: str, kind: str, start_dir: Path, default_name: str) -> 
             "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }; "
             "$owner.Dispose()"
         )
+    ps_cmd = (
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+        + ps_cmd
+    )
     sub_env = {
         **os.environ,
         "_AC_PICK_TITLE": title,
@@ -245,6 +249,8 @@ def _pick_windows(title: str, kind: str, start_dir: Path, default_name: str) -> 
             [ps_exe, "-NoProfile", "-STA", "-Command", ps_cmd],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=sub_env,
             timeout=300,
             check=False,
