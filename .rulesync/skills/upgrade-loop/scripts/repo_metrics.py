@@ -170,7 +170,7 @@ def collect_metrics(
     defs_by_name: dict[str, list[str]] = defaultdict(list)
 
     for path in files:
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:

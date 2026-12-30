@@ -251,13 +251,33 @@ def _lint_ps1_script(rel: str, raw: bytes, pwsh_bin: str) -> str | None:
     return None
 
 
+def _find_bash() -> str | None:
+    bash_bin = shutil.which("bash")
+    if os.name != "nt":
+        return bash_bin
+    if bash_bin and not bash_bin.replace("\\", "/").lower().endswith("system32/bash.exe"):
+        return bash_bin
+    candidates: list[Path] = []
+    git_bin = shutil.which("git")
+    if git_bin:
+        git_dir = Path(git_bin).resolve().parent
+        for rel in ("../../bin/bash.exe", "../../usr/bin/bash.exe", "../bin/bash.exe", "../usr/bin/bash.exe"):
+            candidates.append(git_dir / rel)
+    pf = os.environ.get("ProgramFiles") or r"C:\Program Files"
+    candidates.extend([Path(pf) / "Git" / "bin" / "bash.exe", Path(pf) / "Git" / "usr" / "bin" / "bash.exe"])
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
 def _check_shell_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozenset()) -> str | None:
     if os.environ.get("AGENTIC_SKIP_SHELL_LINT") == "1":
         return None
     targets = sorted(f for f in staged if Path(f).suffix.lower() in (".sh", ".bash", ".zsh", ".ps1") or f.startswith("completions/"))
     if not targets:
         return None
-    bash_bin, zsh_bin, sc_bin = shutil.which("bash"), shutil.which("zsh"), shutil.which("shellcheck")
+    bash_bin, zsh_bin, sc_bin = _find_bash(), shutil.which("zsh"), shutil.which("shellcheck")
     pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
     for rel in targets:
         raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)

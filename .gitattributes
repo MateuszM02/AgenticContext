@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.bash text eol=lf
+*.zsh text eol=lf
+completions/_agentic-context text eol=lf
