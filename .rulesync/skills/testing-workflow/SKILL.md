@@ -65,7 +65,15 @@ Read [references/mocking-and-anti-patterns.md](references/mocking-and-anti-patte
 - **Mirror complete real shapes**: partial mocks hide integration breaks when downstream code reads an omitted field.
 - **Ban mirror assertions, change detectors, mock-existence checks, source-text greps, horizontal dumps, test-only methods on production classes, and arbitrary `sleep`.**
 
-## 5. Mandatory Mutation-Kill Audit (Before Claiming Done)
+## 5. A Green Test Can Lie (Anti-False-Green Rules)
+
+- **Exit code 0 is not proof**: assert the tested path actually executed (files scanned > 0, collected test count > 0, expected artifact/row produced).
+- **Mandatory negative case**: break the input (malformed payload, unauthorized request, missing field) and assert failure is actually reported.
+- **Skip hygiene**: skip conditions must cover *all* dependencies of the target (not just one binary). Treat a high or unexpected skip count as a finding, and explicitly state which platforms/OSes were executed.
+- **No silent weakening**: never weaken, skip, or drop a must-have test or acceptance criterion without explicit user approval and a recorded reason.
+- **Real output only**: quote observed command output and never fabricate timestamps or run summaries (use `date '+%Y-%m-%d %H:%M'` when recording timestamps).
+
+## 6. Mandatory Mutation-Kill Audit (Before Claiming Done)
 
 Mentally mutate the production code you changed. Confirm **at least one test fails** for every realistic mutant:
 
@@ -79,7 +87,7 @@ Mentally mutate the production code you changed. Confirm **at least one test fai
 
 Any surviving mutant marks an unprotected behavior — add one targeted literal test (or strengthen the assertion) to kill it, or delete dead code if the mutation is unreachable.
 
-## 6. Isolation & Determinism Floor
+## 7. Isolation & Determinism Floor
 
 - Zero external network calls and zero live paid LLM calls in unit/CI tests.
 - Never touch live user data directories; override state/config/DB paths to a temp dir.

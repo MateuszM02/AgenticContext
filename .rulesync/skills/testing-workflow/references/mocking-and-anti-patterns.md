@@ -83,7 +83,30 @@ If a method (`resetForTests()`, `destroy()`) is called only from test files and 
 
 Fixed `time.sleep(2)` makes suites both slow and flaky under CI load. Poll a readiness predicate with a short interval (`0.05s`) and a bounded deadline (`5s–10s`), or inject a controllable fake clock.
 
-## 10-Item Smell Audit (Run Before Finishing)
+## 9. False-Green Exit-0 & Silent Skips
+
+A suite that runs zero tests, globs zero files, or silently skips when a dependency is missing exits `0` while proving nothing.
+
+```python
+# ❌ Bad: passes if directory moved, glob matched 0 files, or partial skip fired
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="no pwsh")
+def test_installer_and_node_script():
+    for f in Path("scripts").glob("*.sh"):
+        assert subprocess.run(["bash", "-n", str(f)]).returncode == 0
+
+# ✅ Good: assert non-zero work, cover ALL deps in skip guard, and prove failure on bad input
+@pytest.mark.skipif(not (shutil.which("pwsh") and shutil.which("node")), reason="missing pwsh or node")
+def test_installer_and_node_script(tmp_path):
+    files = sorted(Path("scripts").glob("*.sh"))
+    assert len(files) >= 1, "no shell scripts matched"
+    for f in files:
+        assert subprocess.run(["bash", "-n", str(f)]).returncode == 0
+    bad = tmp_path / "bad.sh"
+    bad.write_text("if then\n", encoding="utf-8")
+    assert subprocess.run(["bash", "-n", str(bad)]).returncode != 0
+```
+
+## 12-Item Smell Audit (Run Before Finishing)
 
 - [ ] Setup and assertion share the same computed object/expression?
 - [ ] Test can fail only on crash/exception/missing selector (no real behavioral assertion)?
@@ -94,4 +117,6 @@ Fixed `time.sleep(2)` makes suites both slow and flaky under CI load. Poll a rea
 - [ ] Asserting on a `*-mock` test ID or only `assert_called()` with no outcome check?
 - [ ] Mock omits documented fields or returns an impossible shape?
 - [ ] Production code contains a method or branch used only by tests?
-- [ ] Missing negative/error/boundary case — check the Mutation-Kill Audit in `SKILL.md`.
+- [ ] Missing negative/error/boundary case — check the Mutation-Kill Audit in `SKILL.md`?
+- [ ] Check could exit `0` with 0 collected tests, 0 matched files, or no produced artifact?
+- [ ] Skip guard misses a dependency, or unexpected skips/untested platforms went unreported?

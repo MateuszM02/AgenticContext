@@ -22,12 +22,16 @@ Apply every session. Project `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` or direct user 
 - Check for existing projects (`find-repo`, `check-repo`) before building from scratch.
 - Official docs for the installed version are read instead of guessing APIs.
 - User-facing apps install in one command, shown first in `README.md`.
+- For non-trivial bugs, prove a one-sentence evidence-backed root cause before editing; never stack speculative fixes.
+- Divergence gate & scope: if a request conflicts with existing specs/code, stop and ask before guessing; note out-of-scope improvements as follow-ups instead of expanding the diff.
 
 ## Verification
 
 - Done means runnable checks pass: build, relevant tests, and affected command/app.
 - Verify commands live in project rules; reports state what was and was not verified.
 - Use `security-scan [PATH]` (Trivy + Opengrep, no LLM) for deps, secrets, and risky code.
+- Never weaken, skip, or drop an existing test or acceptance criterion without explicit user approval.
+- Exit code 0 is not proof: cite observed output with non-zero work/test counts and a negative case; flag unexpected skips and untested platforms.
 
 ## Context and tokens
 
