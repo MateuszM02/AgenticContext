@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -121,7 +122,7 @@ def _run_test_cmd(root: Path, cmd: str) -> dict[str, object]:
     use_shell = any(op in cmd for op in ("&&", "||", "|", ";", ">", "<", "$(", "`"))
     try:
         res = subprocess.run(
-            cmd if use_shell else shlex.split(cmd),
+            cmd if use_shell else shlex.split(cmd, posix=(os.name != "nt")),
             shell=use_shell,
             cwd=str(root),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,

@@ -33,7 +33,7 @@ class TestCrossOsLint(unittest.TestCase):
 
     def test_suppression_and_clean_negative(self) -> None:
         src = (
-            "import os, shlex, subprocess\n"
+            "import os, shlex, shutil, subprocess\n"
             "from pathlib import Path\n"
             "def _h():\n"
             "    try:\n"
@@ -49,10 +49,19 @@ class TestCrossOsLint(unittest.TestCase):
             "        d = shlex.split(raw, posix=False)\n"
             "    else:\n"
             "        d = shlex.split(raw)\n"
+            "    if shutil.which('zsh'):\n"
+            "        subprocess.run(['zsh', '-n', 'x.zsh'], check=False)\n"
             "    subprocess.run(['bash', '-c', 'echo'], check=False)  # noqa: cross-os\n"
             "    return p.relative_to(root).as_posix()\n"
         )
         self.assertEqual(lint_python_source(src, "clean.py"), [])
+        # Guarding zsh must NOT suppress bare 'bash' COS002
+        bad_zsh_guard = (
+            "import shutil, subprocess\n"
+            "if shutil.which('zsh'):\n"
+            "    subprocess.run(['bash', '-n', 'x.sh'], check=False)\n"
+        )
+        self.assertEqual([i["rule"] for i in lint_python_source(bad_zsh_guard, "bad.py")], ["COS002"])
 
     def test_cos005_gitattributes_and_cli_json(self) -> None:
         with tempfile.TemporaryDirectory() as td:

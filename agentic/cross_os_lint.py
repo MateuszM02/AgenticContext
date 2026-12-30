@@ -70,7 +70,22 @@ def _is_win_only_guard(test: ast.AST) -> bool:
     return False
 
 
-def _check_call(node: ast.Call, rel_path: str, lines: list[str], *, posix_guarded: bool = False) -> dict[str, object] | None:
+def _has_which_zsh_guard(test: ast.AST) -> bool:
+    for sub in ast.walk(test):
+        if isinstance(sub, ast.Call) and _is_attr(sub.func, "shutil", "which") and sub.args:
+            if _is_str_const(sub.args[0], "zsh"):
+                return True
+    return False
+
+
+def _check_call(
+    node: ast.Call,
+    rel_path: str,
+    lines: list[str],
+    *,
+    posix_guarded: bool = False,
+    zsh_guarded: bool = False,
+) -> dict[str, object] | None:
     fn = node.func
     lineno = getattr(node, "lineno", 1)
     if _suppressed(lines, lineno):
@@ -85,6 +100,8 @@ def _check_call(node: ast.Call, rel_path: str, lines: list[str], *, posix_guarde
             first = node.args[0].elts[0]
             if isinstance(first, ast.Constant) and first.value in ("bash", "zsh"):
                 sh = str(first.value)
+                if sh == "zsh" and zsh_guarded:
+                    return None
                 msg = (
                     "bare 'bash' hits WSL System32\\bash.exe on Windows; use find_bash()"
                     if sh == "bash"
@@ -118,22 +135,31 @@ def _walk_module_scope_home(stmts: list[ast.stmt], rel_path: str, lines: list[st
                     out.append(_issue(rel_path, ln, "COS003", "top-level Path.home() crashes on Windows if USERPROFILE is unset"))
 
 
-def _walk_calls(node: ast.AST, rel_path: str, lines: list[str], out: list[dict[str, object]], *, posix_guarded: bool = False) -> None:
+def _walk_calls(
+    node: ast.AST,
+    rel_path: str,
+    lines: list[str],
+    out: list[dict[str, object]],
+    *,
+    posix_guarded: bool = False,
+    zsh_guarded: bool = False,
+) -> None:
     if isinstance(node, ast.Call):
-        hit = _check_call(node, rel_path, lines, posix_guarded=posix_guarded)
+        hit = _check_call(node, rel_path, lines, posix_guarded=posix_guarded, zsh_guarded=zsh_guarded)
         if hit:
             out.append(hit)
     if isinstance(node, ast.If):
-        _walk_calls(node.test, rel_path, lines, out, posix_guarded=posix_guarded)
+        _walk_calls(node.test, rel_path, lines, out, posix_guarded=posix_guarded, zsh_guarded=zsh_guarded)
         body_guarded = posix_guarded or _is_posix_only_guard(node.test)
         else_guarded = posix_guarded or _is_win_only_guard(node.test)
+        body_zsh = zsh_guarded or _has_which_zsh_guard(node.test)
         for stmt in node.body:
-            _walk_calls(stmt, rel_path, lines, out, posix_guarded=body_guarded)
+            _walk_calls(stmt, rel_path, lines, out, posix_guarded=body_guarded, zsh_guarded=body_zsh)
         for stmt in node.orelse:
-            _walk_calls(stmt, rel_path, lines, out, posix_guarded=else_guarded)
+            _walk_calls(stmt, rel_path, lines, out, posix_guarded=else_guarded, zsh_guarded=zsh_guarded)
         return
     for child in ast.iter_child_nodes(node):
-        _walk_calls(child, rel_path, lines, out, posix_guarded=posix_guarded)
+        _walk_calls(child, rel_path, lines, out, posix_guarded=posix_guarded, zsh_guarded=zsh_guarded)
 
 
 def lint_python_source(src: str, rel_path: str = "<mem>") -> list[dict[str, object]]:

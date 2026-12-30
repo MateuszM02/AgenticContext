@@ -15,7 +15,17 @@ from pathlib import Path
 from agentic import REPO
 from agentic.common import BACKUP_REPO, out_cmd, run_cmd, sha256
 
-RULES = Path.home() / ".cache" / "agentic-context" / "opengrep-rules"
+def _safe_home() -> Path:
+    raw = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    if raw:
+        return Path(raw)
+    try:
+        return Path.home()
+    except RuntimeError:
+        return Path.cwd()
+
+
+RULES = _safe_home() / ".cache" / "agentic-context" / "opengrep-rules"
 
 
 def load_deps() -> dict:

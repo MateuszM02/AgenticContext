@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import ipaddress
 import json
+import os
 import socket
 import sys
 import time
@@ -19,7 +20,17 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 warnings.filterwarnings("ignore", message=".*SOCKS support.*")
 
 __version__ = "1.0.0"
-CACHE_DIR = Path.home() / ".cache" / "agentic-context" / "web-research"
+def _safe_home() -> Path:
+    raw = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    if raw:
+        return Path(raw)
+    try:
+        return Path.home()
+    except RuntimeError:
+        return Path.cwd()
+
+
+CACHE_DIR = _safe_home() / ".cache" / "agentic-context" / "web-research"
 CACHE_TTL_S = 3600
 MAX_HTML_BYTES = 5 * 1024 * 1024
 DEFAULT_UA = (

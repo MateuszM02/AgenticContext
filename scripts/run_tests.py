@@ -12,6 +12,10 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from agentic.common import find_bash  # noqa: E402
 
 ALL_BUCKETS: tuple[str, ...] = (
     "hooks",
@@ -23,7 +27,7 @@ ALL_BUCKETS: tuple[str, ...] = (
     "installers",
     "docs",
 )
-NODE_BUCKETS: frozenset[str] = frozenset({"ecosystem", "installers"})
+NODE_BUCKETS: frozenset[str] = frozenset({"modular", "ecosystem", "installers"})
 FULL_TRIGGERS: frozenset[str] = frozenset({
     "agentic/common.py",
     "agentic/security.py",
@@ -49,6 +53,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/test_usage.py",
             "scripts/statusline.py",
             "hooks/session_start.py",
+            "agentic/cli_commands.py",
         }),
     ),
     (
@@ -62,7 +67,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
     ),
     (
         "ai_text",
-        (),
+        (".rulesync/subagents/",),
         frozenset({
             "agentic/ai_text.py",
             "agentic/ai_text_patterns.py",
@@ -74,10 +79,12 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         "modular",
         ("agentic/",),
         frozenset({
+            "LICENSE.md",
             "scripts/agentic_cli.py",
             "scripts/doctor.py",
             "scripts/memory_store.py",
             "scripts/scan.py",
+            "scripts/statusline.py",
             "scripts/web_research.py",
             "scripts/test_modular.py",
             "scripts/_test_modular_core.py",
@@ -91,6 +98,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/test_safe_hook_edit.py",
             "scripts/test_memory_audit.py",
             "scripts/test_env_config.py",
+            "scripts/test_coverage_gaps.py",
             "scripts/update_deps.py",
         }),
     ),
@@ -101,11 +109,17 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "agentic/rules_gen.py",
             "agentic/tools_mgr.py",
             "agentic/budget.py",
+            "agentic/doctor_checks.py",
             "install.py",
             "uninstall.py",
             "scripts/build_plugin.py",
             "scripts/build_archive.py",
+            "scripts/doctor.py",
+            "scripts/scan.py",
+            "scripts/statusline.py",
             "scripts/sync_chat_prefs.py",
+            "scripts/update_deps.py",
+            "scripts/web_research.py",
             "scripts/test_ecosystem.py",
             "scripts/_test_ecosystem_roundtrip.py",
             "scripts/verify_parity.py",
@@ -118,12 +132,15 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         "installers",
         ("completions/",),
         frozenset({
+            "agentic/cli_commands.py",
+            "agentic/installer/env_picker.py",
             "install.sh",
             "install.ps1",
             "uninstall.sh",
             "uninstall.ps1",
             "install.py",
             "uninstall.py",
+            "scripts/test_installers_and_completions.py",
             "deps.json",
             "VERSION",
             "CHANGELOG.md",
@@ -286,13 +303,19 @@ def _run_installers() -> list[tuple[str, bool]]:
     parity = ".rulesync/skills/cross-os-cli-kit/scripts/check_cli_parity.py"
     results.append(("check_cli_parity", _run(_py(parity, ".", no_bytecode=True), "installers:parity")))
 
-    if os.name != "nt":
+    bash_exe = find_bash()
+    if bash_exe:
         results.append((
             "bash -n",
-            _run(["bash", "-n", "install.sh", "uninstall.sh", "completions/agentic-context.bash"], "installers:bash-n"),
+            _run([bash_exe, "-n", "install.sh", "uninstall.sh", "completions/agentic-context.bash"], "installers:bash-n"),
         ))
-        if shutil.which("zsh"):
-            results.append(("zsh -n", _run(["zsh", "-n", "completions/_agentic-context"], "installers:zsh-n")))
+    if os.name != "nt" and shutil.which("zsh"):
+        results.append(("zsh -n", _run(["zsh", "-n", "completions/_agentic-context"], "installers:zsh-n")))
+    if shutil.which("shellcheck"):
+        results.append((
+            "shellcheck",
+            _run(["shellcheck", "-S", "warning", "install.sh", "uninstall.sh"], "installers:shellcheck"),
+        ))
 
     ps_shells: list[str] = []
     if os.name == "nt":
@@ -302,6 +325,11 @@ def _run_installers() -> list[tuple[str, bool]]:
     for shell in ps_shells:
         ok = _run([shell, "-NoProfile", "-Command", _PS_CHECK_SCRIPT], f"installers:{shell}")
         results.append((f"{shell} AST+TabExpansion2", ok))
+
+    results.append((
+        "scripts/test_installers_and_completions.py",
+        _run(_py("scripts/test_installers_and_completions.py"), "installers:runtime-tests"),
+    ))
 
     with tempfile.TemporaryDirectory(prefix="ac-home-") as tmp:
         ins_ok = _run(_py("install.py", "--home", tmp), "installers:install-smoke")
@@ -326,12 +354,19 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
             _py("scripts/test_safe_hook_edit.py"),
             _py("scripts/test_memory_audit.py"),
             _py("scripts/test_env_config.py"),
+            _py("scripts/test_coverage_gaps.py"),
         ),
         "docs": (
             _py(".rulesync/skills/readme-craft/scripts/audit_readme.py", "README.md", no_bytecode=True),
             _py(".rulesync/skills/cross-os-cli-kit/scripts/check_cli_parity.py", ".", no_bytecode=True),
+            _py("scripts/agentic_cli.py", "lint-os", "."),
         ),
     }
+    if name == "docs":
+        res = [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in simple["docs"]]
+        if shutil.which("actionlint"):
+            res.append(("actionlint", _run(["actionlint", ".github/workflows/ci.yml"], "docs:actionlint")))
+        return res
     if name in simple:
         return [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in simple[name]]
     if name == "ecosystem":

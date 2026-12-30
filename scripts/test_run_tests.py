@@ -29,9 +29,77 @@ class TestPlanFromFiles(unittest.TestCase):
     def test_usage_only(self) -> None:
         plan = run_tests.plan_from_files(["agentic/usage.py"])
         self.assertTrue(plan["run_matrix"])
-        self.assertFalse(plan["needs_node"])
+        self.assertTrue(plan["needs_node"])
         self.assertEqual(plan["matrix_buckets"], ["usage", "modular"])
         self.assertNotIn("ecosystem", plan["buckets"])
+        pure_usage = run_tests.plan_from_files(["scripts/test_usage.py"])
+        self.assertEqual(pure_usage["matrix_buckets"], ["usage"])
+        self.assertFalse(pure_usage["needs_node"])
+
+    def test_fixed_bucket_mappings(self) -> None:
+        lic = run_tests.plan_from_files(["LICENSE.md"])
+        self.assertIn("modular", lic["buckets"])
+        self.assertIn("docs", lic["buckets"])
+        upd = run_tests.plan_from_files(["scripts/update_deps.py"])
+        self.assertIn("modular", upd["buckets"])
+        self.assertIn("ecosystem", upd["buckets"])
+        sl = run_tests.plan_from_files(["scripts/statusline.py"])
+        self.assertEqual(sl["matrix_buckets"], ["usage", "modular", "ecosystem"])
+        cc = run_tests.plan_from_files(["agentic/cli_commands.py"])
+        self.assertIn("usage", cc["buckets"])
+        self.assertIn("installers", cc["buckets"])
+        self.assertEqual(run_tests.plan_from_files(["scripts/test_installers_and_completions.py"])["matrix_buckets"], ["installers"])
+        self.assertEqual(run_tests.plan_from_files(["scripts/test_coverage_gaps.py"])["matrix_buckets"], ["modular"])
+        sub = run_tests.plan_from_files([".rulesync/subagents/ai-detector.md"])
+        self.assertIn("ai_text", sub["buckets"])
+        self.assertIn("ecosystem", sub["buckets"])
+
+    def test_changed_files_range_real_git_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+            (repo / "a.txt").write_text("1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c1"], check=True)
+            sha1 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            (repo / "b.py").write_text("x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "b.py"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c2"], check=True)
+            sha2 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            orig_repo = run_tests.REPO
+            run_tests.REPO = repo
+            try:
+                self.assertEqual(run_tests.changed_files_range(sha1, sha2), ["b.py"])
+            finally:
+                run_tests.REPO = orig_repo
+
+    def test_ci_workflow_contract(self) -> None:
+        txt = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("contents: read", txt)
+        self.assertIn("ci-gate:", txt)
+        self.assertIn("if: always()", txt)
+        for os_name in ("ubuntu-latest", "windows-latest", "macos-latest"):
+            self.assertIn(os_name, txt)
+        self.assertIn("scripts/agentic_cli.py lint-os .", txt)
+        # Ensure run: blocks do not interpolate raw ${{ github.event.* }} expressions directly
+        in_run = False
+        run_indent = 0
+        for line in txt.splitlines():
+            stripped = line.lstrip()
+            indent = len(line) - len(stripped)
+            if stripped.startswith("run:"):
+                in_run = stripped.endswith("|") or stripped.endswith(">")
+                run_indent = indent
+                if not in_run:
+                    self.assertNotIn("github.event.", stripped)
+                continue
+            if in_run:
+                if stripped and indent <= run_indent:
+                    in_run = False
+                else:
+                    self.assertNotIn("github.event.", stripped)
 
     def test_hook_only(self) -> None:
         plan = run_tests.plan_from_files(["hooks/_scope_guard.py"])

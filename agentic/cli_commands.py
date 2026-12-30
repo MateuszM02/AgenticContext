@@ -677,4 +677,6 @@ def run_uninstall_subcmd(rest: list[str], repo: Path = REPO) -> int:
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(repo / "uninstall.ps1"), *ps_args],
             cwd=repo,
         ).returncode
-    return subprocess.run(["bash", str(repo / "uninstall.sh"), *rest], cwd=repo).returncode
+    from agentic.common import find_bash
+
+    return subprocess.run([find_bash() or "bash", str(repo / "uninstall.sh"), *rest], cwd=repo).returncode
