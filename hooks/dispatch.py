@@ -144,6 +144,27 @@ def _run_core_guard(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd: str
     return None, updated
 
 
+_AGY_PREFILTER_MARKERS = ("agy", "antigravity", "gemini", "agentmode", "run_eval", "pytest", "claude")
+
+
+def _needs_agy_guard(tool: str, ti: dict) -> bool:
+    if tool in CMD_TOOLS:
+        hay = _cmd_str(ti).lower()
+    elif tool in WRITE_TOOLS:
+        parts = [str(ti.get(k) or "") for k in ("file_path", "notebook_path", "path", "filePath", "Path", "AbsolutePath", "TargetFile")]
+        parts.extend(str(ti.get(k) or "") for k in ("content", "new_string", "new_source", "Content", "CodeContent", "Replacement", "ReplacementContent"))
+        for k in ("edits", "ReplacementChunks"):
+            v = ti.get(k)
+            if isinstance(v, list):
+                for item in v:
+                    if isinstance(item, dict):
+                        parts.extend(str(item.get(sk) or "") for sk in ("new_string", "ReplacementContent", "Replacement"))
+        hay = "\n".join(parts).lower()
+    else:
+        return False
+    return any(m in hay for m in _AGY_PREFILTER_MARKERS)
+
+
 def _run_secondary_guards(tool: str, ti: dict, cwd: str, asks: list[str]) -> str | None:
     if tool in CMD_TOOLS and "commit" in _cmd_str(ti):
         try:
@@ -158,7 +179,7 @@ def _run_secondary_guards(tool: str, ti: dict, cwd: str, asks: list[str]) -> str
                     asks.append(msg)
         except Exception as e:
             print(f"commit-guard error: {e!r}", file=sys.stderr)
-    if tool in CMD_TOOLS or tool in WRITE_TOOLS:
+    if (tool in CMD_TOOLS or tool in WRITE_TOOLS) and _needs_agy_guard(tool, ti):
         try:
             import agy_guard  # noqa: E402
 

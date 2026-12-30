@@ -1,6 +1,6 @@
 ---
 name: find-repo
-description: Find existing open-source projects on GitHub that do what the user needs (apps, libraries, CLIs, self-hosted tools, "an alternative to X"). Use when the user asks whether a tool exists, wants options or alternatives, or is about to build something that may already exist.
+description: Find open-source GitHub projects (apps, libraries, CLIs, alternatives) before building from scratch or when evaluating existing tools.
 summary: Searches GitHub many ways from a plain-language need, then you pick the best 5-10 of about 300 candidates.
 version: 0.4.0
 license: MIT

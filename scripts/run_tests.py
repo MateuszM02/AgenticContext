@@ -363,7 +363,11 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
         ),
     }
     if name == "docs":
-        res = [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in simple["docs"]]
+        docs_cmds = list(simple["docs"])
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            docs_cmds = [c for c in docs_cmds if "lint-os" not in c]
+            print("==> [docs:lint-os] skipped duplicate (already gated in detect job)", flush=True)
+        res = [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in docs_cmds]
         if shutil.which("actionlint"):
             res.append(("actionlint", _run(["actionlint", ".github/workflows/ci.yml"], "docs:actionlint")))
         return res

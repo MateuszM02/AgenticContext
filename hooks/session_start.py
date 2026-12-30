@@ -277,6 +277,8 @@ def agents_context_block(is_agy: bool, target: str = "") -> str:
         "cursor": "installed in ~/.cursor/agents",
     }
     header = f"Available subagents ({hint_map.get(eff, 'delegate via subagent tool')}):"
+    if eff in ("codex", "copilot", "cursor") and len(agents) > 5:
+        return f"Available subagents ({hint_map[eff]}): {', '.join(n for n, _ in agents)}"
     if len(agents) > 8:
         rest = ", ".join(n for n, _ in agents[7:])
         lines = [header, *(f"- {n}: {d}" for n, d in agents[:7]), f"- ... (+{len(agents) - 7} more installed agents): {rest}"]

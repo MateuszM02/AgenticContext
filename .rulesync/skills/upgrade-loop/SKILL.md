@@ -1,6 +1,6 @@
 ---
 name: upgrade-loop
-description: Run a 2-phase full-repo audit and agentic-loop upgrade across correctness, security, tokens, time complexity, and structure with atomic commits and before/after metrics. Use when auditing or optimizing a repo across multiple axes.
+description: 2-phase full-repo audit and wave upgrade across correctness, security, tokens, speed, and structure with atomic commits and metrics.
 ---
 # Upgrade Loop
 

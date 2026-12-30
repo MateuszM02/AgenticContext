@@ -74,17 +74,25 @@ def newest_npm():
         print("npm install failed; keeping the current pins")
 
 
+def _release_asset_digests(repo: str, tag: str) -> dict[str, str]:
+    """Fetches a GitHub release once and returns {asset_name: sha256_digest_or_empty}."""
+    raw = out("gh", "api", f"repos/{repo}/releases/tags/{tag}")
+    data = json.loads(raw)
+    return {str(a.get("name") or ""): str(a.get("digest") or "") for a in (data.get("assets") or [])}
+
+
 def fetch_tool(name, tag, folder, current):
-    """Downloads `name` at `tag` (newest when None), checked against GitHub's digest; returns (entry, file) or (current, None)."""
+    """Downloads `name` at `tag` (newest when None), checked against GitHub's digest; returns (entry, file, digests)."""
     repo, pattern = TOOLS[name]
     try:
         tag = tag or out("gh", "release", "view", "-R", repo, "--json", "tagName", "--jq", ".tagName")
         asset = pattern.format(v=tag.lstrip("v"))
-        digest = out("gh", "api", f"repos/{repo}/releases/tags/{tag}", "--jq", f'.assets[] | select(.name=="{asset}") | .digest')
+        digests = _release_asset_digests(repo, tag)
+        digest = digests.get(asset, "")
         run("gh", "release", "download", tag, "-R", repo, "-p", asset, "-D", folder, "--clobber")
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, ValueError):
         print(f"{name}: not reachable, keeping {current and current['tag']}")
-        return current, None
+        return current, None, {}
     path = Path(folder) / asset
     if digest.startswith("sha256:"):
         if digest != f"sha256:{sha256(path)}":
@@ -92,10 +100,10 @@ def fetch_tool(name, tag, folder, current):
     else:
         print(f"warning: {name} {tag} ({asset}) has no GitHub sha256 digest; skipped digest check")
     entry = {"repo": repo, "tag": tag, "asset": asset, "sha256": sha256(path), "backup": f"{name}-{tag}-{asset}"}
-    return entry, path.rename(Path(folder) / entry["backup"])
+    return entry, path.rename(Path(folder) / entry["backup"]), digests
 
 
-def fetch_posix_backups(name, tag, folder, current):
+def fetch_posix_backups(name, tag, folder, current, digests: dict[str, str] | None = None):
     """Downloads and SHA-256-verifies macOS/Linux (arm64/x86_64) assets for `name` at `tag`."""
     repo, _ = TOOLS[name]
     existing_map = current.get("posix_backup") if isinstance(current, dict) and isinstance(current.get("posix_backup"), dict) else {}
@@ -115,12 +123,19 @@ def fetch_posix_backups(name, tag, folder, current):
     ):
         if asset and asset not in wanted_assets:
             wanted_assets.append(asset)
+    if digests is None:
+        try:
+            asset_digests = _release_asset_digests(repo, tag)
+        except (subprocess.CalledProcessError, ValueError):
+            asset_digests = {}
+    else:
+        asset_digests = digests
     posix_map: dict[str, dict[str, str]] = {}
     uploads: list[Path] = []
     host_file: Path | None = None
     for asset in wanted_assets:
         try:
-            digest = out("gh", "api", f"repos/{repo}/releases/tags/{tag}", "--jq", f'.assets[] | select(.name=="{asset}") | .digest')
+            digest = asset_digests.get(asset, "")
             run("gh", "release", "download", tag, "-R", repo, "-p", asset, "-D", folder, "--clobber")
         except subprocess.CalledProcessError:
             if asset in existing_map:
@@ -314,11 +329,12 @@ def main():
         tools, uploads, host_files, tool_tags = {}, [], {}, {}
         for name in TOOLS:
             pin = current.get("tools", {}).get(name)
-            entry, win_f = fetch_tool(name, pin["tag"] if args.keep and pin else None, d, pin)
+            fetched = fetch_tool(name, pin["tag"] if args.keep and pin else None, d, pin)
+            entry, win_f, digests = fetched if len(fetched) == 3 else (fetched[0], fetched[1], None)
             if win_f:
                 uploads.append(win_f)
-            if entry:
-                posix_map, p_uploads, p_host = fetch_posix_backups(name, entry["tag"], d, pin)
+            if entry and not (entry is pin and win_f is None):
+                posix_map, p_uploads, p_host = fetch_posix_backups(name, entry["tag"], d, pin, digests=digests)
                 if posix_map:
                     entry = dict(entry, posix_backup=posix_map)
                 uploads.extend(p_uploads)
@@ -327,7 +343,7 @@ def main():
                     host_files[name] = win_f
                 elif os.name != "nt" and p_host:
                     host_files[name] = p_host
-            tools[name] = entry
+            tools[name] = entry if entry is not None else pin
         for name, pin in current.get("tools", {}).items():
             if name not in tools:
                 tools[name] = pin

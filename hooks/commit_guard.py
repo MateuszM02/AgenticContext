@@ -406,13 +406,27 @@ def _check_staged_privacy(root: Path, staged: set[str], prefer_wt: set[str]) -> 
             hit = check_privacy_text("\n".join(added_lines), cfg)
             if hit:
                 return f"privacy: {hit}"
+    ignored_set: set[str] = set()
+    if prefer_wt:
+        rels_sorted = sorted(prefer_wt)
+        chk_ign = subprocess.run(
+            ["git", "-C", str(root), "check-ignore", "--stdin"],
+            input="\n".join(rels_sorted) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if chk_ign.returncode in (0, 1):
+            ignored_set = {ln.strip().replace("\\", "/") for ln in chk_ign.stdout.splitlines() if ln.strip()}
     for rel in sorted(prefer_wt):
+        if rel in ignored_set:
+            continue
         fp = root / rel
         if not fp.is_file():
             continue
         try:
-            if _git(root, "check-ignore", "-q", "--", rel).returncode == 0:
-                continue
             raw_bytes = fp.read_bytes()[:524288]
             if b"\x00" in raw_bytes:
                 continue

@@ -1,6 +1,6 @@
 ---
 name: check-repo
-description: Check the health and risks of 1-5 GitHub repositories before the user depends on one (activity, releases, maintainers, issue backlog, licence) and compare them. Use when the user is choosing between projects or asks whether a repository is maintained or safe to use.
+description: Assess health, maintenance, release activity, issue backlog, and licence risks of 1-5 GitHub repos before adopting or comparing them.
 summary: Activity, releases, community and licence evidence for up to five repositories, with risk flags and a comparison.
 version: 0.2.0
 license: MIT
