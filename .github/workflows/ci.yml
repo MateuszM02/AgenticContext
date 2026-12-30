@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Force full test suite across all buckets
+        type: boolean
+        default: false
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      run_matrix: ${{ steps.plan.outputs.run_matrix }}
+      run_docs: ${{ steps.plan.outputs.run_docs }}
+      needs_node: ${{ steps.plan.outputs.needs_node }}
+      matrix_buckets: ${{ steps.plan.outputs.matrix_buckets }}
+      buckets: ${{ steps.plan.outputs.buckets }}
+      full: ${{ steps.plan.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+          INPUT_FULL: ${{ inputs.full }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            BASE="$PR_BASE"
+            HEAD="$PR_HEAD"
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            BASE="$PUSH_BEFORE"
+            HEAD="$PUSH_SHA"
+          elif [[ "$INPUT_FULL" == "true" ]]; then
+            python3 -I scripts/run_tests.py --plan --full --github-output "$GITHUB_OUTPUT"
+            exit 0
+          elif [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            BASE=$(git merge-base origin/main HEAD 2>/dev/null || echo "")
+            HEAD="HEAD"
+          else
+            BASE=$(git rev-parse HEAD~1 2>/dev/null || echo "")
+            HEAD="HEAD"
+          fi
+          python3 -I scripts/run_tests.py --plan --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+
+  test:
+    needs: detect
+    if: needs.detect.outputs.run_matrix == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.9'
+          - os: windows-latest
+            python: '3.12'
+          - os: macos-latest
+            python: '3.9'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - if: needs.detect.outputs.needs_node == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - if: needs.detect.outputs.needs_node == 'true'
+        run: npm ci
+      - run: python -I scripts/run_tests.py --buckets "${{ needs.detect.outputs.matrix_buckets }}"
+
+  docs-check:
+    needs: detect
+    if: needs.detect.outputs.run_docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - run: python3 -I scripts/run_tests.py --buckets docs
+
+  ci-gate:
+    needs: [detect, test, docs-check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - shell: bash
+        env:
+          DETECT_RES: ${{ needs.detect.result }}
+          TEST_RES: ${{ needs.test.result }}
+          DOCS_RES: ${{ needs.docs-check.result }}
+        run: |
+          echo "detect=$DETECT_RES test=$TEST_RES docs-check=$DOCS_RES"
+          if [[ "$DETECT_RES" != "success" ]]; then
+            echo "FAIL: detect job did not succeed ($DETECT_RES)"
+            exit 1
+          fi
+          if [[ "$TEST_RES" != "success" && "$TEST_RES" != "skipped" ]]; then
+            echo "FAIL: test matrix did not succeed ($TEST_RES)"
+            exit 1
+          fi
+          if [[ "$DOCS_RES" != "success" && "$DOCS_RES" != "skipped" ]]; then
+            echo "FAIL: docs-check did not succeed ($DOCS_RES)"
+            exit 1
+          fi
+          echo "OK: ci-gate passed"

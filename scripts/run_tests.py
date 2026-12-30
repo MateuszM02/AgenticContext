@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Selective cross-OS test runner shared by local dev and GitHub Actions CI."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+ALL_BUCKETS: tuple[str, ...] = (
+    "hooks",
+    "usage",
+    "harden",
+    "ai_text",
+    "modular",
+    "ecosystem",
+    "installers",
+    "docs",
+)
+NODE_BUCKETS: frozenset[str] = frozenset({"ecosystem", "installers"})
+FULL_TRIGGERS: frozenset[str] = frozenset({
+    "agentic/common.py",
+    "agentic/security.py",
+    "package.json",
+    "package-lock.json",
+    "rulesync.jsonc",
+    "scripts/run_tests.py",
+    ".github/workflows/ci.yml",
+})
+
+BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
+    (
+        "hooks",
+        ("hooks/", "agentic/guard/", "agentic/memory/"),
+        frozenset({"claude/settings.json"}),
+    ),
+    (
+        "usage",
+        (),
+        frozenset({
+            "agentic/usage.py",
+            "agentic/usage_providers.py",
+            "scripts/test_usage.py",
+            "scripts/statusline.py",
+            "hooks/session_start.py",
+        }),
+    ),
+    (
+        "harden",
+        (),
+        frozenset({
+            "agentic/repo_harden.py",
+            "scripts/test_harden_repo.py",
+            "agentic/cli_commands.py",
+        }),
+    ),
+    (
+        "ai_text",
+        (),
+        frozenset({
+            "agentic/ai_text.py",
+            "agentic/ai_text_patterns.py",
+            "scripts/ai_text_detect.py",
+            "scripts/test_ai_text.py",
+        }),
+    ),
+    (
+        "modular",
+        ("agentic/",),
+        frozenset({
+            "scripts/agentic_cli.py",
+            "scripts/doctor.py",
+            "scripts/memory_store.py",
+            "scripts/scan.py",
+            "scripts/web_research.py",
+            "scripts/test_modular.py",
+            "scripts/_test_modular_core.py",
+            "scripts/_test_modular_cli.py",
+            "scripts/test_run_tests.py",
+            "scripts/update_deps.py",
+        }),
+    ),
+    (
+        "ecosystem",
+        (".rulesync/", "agentic/installer/", "agentic/plugin/", "memory-engine/store/"),
+        frozenset({
+            "agentic/rules_gen.py",
+            "agentic/tools_mgr.py",
+            "agentic/budget.py",
+            "install.py",
+            "uninstall.py",
+            "scripts/build_plugin.py",
+            "scripts/build_archive.py",
+            "scripts/sync_chat_prefs.py",
+            "scripts/test_ecosystem.py",
+            "scripts/_test_ecosystem_roundtrip.py",
+            "scripts/verify_parity.py",
+            "scripts/verify_improvements.py",
+            "scripts/verify_7_9.py",
+            "scripts/verify_10_15.py",
+        }),
+    ),
+    (
+        "installers",
+        ("completions/",),
+        frozenset({
+            "install.sh",
+            "install.ps1",
+            "uninstall.sh",
+            "uninstall.ps1",
+            "install.py",
+            "uninstall.py",
+            "deps.json",
+            "VERSION",
+            "CHANGELOG.md",
+        }),
+    ),
+    (
+        "docs",
+        (".rulesync/skills/readme-craft/", ".rulesync/skills/cross-os-cli-kit/", "chat/", "local/"),
+        frozenset({
+            "README.md",
+            "CHANGELOG.md",
+            "VERSION",
+            "AGENTS.md",
+            ".gitignore",
+            "memory-engine/README.md",
+            "memory-engine/LICENSE",
+            "memory-engine/THIRD_PARTY_NOTICES.md",
+        }),
+    ),
+)
+
+_PS_CHECK_SCRIPT = (
+    "$ErrorActionPreference = 'Stop'; "
+    "$files = @('install.ps1', 'uninstall.ps1', 'completions/agentic-context-completer.ps1'); "
+    "foreach ($f in $files) { "
+    "  $tokens = $null; $errs = $null; "
+    "  [void][System.Management.Automation.Language.Parser]::ParseFile("
+    "    (Resolve-Path $f).Path, [ref]$tokens, [ref]$errs); "
+    "  if ($errs.Count -gt 0) { "
+    "    throw ('Parse errors in ' + $f + ': ' + ($errs | Out-String)) "
+    "  } "
+    "} "
+    ". ./completions/agentic-context-completer.ps1; "
+    "$r1 = (TabExpansion2 -inputScript 'agentic-context ' -cursorColumn 16).CompletionMatches "
+    "  | ForEach-Object { $_.CompletionText }; "
+    "if ($r1 -notcontains 'doctor') { "
+    "  throw ('Missing doctor completion: ' + ($r1 -join ',')) "
+    "} "
+    "$r2 = (TabExpansion2 -inputScript 'agentic-context scan' -cursorColumn 20).CompletionMatches "
+    "  | ForEach-Object { $_.CompletionText }; "
+    "if ($r2 -notcontains 'scan') { "
+    "  throw ('Missing scan completion: ' + ($r2 -join ',')) "
+    "} "
+    "Write-Host '[OK] PowerShell AST and TabExpansion2 passed'"
+)
+
+
+def _normalize(path: str) -> str:
+    p = path.strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+
+
+def _match_buckets(norm_path: str) -> set[str]:
+    matched: set[str] = set()
+    for name, prefixes, exact in BUCKET_RULES:
+        if norm_path in exact or any(norm_path.startswith(pre) for pre in prefixes):
+            matched.add(name)
+    return matched
+
+
+def plan_from_files(files: list[str] | None, *, full: bool = False) -> dict[str, object]:
+    """Computes the minimal bucket plan from changed relative paths."""
+    if full or files is None:
+        buckets = list(ALL_BUCKETS)
+        is_full = True
+    elif not files:
+        buckets = []
+        is_full = False
+    else:
+        selected: set[str] = set()
+        is_full = False
+        for raw in files:
+            norm = _normalize(raw)
+            if not norm:
+                continue
+            if norm in FULL_TRIGGERS:
+                is_full = True
+                break
+            hits = _match_buckets(norm)
+            if not hits:
+                is_full = True
+                break
+            selected.update(hits)
+        buckets = list(ALL_BUCKETS) if is_full else [b for b in ALL_BUCKETS if b in selected]
+
+    matrix_buckets = [b for b in buckets if b != "docs"]
+    return {
+        "buckets": buckets,
+        "matrix_buckets": matrix_buckets,
+        "run_matrix": bool(matrix_buckets),
+        "run_docs": "docs" in buckets,
+        "needs_node": bool(set(matrix_buckets) & NODE_BUCKETS),
+        "full": is_full,
+        "changed_count": len(files) if files is not None else -1,
+    }
+
+
+def _git_lines(args: list[str]) -> list[str] | None:
+    res = subprocess.run(
+        ["git", "-C", str(REPO), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+    return [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+
+
+def changed_files_range(base: str | None, head: str = "HEAD") -> list[str] | None:
+    if not base or set(base) == {"0"}:
+        return None
+    return _git_lines(["diff", "--name-only", base, head])
+
+
+def changed_files_local(ref: str = "HEAD") -> list[str] | None:
+    tracked = _git_lines(["diff", "--name-only", ref])
+    if tracked is None:
+        return None
+    untracked = _git_lines(["ls-files", "--others", "--exclude-standard"]) or []
+    return sorted(set(tracked) | set(untracked))
+
+
+def _run(cmd: list[str], label: str) -> bool:
+    print(f"\n==> [{label}] {' '.join(cmd)}", flush=True)
+    rc = subprocess.run(cmd, cwd=str(REPO), check=False).returncode
+    status = "PASS" if rc == 0 else f"FAIL (rc={rc})"
+    print(f"<== [{label}] {status}", flush=True)
+    return rc == 0
+
+
+def _py(script: str, *args: str, no_bytecode: bool = False) -> list[str]:
+    flags = ["-I", "-B"] if no_bytecode else ["-I"]
+    return [sys.executable, *flags, script, *args]
+
+
+def _run_ecosystem() -> list[tuple[str, bool]]:
+    scripts = (
+        "scripts/test_ecosystem.py",
+        "scripts/verify_parity.py",
+        "scripts/verify_improvements.py",
+        "scripts/verify_7_9.py",
+        "scripts/verify_10_15.py",
+    )
+    results = [(s, _run(_py(s), f"ecosystem:{s}")) for s in scripts]
+    with tempfile.TemporaryDirectory(prefix="ac-plug-") as tmp:
+        out_dir = str(Path(tmp) / "ac-plug")
+        ok = _run(_py("scripts/build_plugin.py", "--out", out_dir, "--validate"), "ecosystem:build_plugin")
+        results.append(("build_plugin --validate", ok))
+    return results
+
+
+def _run_installers() -> list[tuple[str, bool]]:
+    results: list[tuple[str, bool]] = []
+    parity = ".rulesync/skills/cross-os-cli-kit/scripts/check_cli_parity.py"
+    results.append(("check_cli_parity", _run(_py(parity, ".", no_bytecode=True), "installers:parity")))
+
+    if os.name != "nt":
+        results.append((
+            "bash -n",
+            _run(["bash", "-n", "install.sh", "uninstall.sh", "completions/agentic-context.bash"], "installers:bash-n"),
+        ))
+        if shutil.which("zsh"):
+            results.append(("zsh -n", _run(["zsh", "-n", "completions/_agentic-context"], "installers:zsh-n")))
+
+    ps_shells: list[str] = []
+    if os.name == "nt":
+        ps_shells.append("powershell.exe")
+    if shutil.which("pwsh"):
+        ps_shells.append("pwsh")
+    for shell in ps_shells:
+        ok = _run([shell, "-NoProfile", "-Command", _PS_CHECK_SCRIPT], f"installers:{shell}")
+        results.append((f"{shell} AST+TabExpansion2", ok))
+
+    with tempfile.TemporaryDirectory(prefix="ac-home-") as tmp:
+        ins_ok = _run(_py("install.py", "--home", tmp), "installers:install-smoke")
+        results.append(("install.py --home", ins_ok))
+        uni_ok = _run(_py("uninstall.py", "--home", tmp), "installers:uninstall-smoke")
+        results.append(("uninstall.py --home", uni_ok))
+    return results
+
+
+def run_bucket(name: str) -> list[tuple[str, bool]]:
+    simple: dict[str, tuple[list[str], ...]] = {
+        "hooks": (_py("hooks/test_hooks.py"), _py("hooks/test_new_hooks.py")),
+        "usage": (_py("scripts/test_usage.py"),),
+        "harden": (_py("scripts/test_harden_repo.py"),),
+        "ai_text": (_py("scripts/test_ai_text.py"),),
+        "modular": (_py("scripts/test_modular.py"), _py("scripts/test_run_tests.py")),
+        "docs": (
+            _py(".rulesync/skills/readme-craft/scripts/audit_readme.py", "README.md", no_bytecode=True),
+            _py(".rulesync/skills/cross-os-cli-kit/scripts/check_cli_parity.py", ".", no_bytecode=True),
+        ),
+    }
+    if name in simple:
+        return [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in simple[name]]
+    if name == "ecosystem":
+        return _run_ecosystem()
+    if name == "installers":
+        return _run_installers()
+    raise ValueError(f"unknown bucket: {name}")
+
+
+def _write_github_output(path: Path, plan: dict[str, object]) -> None:
+    lines = [
+        f"run_matrix={'true' if plan['run_matrix'] else 'false'}",
+        f"run_docs={'true' if plan['run_docs'] else 'false'}",
+        f"needs_node={'true' if plan['needs_node'] else 'false'}",
+        f"full={'true' if plan['full'] else 'false'}",
+        f"matrix_buckets={','.join(plan['matrix_buckets'])}",  # type: ignore[arg-type]
+        f"buckets={','.join(plan['buckets'])}",  # type: ignore[arg-type]
+    ]
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def _parse_buckets(raw: str) -> list[str]:
+    names = [item.strip() for item in raw.split(",") if item.strip()]
+    unknown = [n for n in names if n not in ALL_BUCKETS]
+    if unknown:
+        raise ValueError(f"unknown bucket(s): {', '.join(unknown)}")
+    return names
+
+
+def _execute_buckets(buckets: list[str]) -> int:
+    if not buckets:
+        print("No test buckets selected.")
+        return 0
+    results: list[tuple[str, bool]] = []
+    for bucket in buckets:
+        results.extend(run_bucket(bucket))
+    passed = sum(1 for _, ok in results if ok)
+    failed = [(label, ok) for label, ok in results if not ok]
+    print(f"\nSummary: {passed} PASS, {len(failed)} FAIL (buckets: {', '.join(buckets)})")
+    for label, _ in failed:
+        print(f"  FAIL: {label}")
+    return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--plan", action="store_true", help="print JSON plan for changed files")
+    mode.add_argument("--buckets", help="comma-separated bucket names to execute")
+    mode.add_argument("--changed", nargs="?", const="HEAD", metavar="REF", help="run buckets changed vs REF")
+    mode.add_argument("--all", action="store_true", help="run all buckets")
+    ap.add_argument("--base", help="base git ref/sha for --plan")
+    ap.add_argument("--head", default="HEAD", help="head git ref/sha for --plan")
+    ap.add_argument("--full", action="store_true", help="force full bucket plan")
+    ap.add_argument("--github-output", type=Path, help="append GitHub Actions outputs to file")
+    args = ap.parse_args(argv)
+
+    if args.plan:
+        files = None if args.full else changed_files_range(args.base, args.head)
+        plan = plan_from_files(files, full=args.full)
+        print(json.dumps(plan))
+        if args.github_output:
+            _write_github_output(args.github_output, plan)
+        return 0
+    if args.all:
+        return _execute_buckets(list(ALL_BUCKETS))
+    if args.buckets is not None:
+        return _execute_buckets(_parse_buckets(args.buckets))
+
+    plan = plan_from_files(changed_files_local(args.changed))
+    print(f"Plan: {json.dumps(plan)}")
+    return _execute_buckets(plan["buckets"])  # type: ignore[arg-type]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
