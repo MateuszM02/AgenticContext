@@ -69,7 +69,9 @@ def main():
     ap.add_argument("path", nargs="?", default=".")
     ap.add_argument("--all", action="store_true", help="also show Opengrep WARNING findings")
     args = ap.parse_args()
-    missing = [t for t in ("trivy", "opengrep") if not shutil.which(t)]
+    trivy_bin = shutil.which("trivy")
+    opengrep_bin = shutil.which("opengrep")
+    missing = [name for name, exe in (("trivy", trivy_bin), ("opengrep", opengrep_bin)) if not exe]
     if missing:
         print(f"missing scanner(s): {', '.join(missing)}; run install.py or install them", file=sys.stderr)
         sys.exit(2)
@@ -83,7 +85,7 @@ def main():
 
     print("== Trivy: dependencies, secrets, misconfigurations", flush=True)
     trivy_base = [
-        "trivy", "fs", "--quiet", "--scanners", "vuln,secret,misconfig",
+        trivy_bin, "fs", "--quiet", "--scanners", "vuln,secret,misconfig",
         "--skip-dirs", "**/node_modules", "--skip-dirs", "**/__pycache__", "--exit-code", "1",
     ]
     t_proc = subprocess.run([*trivy_base, args.path], capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -101,7 +103,7 @@ def main():
     trivy = t_proc.returncode
     print("\n== Opengrep: code patterns", flush=True)
     severity = ["--severity=ERROR", "--severity=WARNING"] if args.all else ["--severity=ERROR"]
-    opengrep = subprocess.run(["opengrep", "scan", "--quiet", "--text", "--error", "--exclude=node_modules", "--exclude=__pycache__", *severity,
+    opengrep = subprocess.run([opengrep_bin, "scan", "--quiet", "--text", "--error", "--exclude=node_modules", "--exclude=__pycache__", *severity,
                                *configs, args.path]).returncode
     if opengrep == 0:
         print("No Opengrep findings.")

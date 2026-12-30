@@ -76,10 +76,19 @@ def _has_dirty_source_files(root: Path) -> bool:
     return False
 
 
+def _split_cmd(raw: str) -> list[str]:
+    if os.name != "nt":
+        return shlex.split(raw)
+    return [
+        tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'") else tok
+        for tok in shlex.split(raw, posix=False)
+    ]
+
+
 def _read_verify_config(root: Path) -> tuple[list[str], int] | None:
     env_cmd = os.environ.get("AGENTIC_VERIFY_CMD", "").strip()
     if env_cmd:
-        return (shlex.split(env_cmd), 45)
+        return (_split_cmd(env_cmd), 45)
     cfg_file = root / ".agentic-verify.json"
     if not cfg_file.is_file():
         return None
@@ -90,7 +99,7 @@ def _read_verify_config(root: Path) -> tuple[list[str], int] | None:
         if isinstance(cmd, list) and cmd and all(isinstance(x, str) for x in cmd):
             return (cmd, timeout)
         if isinstance(cmd, str) and cmd.strip():
-            return (shlex.split(cmd), timeout)
+            return (_split_cmd(cmd), timeout)
     except Exception:
         pass
     return None

@@ -172,13 +172,19 @@ def test_wave_regressions_and_features() -> None:
         mock_bin, fake_rules = tmp / "mockbin", tmp / "rules"
         mock_bin.mkdir()
         (fake_rules / "python").mkdir(parents=True)
-        for name, body in (
-            ("trivy", "#!/usr/bin/env python3\nimport sys\nif '--skip-db-update' in sys.argv: sys.exit(0)\nsys.stderr.write('FATAL DB error: failed to download vulnerability DB: 403 Forbidden\\n')\nsys.exit(1)\n"),
-            ("opengrep", "#!/usr/bin/env python3\nimport sys; sys.exit(0)\n"),
+        for name, py_body in (
+            ("trivy", "import sys\nif '--skip-db-update' in sys.argv: sys.exit(0)\nsys.stderr.write('FATAL DB error: failed to download vulnerability DB: 403 Forbidden\\n')\nsys.exit(1)\n"),
+            ("opengrep", "import sys; sys.exit(0)\n"),
         ):
-            p = mock_bin / name
-            p.write_text(body, encoding="utf-8")
-            p.chmod(0o755)
+            if os.name == "nt":
+                py_file = mock_bin / f"{name}.py"
+                py_file.write_text(py_body, encoding="utf-8")
+                with (mock_bin / f"{name}.cmd").open("w", encoding="utf-8", newline="") as fh:
+                    fh.write(f'@echo off\r\n"{sys.executable}" "{py_file}" %*\r\n')
+            else:
+                p = mock_bin / name
+                p.write_text("#!/usr/bin/env python3\n" + py_body, encoding="utf-8")
+                p.chmod(0o755)
         rs = subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "scan.py"), str(tmp)], env={**os.environ, "PATH": f"{mock_bin}{os.pathsep}{os.environ['PATH']}", "OPENGREP_RULES_DIR": str(fake_rules)}, capture_output=True, text=True, timeout=10)
         assert rs.returncode == 0 and "--skip-db-update" in rs.stdout
 

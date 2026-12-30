@@ -293,6 +293,13 @@ def test_dispatch_stop() -> None:
 
         spec = importlib.util.spec_from_file_location("dp_stop_mod", HERE / "dispatch.py")
         assert spec and spec.loader
+        import unittest.mock
+        import verify_stop as _vs
+
+        with unittest.mock.patch.object(_vs.os, "name", "nt"):
+            assert _vs._split_cmd(r'C:\Python312\python.exe -c "import sys; print(\'boom\')"') == [
+                r"C:\Python312\python.exe", "-c", r"import sys; print(\'boom\')"
+            ]
         dp = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(dp)
         import session_end as se_mod
