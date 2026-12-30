@@ -294,7 +294,7 @@ def compute_budget(home: Path, repo: Path = REPO, run_bench: bool = False) -> di
     """Computes per-agent startup context token estimates and optional hook latency benchmarks."""
     agents_out: dict[str, dict] = {}
     warnings: list[str] = []
-    ss_cache: dict[Path, tuple[str, str]] = {}
+    ss_cache: dict[object, object] = {}
 
     for name, spec in _AGENT_PATHS.items():
         rules_chars = _read_rules_chars(home, spec)

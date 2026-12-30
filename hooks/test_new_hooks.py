@@ -17,9 +17,9 @@ from _test_guard_hooks import (  # noqa: E402
     test_commit_guard,
     test_dispatch_and_session_start_targets,
     test_privacy_and_local_guards,
-    test_scope_lock,
     test_v150_hardening_and_hooks,
 )
+from _test_scope_guard import test_scope_lock  # noqa: E402
 from _test_lifecycle_hooks import (  # noqa: E402
     test_dispatch_stop,
     test_drift_notify,

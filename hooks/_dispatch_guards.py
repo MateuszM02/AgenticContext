@@ -378,7 +378,8 @@ def check_live_personal_data(tool: str, ti: dict, cwd: str) -> str | None:
         return None
     if tool not in CMD_TOOLS:
         return None
-    cmd = str(ti.get("CommandLine") if "CommandLine" in ti else ti.get("command") or "")
+    val = ti.get("CommandLine") if ti.get("CommandLine") is not None else ti.get("command")
+    cmd = str(val) if val is not None else ""
     shared_re = _shared_memory_sub_re()
     cur_dir = cwd or ""
     for seg in re.split(r"(?:&&|\|\||[;|\n])+", cmd):

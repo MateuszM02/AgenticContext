@@ -144,24 +144,31 @@ def _run_core_guard(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd: str
     return None, updated
 
 
-def _run_secondary_guards(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
-    if tool in CMD_TOOLS:
-        if "commit" in _cmd_str(ti):
-            try:
-                import commit_guard  # noqa: E402
+def _run_secondary_guards(tool: str, ti: dict, cwd: str, asks: list[str]) -> str | None:
+    if tool in CMD_TOOLS and "commit" in _cmd_str(ti):
+        try:
+            import commit_guard  # noqa: E402
 
-                hit = commit_guard.check_payload(tool, ti, cwd)
-                if hit:
-                    return hit[0], f"commit-guard: {hit[1]}"
-            except Exception as e:
-                print(f"commit-guard error: {e!r}", file=sys.stderr)
+            hit = commit_guard.check_payload(tool, ti, cwd)
+            if hit:
+                msg = f"commit-guard: {hit[1]}"
+                if hit[0] == "deny":
+                    return msg
+                if msg not in asks:
+                    asks.append(msg)
+        except Exception as e:
+            print(f"commit-guard error: {e!r}", file=sys.stderr)
     if tool in CMD_TOOLS or tool in WRITE_TOOLS:
         try:
             import agy_guard  # noqa: E402
 
             hit = agy_guard.check_payload(tool, ti, cwd)
             if hit:
-                return hit[0], f"agy-guard: {hit[1]}"
+                msg = f"agy-guard: {hit[1]}"
+                if hit[0] == "deny":
+                    return msg
+                if msg not in asks:
+                    asks.append(msg)
         except Exception as e:
             print(f"agy-guard error: {e!r}", file=sys.stderr)
     return None
@@ -191,12 +198,9 @@ def _eval_single_target(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd:
             msg = f"privacy: {priv_hit}"
             if msg not in asks:
                 asks.append(msg)
-    sec_hit = _run_secondary_guards(tool, ti, cwd)
-    if sec_hit:
-        if sec_hit[0] == "deny":
-            return sec_hit[1], None
-        if sec_hit[1] not in asks:
-            asks.append(sec_hit[1])
+    sec_deny = _run_secondary_guards(tool, ti, cwd, asks)
+    if sec_deny:
+        return sec_deny, None
     return None, updated
 
 
@@ -205,7 +209,7 @@ def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
     eff_target, is_agy, tool, ti, cwd = _parse_pretool_event(ev, target)
     patch_files = ti.get("_patch_files") if tool in WRITE_TOOLS else None
     targets = (
-        [dict(ti, file_path=fp) for fp in patch_files if isinstance(fp, str) and fp.strip()]
+        ([dict(ti, file_path=fp) for fp in patch_files if isinstance(fp, str) and fp.strip()] or [ti])
         if isinstance(patch_files, list) and len(patch_files) > 1
         else [ti]
     )

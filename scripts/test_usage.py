@@ -254,16 +254,34 @@ def test_codex_newest_first_date_walk() -> None:
         assert snap is not None and snap["buckets"][0]["remaining_pct"] == 80.0, snap
 
 
+def test_get_provider_usage_read_only_no_side_effects() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        cache = tmp / "usage-cache.json"
+        now = time.time()
+        cx_sess = tmp / ".codex" / "sessions" / "2026" / "12" / "30"
+        cx_sess.mkdir(parents=True)
+        row = {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"primary": {"used_percent": 25.0, "resets_at": now + 3600}}}}
+        (cx_sess / "rollout-ro.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+        with mock.patch.object(usage, "_save_provider", side_effect=AssertionError("read_only must not save")):
+            snap = usage.get_provider_usage("codex", home=tmp, read_only=True, cache_file=cache)
+        assert snap is not None and snap["buckets"][0]["remaining_pct"] == 75.0
+        assert not cache.exists()
+        with mock.patch.object(usage, "refresh_agy_usage", side_effect=AssertionError("read_only must not refresh")):
+            assert usage.get_provider_usage("agy", allow_bg_refresh=True, read_only=True, cache_file=cache) is None
+
+
 def main() -> None:
     test_parse_ts_normalizes_ms()
     test_spawn_bg_agy_refresh_passes_cache_file()
     test_parse_agy_3p_model_re()
     test_codex_isolation_mtime_fallback_and_env()
     test_codex_newest_first_date_walk()
+    test_get_provider_usage_read_only_no_side_effects()
     test_statusline_rejects_empty_cwd_and_expired_resets()
     test_session_start_skips_usage_in_temp_dir()
     test_memory_recall_usage_when_jit_disabled_and_tier_reset()
-    print("test_usage: ok (8 tests)")
+    print("test_usage: ok (9 tests)")
 
 
 if __name__ == "__main__":
