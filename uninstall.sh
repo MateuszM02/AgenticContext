@@ -116,9 +116,14 @@ if [ -f "$MANIFEST" ]; then
   done < <("$PY_BIN" - "$MANIFEST" <<'PY'
 import json, sys
 from pathlib import Path
-data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-for p in data.get("system_packages", []):
-    print(p)
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, ValueError) as exc:
+    print(f"warning: ignoring corrupt install manifest ({exc})", file=sys.stderr)
+    data = {}
+if isinstance(data, dict):
+    for p in data.get("system_packages", []) or []:
+        print(p)
 PY
   )
 fi

@@ -1,7 +1,8 @@
 # Windows setup for AgenticContext: installs missing tools with winget, clones or updates the repo, runs install.py.
 # Rerun any time; it pulls the repo and reapplies everything. The one-line command for a new PC is in README.md.
+[CmdletBinding()]
 param(
-    [string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
+    [Parameter(Position = 0)][string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
     [switch]$AntigravityPlugin,
     [switch]$WithGitHook,
     [Alias('Defaults')][switch]$Yes,
@@ -10,6 +11,10 @@ param(
     [switch]$Help
 )
 $ErrorActionPreference = 'Stop'
+
+if ($Dir -like '-*') {
+    throw "Unknown option: $Dir (run with -Help for usage)"
+}
 
 if ($Help) {
     Write-Host @'

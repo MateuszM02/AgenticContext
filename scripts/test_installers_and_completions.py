@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Cross-OS runtime tests for install/uninstall shell & PowerShell wrappers and completions."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from agentic.common import find_bash  # noqa: E402
+
+
+def _ps_shells() -> list[str]:
+    shells: list[str] = []
+    if os.name == "nt" and shutil.which("powershell.exe"):
+        shells.append("powershell.exe")
+    if shutil.which("pwsh"):
+        shells.append("pwsh")
+    return shells
+
+
+class TestShellWrappers(unittest.TestCase):
+    def test_install_and_uninstall_sh_flags_and_corrupt_manifest(self) -> None:
+        bash = find_bash()
+        if not bash:
+            self.skipTest("no POSIX bash available")
+        ins_help = subprocess.run([bash, str(REPO / "install.sh"), "--help"], capture_output=True, text=True, check=False)
+        self.assertEqual(ins_help.returncode, 0, ins_help.stderr)
+        self.assertIn("--defaults", ins_help.stdout)
+        self.assertIn("--reconfigure-env", ins_help.stdout)
+
+        ins_missing = subprocess.run([bash, str(REPO / "install.sh"), "--home"], capture_output=True, text=True, check=False)
+        self.assertEqual(ins_missing.returncode, 2)
+
+        uni_help = subprocess.run([bash, str(REPO / "uninstall.sh"), "--help"], capture_output=True, text=True, check=False)
+        self.assertEqual(uni_help.returncode, 0, uni_help.stderr)
+
+        uni_bad = subprocess.run([bash, str(REPO / "uninstall.sh"), "--bogus-flag"], capture_output=True, text=True, check=False)
+        self.assertEqual(uni_bad.returncode, 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            manifest = home / ".local" / "state" / "agentic-context" / "install-manifest.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text("{corrupt json", encoding="utf-8")
+            managed = home / ".claude" / "CLAUDE.md"
+            managed.parent.mkdir(parents=True, exist_ok=True)
+            managed.write_text("managed\n", encoding="utf-8")
+
+            env = {**os.environ, "AGENTIC_CONTEXT_AUTO_UNINSTALL": "1"}
+            res = subprocess.run(
+                [bash, str(REPO / "uninstall.sh"), "--home", str(home)],
+                cwd=str(REPO),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+            self.assertFalse(managed.exists())
+
+    def test_bash_completions_runtime_and_no_stale_leak(self) -> None:
+        bash = find_bash()
+        if not bash:
+            self.skipTest("no POSIX bash available")
+        comp = (REPO / "completions" / "agentic-context.bash").as_posix()
+        script = f"""
+set -e
+source "{comp}"
+check_case() {{
+  local expected="$1"; shift
+  COMPREPLY=(stale_value)
+  COMP_WORDS=("$@")
+  COMP_CWORD=$(( ${{#COMP_WORDS[@]}} - 1 ))
+  _agentic_context_complete
+  local got="${{COMPREPLY[*]}}"
+  if [[ "$got" == *stale_value* ]]; then
+    echo "STALE LEAK for $*: $got" >&2
+    exit 1
+  fi
+  if [ -n "$expected" ] && [[ " $got " != *" $expected "* ]]; then
+    echo "MISSING '$expected' for $*: $got" >&2
+    exit 1
+  fi
+}}
+check_case "edit" agentic-context env ""
+check_case "--browse" agentic-context env set "--"
+check_case "--json" agentic-context lint-os "--"
+check_case "--json" agentic-context impact "--"
+check_case "--repo" agentic-context memory audit "--"
+check_case "--defaults" agentic-context update "--"
+check_case "--reconfigure-env" agentic-context install "--"
+check_case "" agentic-context nonexistent "--"
+echo "OK_BASH_COMP"
+"""
+        res = subprocess.run([bash, "-c", script], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
+        self.assertIn("OK_BASH_COMP", res.stdout)
+
+
+class TestPowerShellWrappersAndCompletions(unittest.TestCase):
+    def test_ps_help_unknown_flags_and_corrupt_manifest(self) -> None:
+        shells = _ps_shells()
+        if not shells:
+            self.skipTest("no PowerShell executable available")
+        for ps in shells:
+            with self.subTest(shell=ps):
+                r_ih = subprocess.run(
+                    [ps, "-NoProfile", "-File", str(REPO / "install.ps1"), "-Help"],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(r_ih.returncode, 0, r_ih.stderr)
+                for tok in ("-Yes", "-ReconfigureEnv", "-Home"):
+                    self.assertIn(tok, r_ih.stdout)
+
+                r_uh = subprocess.run(
+                    [ps, "-NoProfile", "-File", str(REPO / "uninstall.ps1"), "-Help"],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(r_uh.returncode, 0, r_uh.stderr)
+                for tok in ("-Yes", "-Home", "-Dir"):
+                    self.assertIn(tok, r_uh.stdout)
+
+                for script, bad in (
+                    (REPO / "install.ps1", "-BogusFlag"),
+                    (REPO / "install.ps1", "--yes"),
+                    (REPO / "uninstall.ps1", "-BogusFlag"),
+                    (REPO / "uninstall.ps1", "--yes"),
+                ):
+                    r_bad = subprocess.run(
+                        [ps, "-NoProfile", "-File", str(script), bad],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                        check=False,
+                    )
+                    self.assertNotEqual(r_bad.returncode, 0, f"{ps} {script.name} {bad} should fail")
+
+                with tempfile.TemporaryDirectory() as td:
+                    home = Path(td)
+                    manifest = home / ".local" / "state" / "agentic-context" / "install-manifest.json"
+                    manifest.parent.mkdir(parents=True, exist_ok=True)
+                    manifest.write_text("{bad json", encoding="utf-8")
+                    managed = home / ".claude" / "CLAUDE.md"
+                    managed.parent.mkdir(parents=True, exist_ok=True)
+                    managed.write_text("managed\n", encoding="utf-8")
+                    r_u = subprocess.run(
+                        [ps, "-NoProfile", "-File", str(REPO / "uninstall.ps1"), "-Home", str(home), "-Yes"],
+                        cwd=str(REPO),
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                        check=False,
+                    )
+                    self.assertEqual(r_u.returncode, 0, r_u.stdout + "\n" + r_u.stderr)
+                    self.assertFalse(managed.exists())
+
+    def test_ps_tab_expansion_matrix(self) -> None:
+        shells = _ps_shells()
+        if not shells:
+            self.skipTest("no PowerShell executable available")
+        completer = str(REPO / "completions" / "agentic-context-completer.ps1").replace("'", "''")
+        cases = [
+            ("agentic-context ", ["doctor", "env", "lint-os", "impact"]),
+            ("agentic-context scan -", ["--all"]),
+            ("agentic-context env ", ["list", "edit", "set", "reset"]),
+            ("agentic-context env set -", ["--browse", "--default"]),
+            ("agentic-context lint-os -", ["--json"]),
+            ("agentic-context impact -", ["--json"]),
+            ("agentic-context memory audit -", ["--repo", "--threshold", "--json", "--store"]),
+            ("agentic-context update -", ["--defaults"]),
+            ("agentic-context install -", ["--reconfigure-env"]),
+            ("agentic-context harden-repo -", ["--dry-run"]),
+            ("agentic-context usage -", ["--refresh"]),
+            ("agentic-context tools ", ["list", "enable", "disable"]),
+            ("web-research fetch -", ["--format"]),
+        ]
+        cases_json = json.dumps(cases).replace("'", "''")
+        ps_script = f"""
+$ErrorActionPreference = 'Stop'
+. '{completer}'
+$cases = ConvertFrom-Json '{cases_json}'
+foreach ($c in $cases) {{
+  $inp = [string]$c[0]
+  $want = @($c[1])
+  $got = @((TabExpansion2 -inputScript $inp -cursorColumn $inp.Length).CompletionMatches | ForEach-Object {{ $_.CompletionText }})
+  foreach ($w in $want) {{
+    if ($got -notcontains $w) {{
+      throw "Missing '$w' for '$inp' (got: $($got -join ','))"
+    }}
+  }}
+}}
+Write-Host 'OK_PS_COMP'
+"""
+        for ps in shells:
+            with self.subTest(shell=ps):
+                res = subprocess.run([ps, "-NoProfile", "-Command", ps_script], capture_output=True, text=True, timeout=20, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
+                self.assertIn("OK_PS_COMP", res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

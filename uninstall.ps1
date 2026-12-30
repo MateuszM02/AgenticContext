@@ -10,8 +10,9 @@
 #
 # Environment variables:
 #   AGENTIC_CONTEXT_AUTO_UNINSTALL=1   answer yes to every question (remove everything managed)
+[CmdletBinding()]
 param(
-    [string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
+    [Parameter(Position = 0)][string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
     [Alias('Home')][string]$TargetHome = '',
     [switch]$Yes,
     [switch]$KeepSystemDeps,
@@ -21,6 +22,10 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 
+if ($Dir -like '-*') {
+    throw "Unknown option: $Dir (run with -Help for usage)"
+}
+
 if ($Help) {
     Write-Host @'
 Usage: uninstall.ps1 [options]
@@ -29,6 +34,8 @@ Always removes AgenticContext configs, hooks, rules, skills, subagents, completi
 Prompts (Enter = yes) before removing shared CLI tools or tracked winget packages.
 
 Options:
+  -Dir PATH           AgenticContext repository directory
+  -Home PATH          operate on PATH instead of $HOME (non-interactive)
   -Yes                answer yes to every prompt
   -KeepTools          keep shared CLI tools (rtk, trivy, opengrep, mcpls, codebase-memory-mcp, web-research)
   -KeepNodeModules    keep repo node_modules\
@@ -52,12 +59,16 @@ function Confirm-Step([string]$question) {
 }
 
 $EffectiveHome = if ($TargetHome) { $TargetHome } else { $HOME }
-$ManifestPath = Join-Path $EffectiveHome '.local\state\agentic-context\install-manifest.json'
+$ManifestPath = [IO.Path]::Combine($EffectiveHome, '.local', 'state', 'agentic-context', 'install-manifest.json')
 $SystemPkgs = @()
 if (Test-Path $ManifestPath) {
-    $data = Get-Content $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($data.PSObject.Properties['system_packages'] -and $data.system_packages) {
-        $SystemPkgs = @($data.system_packages)
+    try {
+        $data = Get-Content $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($data -and $data.PSObject.Properties['system_packages'] -and $data.system_packages) {
+            $SystemPkgs = @($data.system_packages)
+        }
+    } catch {
+        Write-Warning "Ignoring corrupt install manifest at ${ManifestPath}: $($_.Exception.Message)"
     }
 }
 
@@ -73,11 +84,13 @@ if ($KeepTools) {
     Write-Host 'Kept shared CLI tools.'
 }
 
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+$pyCmd = Get-Command python -ErrorAction SilentlyContinue
+if (-not $pyCmd) { $pyCmd = Get-Command python3 -ErrorAction SilentlyContinue }
+if (-not $pyCmd) {
     Write-Error 'python not found on PATH; cannot run uninstall.py'
     exit 1
 }
-& python @pyArgs
+& $pyCmd.Source @pyArgs
 if ($LASTEXITCODE -ne 0) { throw "uninstall.py failed with exit code $LASTEXITCODE" }
 
 if (-not $TargetHome -and -not $KeepSystemDeps -and $SystemPkgs.Count -gt 0 -and (Get-Command winget -ErrorAction SilentlyContinue)) {

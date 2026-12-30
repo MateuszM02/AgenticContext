@@ -232,6 +232,14 @@ _agentic_context_comp() {
         _files
       fi
       ;;
+    lint-os|impact)
+      if [[ "$cur" == -* ]]; then
+        flags=('--json:emit JSON report' '-h:show help' '--help:show help')
+        _describe -t flags "$cmd flag" flags
+      else
+        _files
+      fi
+      ;;
     sync-prefs)
       if [[ "$prev" == "--global-md" || "$prev" == "--out" ]]; then
         _files; return
@@ -295,7 +303,7 @@ _agentic_memory_complete() {
 
   local sub="${words[$sub_pos]}"
   case "$prev" in
-    --store) _files -/; return ;;
+    --store|--repo) _files -/; return ;;
     --scope)
       if [[ "$sub" == "write" ]]; then
         local -a wscopes=('global:global memories' 'project:project memories')
@@ -314,6 +322,7 @@ _agentic_memory_complete() {
     list) flags=('--scope:filter scope' '--project:project name' '--limit:max entries' '--json:JSON output' '--store:override store') ;;
     recall) flags=('--scope:filter scope' '--project:project name' '--limit:max results' '--json:JSON output' '--store:override store') ;;
     read|stats|sync) flags=('--json:JSON output' '--store:override store') ;;
+    audit) flags=('--repo:repo root for path checks' '--threshold:near-duplicate similarity threshold' '--json:JSON output' '--store:override store') ;;
     write) flags=('--kind:entry kind' '--title:short title' '--body:body text' '--tags:comma tags' '--scope:global or project' '--project:project name' '--pinned:pin entry' '--force:skip duplicate merge' '--store:override store') ;;
     update) flags=('--title:new title' '--body:new body' '--tags:new tags' '--kind:new kind' '--pinned:true or false' '--store:override store') ;;
     feedback) flags=('--helpful:boost strength' '--wrong:penalize strength' '--store:override store') ;;

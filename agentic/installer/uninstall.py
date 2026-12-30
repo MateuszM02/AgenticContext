@@ -396,7 +396,13 @@ def clean_repo_pycache() -> None:
 def run_uninstall(home: Path, custom_home: bool, keep_node_modules: bool, keep_tools: bool, keep_manifest: bool) -> None:
     """Orchestrates full AgenticContext uninstallation while preserving user-owned configs."""
     manifest_path = home / MANIFEST_REL
-    manifest = read_json(manifest_path) if manifest_path.is_file() else {}
+    manifest: dict = {}
+    if manifest_path.is_file():
+        try:
+            manifest = read_json(manifest_path)
+        except (SystemExit, OSError, ValueError):
+            print(f"warning: ignoring corrupt install manifest at {manifest_path}")
+            manifest = {}
     managed_mcp = list(
         dict.fromkeys([
             *mcp_servers_of(read_json(REPO / ".rulesync" / "mcp.jsonc"), REPO / ".rulesync" / "mcp.jsonc").keys(),

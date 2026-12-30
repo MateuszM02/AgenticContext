@@ -15,8 +15,8 @@ Register-ArgumentCompleter -Native -CommandName @(
     $prev = if ($argIdx -ge 1 -and ($argIdx - 1) -lt $tokens.Count) { $tokens[$argIdx - 1] } else { '' }
 
     # Path-valued flags return filesystem completions
-    if ($prev -in @('--home', '--out', '--store', '--html-file', '--global-md')) {
-        $dirOnly = $prev -in @('--home', '--store') -or ($prev -eq '--out' -and $tokens.Count -ge 2 -and $tokens[1] -eq 'build-plugin')
+    if ($prev -in @('--home', '--out', '--store', '--repo', '--html-file', '--global-md')) {
+        $dirOnly = $prev -in @('--home', '--store', '--repo') -or ($prev -eq '--out' -and $tokens.Count -ge 2 -and $tokens[1] -eq 'build-plugin')
         $items = if ($dirOnly) {
             Get-ChildItem -Directory -Path "$wordToComplete*" -ErrorAction SilentlyContinue
         } else {
@@ -40,6 +40,7 @@ Register-ArgumentCompleter -Native -CommandName @(
         'consolidate' = @('--max-entries', '--max-mb', '--json', '--store')
         'stats'       = @('--json', '--store')
         'sync'        = @('--json', '--store')
+        'audit'       = @('--repo', '--threshold', '--json', '--store')
         'forget'      = @('--store')
         'reindex'     = @('--store')
     }
@@ -115,6 +116,8 @@ Register-ArgumentCompleter -Native -CommandName @(
                     }
                 }
                 'scan'         { $candidates = @('--all', '-h', '--help') }
+                'lint-os'      { $candidates = @('--json', '-h', '--help') }
+                'impact'       { $candidates = @('--json', '-h', '--help') }
                 'sync-prefs'   { $candidates = @('--check', '--write', '--global-md', '--out', '-h', '--help') }
                 'build-plugin' { $candidates = @('--out', '--no-mcp', '--validate', '-h', '--help') }
                 'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook', '-y', '--yes', '--defaults', '--reconfigure-env', '--quiet-notes', '-h', '--help') }

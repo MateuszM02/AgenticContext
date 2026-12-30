@@ -12,10 +12,12 @@ _ac_comp_files() {
 }
 
 _agentic_memory_complete() {
+  COMPREPLY=()
   local sub_idx="$1"
-  local cur="${COMP_WORDS[COMP_CWORD]}"
-  local prev="${COMP_WORDS[COMP_CWORD-1]}"
-  local sub="${COMP_WORDS[$sub_idx]}"
+  local cur="${COMP_WORDS[COMP_CWORD]:-}"
+  local prev=""
+  if [ "$COMP_CWORD" -ge 1 ]; then prev="${COMP_WORDS[COMP_CWORD-1]:-}"; fi
+  local sub="${COMP_WORDS[$sub_idx]:-}"
   local cmds="list recall read write update feedback forget stats consolidate sync audit reindex"
 
   if [ "$COMP_CWORD" -eq "$sub_idx" ]; then
@@ -24,7 +26,7 @@ _agentic_memory_complete() {
   fi
 
   case "$prev" in
-    --store) _ac_comp_files d "$cur"; return 0 ;;
+    --store|--repo) _ac_comp_files d "$cur"; return 0 ;;
     --scope)
       if [ "$sub" = "write" ]; then _ac_comp_words "global project" "$cur"; else _ac_comp_words "all global project" "$cur"; fi
       return 0
@@ -38,6 +40,7 @@ _agentic_memory_complete() {
   case "$sub" in
     list|recall) _ac_comp_words "--scope --project --limit --json --store" "$cur" ;;
     read|stats|sync) _ac_comp_words "--json --store" "$cur" ;;
+    audit) _ac_comp_words "--repo --threshold --json --store" "$cur" ;;
     write) _ac_comp_words "--kind --title --body --tags --scope --project --pinned --force --store" "$cur" ;;
     update) _ac_comp_words "--title --body --tags --kind --pinned --store" "$cur" ;;
     feedback) _ac_comp_words "--helpful --wrong --store" "$cur" ;;
@@ -47,10 +50,12 @@ _agentic_memory_complete() {
 }
 
 _agentic_context_complete() {
+  COMPREPLY=()
   local cur prev cmd
-  cur="${COMP_WORDS[COMP_CWORD]}"
-  prev="${COMP_WORDS[COMP_CWORD-1]}"
-  cmd="${COMP_WORDS[1]}"
+  cur="${COMP_WORDS[COMP_CWORD]:-}"
+  prev=""
+  if [ "$COMP_CWORD" -ge 1 ]; then prev="${COMP_WORDS[COMP_CWORD-1]:-}"; fi
+  cmd="${COMP_WORDS[1]:-}"
   local cmds="help version update status doctor budget usage harden-repo tools env memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
@@ -101,6 +106,9 @@ _agentic_context_complete() {
     memory) _agentic_memory_complete 2 ;;
     scan)
       if [[ "$cur" == -* ]]; then _ac_comp_words "--all -h --help" "$cur"; else _ac_comp_files f "$cur"; fi
+      ;;
+    lint-os|impact)
+      if [[ "$cur" == -* ]]; then _ac_comp_words "--json -h --help" "$cur"; else _ac_comp_files f "$cur"; fi
       ;;
     sync-prefs)
       if [ "$prev" = "--global-md" ] || [ "$prev" = "--out" ]; then _ac_comp_files f "$cur"; else _ac_comp_words "--check --write --global-md --out -h --help" "$cur"; fi
