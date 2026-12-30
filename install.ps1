@@ -2,7 +2,7 @@
 # Rerun any time; it pulls the repo and reapplies everything. The one-line command for a new PC is in README.md.
 [CmdletBinding()]
 param(
-    [Parameter(Position = 0)][string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
+    [Parameter(Position = 0)][string]$Dir = '',
     [switch]$AntigravityPlugin,
     [switch]$WithGitHook,
     [Alias('Defaults')][switch]$Yes,
@@ -14,6 +14,9 @@ $ErrorActionPreference = 'Stop'
 
 if ($Dir -like '-*') {
     throw "Unknown option: $Dir (run with -Help for usage)"
+}
+if (-not $Dir) {
+    $Dir = if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }
 }
 
 if ($Help) {

@@ -175,23 +175,35 @@ class TestPowerShellWrappersAndCompletions(unittest.TestCase):
         if not shells:
             self.skipTest("no PowerShell executable available")
         completer = str(REPO / "completions" / "agentic-context-completer.ps1").replace("'", "''")
-        cases = [
+        cases_common = [
             ("agentic-context ", ["doctor", "env", "lint-os", "impact"]),
-            ("agentic-context scan -", ["--all"]),
+            ("agentic-context scan --a", ["--all"]),
             ("agentic-context env ", ["list", "edit", "set", "reset"]),
-            ("agentic-context env set -", ["--browse", "--default"]),
-            ("agentic-context lint-os -", ["--json"]),
-            ("agentic-context impact -", ["--json"]),
-            ("agentic-context memory audit -", ["--repo", "--threshold", "--json", "--store"]),
-            ("agentic-context update -", ["--defaults"]),
-            ("agentic-context install -", ["--reconfigure-env"]),
-            ("agentic-context harden-repo -", ["--dry-run"]),
-            ("agentic-context usage -", ["--refresh"]),
+            ("agentic-context env set --b", ["--browse"]),
+            ("agentic-context env set --d", ["--default"]),
+            ("agentic-context lint-os --j", ["--json"]),
+            ("agentic-context impact --j", ["--json"]),
+            ("agentic-context memory audit --r", ["--repo"]),
+            ("agentic-context memory audit --t", ["--threshold"]),
+            ("agentic-context memory audit --j", ["--json"]),
+            ("agentic-context memory audit --s", ["--store"]),
+            ("agentic-context update --d", ["--defaults"]),
+            ("agentic-context install --r", ["--reconfigure-env"]),
+            ("agentic-context harden-repo --d", ["--dry-run"]),
+            ("agentic-context usage --r", ["--refresh"]),
             ("agentic-context tools ", ["list", "enable", "disable"]),
-            ("web-research fetch -", ["--format"]),
+            ("web-research fetch --f", ["--format"]),
         ]
-        cases_json = json.dumps(cases).replace("'", "''")
-        ps_script = f"""
+        # PowerShell 7+ also triggers native completers on bare single '-'
+        cases_pwsh7_extra = [
+            ("agentic-context scan -", ["--all"]),
+            ("agentic-context lint-os -", ["--json"]),
+            ("agentic-context memory audit -", ["--repo", "--threshold", "--json", "--store"]),
+        ]
+        for ps in shells:
+            cases = cases_common + (cases_pwsh7_extra if Path(ps).stem.lower() == "pwsh" else [])
+            cases_json = json.dumps(cases).replace("'", "''")
+            ps_script = f"""
 $ErrorActionPreference = 'Stop'
 . '{completer}'
 $cases = ConvertFrom-Json '{cases_json}'
@@ -207,7 +219,6 @@ foreach ($c in $cases) {{
 }}
 Write-Host 'OK_PS_COMP'
 """
-        for ps in shells:
             with self.subTest(shell=ps):
                 res = subprocess.run([ps, "-NoProfile", "-Command", ps_script], capture_output=True, text=True, timeout=20, check=False)
                 self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)

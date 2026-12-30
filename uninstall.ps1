@@ -12,7 +12,7 @@
 #   AGENTIC_CONTEXT_AUTO_UNINSTALL=1   answer yes to every question (remove everything managed)
 [CmdletBinding()]
 param(
-    [Parameter(Position = 0)][string]$Dir = $(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }),
+    [Parameter(Position = 0)][string]$Dir = '',
     [Alias('Home')][string]$TargetHome = '',
     [switch]$Yes,
     [switch]$KeepSystemDeps,
@@ -24,6 +24,9 @@ $ErrorActionPreference = 'Continue'
 
 if ($Dir -like '-*') {
     throw "Unknown option: $Dir (run with -Help for usage)"
+}
+if (-not $Dir) {
+    $Dir = if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }
 }
 
 if ($Help) {
