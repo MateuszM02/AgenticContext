@@ -34,6 +34,7 @@
 - Replace `ModuleType` attribute monkey-patching with an explicit `reload_config()` method.
 - Decompose high-complexity dispatchers and check runners (`dispatch_request`, `run_doctor`, `run_update`) into cohesive helpers.
 - Fix `audit_layout.py` warnings: add concise `AGENTS.md` (with verify command & pitfalls) and ignore `.env` / `.env.*` in `.gitignore`.
+- **Diff-simplification pass (`/dev-simplify`) before Phase 3**: review `git diff` and strip speculative abstractions, dead code, unnecessary wrappers/indirection, duplicated helpers, noisy comments, and leftover debug residue (`print`, stray temp files).
 
 ## Time-Budget Guard Table
 
@@ -61,6 +62,7 @@ When a repo contains LLM prompts, scrapers, pipelines, or hot paths, create `<sc
 - Never modify user data directories, generated output folders, external synced folders, or vendored nested git clones.
 - Keep `dependencies = []` (or permissively licensed, maintained deps only when strictly requested).
 - Do not push commits unless the user explicitly asks.
+- **Security-relevant audit trigger (Phase 3 / `adversarial-verifier`)**: explicitly flag and audit any diff that runs shell/subprocess commands, handles untrusted input, modifies a guard/gate, touches secrets, crosses a trust boundary, or alters plugin/skill lookup — or record a concrete reason why audit was skipped.
 
 ## Live-Run Savings Estimation Checklist (When Live Calls Are Omitted)
 - Read the user's real config read-only (board/source count, batch/limit settings, active cache size).
