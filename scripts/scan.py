@@ -21,10 +21,10 @@ def _safe_home():
 
 
 _HOME = _safe_home()
-NEW_RULES = (_HOME / ".cache" / "agentic-context" / "opengrep-rules") if _HOME else Path(".cache/agentic-context/opengrep-rules")
-LEGACY_RULES = (_HOME / ".cache" / "claude-global" / "opengrep-rules") if _HOME else Path(".cache/claude-global/opengrep-rules")
+NEW_RULES = (_HOME / ".cache" / "agentic-context" / "opengrep-rules") if _HOME else None
+LEGACY_RULES = (_HOME / ".cache" / "claude-global" / "opengrep-rules") if _HOME else None
 RULES = Path(os.environ["OPENGREP_RULES_DIR"]) if os.environ.get("OPENGREP_RULES_DIR") else (
-    NEW_RULES if NEW_RULES.is_dir() or not LEGACY_RULES.is_dir() else LEGACY_RULES
+    NEW_RULES if (NEW_RULES and (NEW_RULES.is_dir() or not (LEGACY_RULES and LEGACY_RULES.is_dir()))) else LEGACY_RULES
 )
 
 
@@ -73,7 +73,7 @@ def main():
     if missing:
         print(f"missing scanner(s): {', '.join(missing)}; run install.py or install them", file=sys.stderr)
         sys.exit(2)
-    if not RULES.is_dir():
+    if not RULES or not RULES.is_dir():
         print(f"no Opengrep rules in {RULES}; run install.py", file=sys.stderr)
         sys.exit(2)
     configs = [f"--config={d}" for d in sorted(RULES.iterdir()) if d.is_dir()]

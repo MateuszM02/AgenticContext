@@ -144,14 +144,14 @@ def test_commit_guard() -> None:
         if name == "bash":
             return r"C:\Windows\System32\bash.exe"
         if name == "git":
-            return r"C:\Program Files\Git\cmd\git.exe"
+            return r"D:\Tools\Git\cmd\git.exe"
         return None
 
     with _mock.patch.object(_cg.os, "name", "nt"), \
          _mock.patch.object(_cg, "Path", _FakeWinPath), \
          _mock.patch.object(_cg.shutil, "which", side_effect=_fake_which):
         found = _cg._find_bash()
-        assert found and "system32" not in found.lower() and found.replace("\\", "/").endswith("Git/bin/bash.exe"), found
+        assert found and "system32" not in found.lower() and found.replace("\\", "/").lower() == "d:/tools/git/bin/bash.exe", found
 
 
 def test_agy_guard() -> None:

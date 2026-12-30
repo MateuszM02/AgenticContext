@@ -267,7 +267,7 @@ def check_i13_global_git_precommit():
                               capture_output=True, text=True, check=True).stdout.strip() == "/custom/hooks"
 
 
-# ---- I15: chat/preferences.md sync & no CI workflow ----
+# ---- I15: chat/preferences.md sync & CI workflow ----
 
 def check_i15_chat_preferences_sync():
     assert (REPO / ".github" / "workflows" / "ci.yml").is_file(), "missing CI workflow .github/workflows/ci.yml"

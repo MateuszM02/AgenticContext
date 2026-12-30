@@ -316,10 +316,18 @@ def check_clean_install_parity():
             assert res.returncode == 0, f"agy hook cmd failed: {res.stderr}"
             assert json.loads(res.stdout).get("decision") == exp, f"{payload_cmd}: {res.stdout}"
 
-        # Execute installed Claude PreToolUse command via cmd.exe (Windows) or sh -c (POSIX)
+        # Execute installed Claude PreToolUse command via Git Bash (Windows) or sh -c (POSIX);
+        # Claude hooks in hooks.jsonc remain POSIX shell syntax across OSes.
         cl_cmd = cs["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         ev_cl = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}, "cwd": str(home)})
-        res_cl = subprocess.run(cl_cmd if os.name == "nt" else ["sh", "-c", cl_cmd], shell=(os.name == "nt"), input=ev_cl,
+        cl_shell = "sh"
+        if os.name == "nt":
+            bash_cand = shutil.which("bash")
+            if not bash_cand or bash_cand.replace("\\", "/").lower().endswith("system32/bash.exe"):
+                git_bash = Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "Git" / "bin" / "bash.exe"
+                bash_cand = str(git_bash) if git_bash.is_file() else "bash"
+            cl_shell = bash_cand
+        res_cl = subprocess.run([cl_shell, "-c", cl_cmd], input=ev_cl,
                                 env=dict(os.environ, CLAUDE_GLOBAL_DIR=str(REPO)), capture_output=True, text=True)
         assert res_cl.returncode == 0, f"claude hook cmd failed: {res_cl.stderr}"
         assert json.loads(res_cl.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
