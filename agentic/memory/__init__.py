@@ -1,6 +1,7 @@
 """Shared AppForge/hippo Markdown memory store package."""
 from __future__ import annotations
 
+from agentic.memory.audit import audit_store, format_audit
 from agentic.memory.paths import (
     backup321_config_dir,
     ensure_project,
@@ -57,6 +58,7 @@ __all__ = [
     "DEFAULT_MAX_MB",
     "KINDS",
     "archive_entry",
+    "audit_store",
     "backup321_config_dir",
     "bm25_rank",
     "calculate_strength",
@@ -70,6 +72,7 @@ __all__ = [
     "feedback_entry",
     "flush_recall_hits",
     "forget_entry",
+    "format_audit",
     "format_recall_block",
     "invalidate_db",
     "iter_roots",

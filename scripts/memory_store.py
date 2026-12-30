@@ -15,12 +15,14 @@ from agentic.memory import (  # noqa: E402
     DEFAULT_MAX_ENTRIES,
     DEFAULT_MAX_MB,
     KINDS,
+    audit_store,
     bm25_rank,
     calculate_strength,
     compute_stats,
     consolidate_store,
     feedback_entry,
     forget_entry,
+    format_audit,
     load_entries,
     locate_id,
     public_item,
@@ -249,10 +251,20 @@ def main() -> None:
     p = sub.add_parser("sync", parents=[common])
     p.add_argument("--json", action="store_true")
 
+    p = sub.add_parser("audit", parents=[common])
+    p.add_argument("--repo", type=Path, help="repo root to check cited file paths against")
+    p.add_argument("--threshold", type=float, default=0.65, help="near-duplicate overlap threshold")
+    p.add_argument("--json", action="store_true")
+
     sub.add_parser("reindex", parents=[common])
 
     args = ap.parse_args()
     store = resolve_store(args.store)
+
+    def _cmd_audit(s: Path, a) -> None:
+        rep = audit_store(s, repo_root=a.repo, dup_threshold=a.threshold)
+        print(json.dumps(rep, indent=2) if a.json else format_audit(rep))
+
     handlers = {
         "list": cmd_list,
         "recall": cmd_recall,
@@ -264,6 +276,7 @@ def main() -> None:
         "stats": cmd_stats,
         "consolidate": cmd_consolidate,
         "sync": cmd_sync,
+        "audit": _cmd_audit,
         "reindex": lambda s, _: write_index(s),
     }
     handlers[args.cmd](store, args)
