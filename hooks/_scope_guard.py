@@ -100,12 +100,13 @@ def _strip_dot_slash(path_s: str) -> str:
     return norm_s
 
 
-def _match_scope_glob(rel: str, pat: str) -> bool:
+def _match_scope_glob(rel: str, pat: str, *, is_win: bool | None = None) -> bool:
     rel_raw, pat_raw = rel.replace("\\", "/"), pat.replace("\\", "/")
     if pat_raw in (".", "./"):
         pat_raw = "**"
     rel_n, pat_n = _strip_dot_slash(rel_raw), _strip_dot_slash(pat_raw)
-    if os.name == "nt":
+    win = (os.name == "nt") if is_win is None else is_win
+    if win:
         rel_n, pat_n = rel_n.lower(), pat_n.lower()
     if not pat_n:
         return False

@@ -63,7 +63,7 @@ def detect_verify_hint(cwd: str) -> str:
                 m = re.search(r"`([^`]+)`", ln)
                 if m and len(m.group(1)) <= 120:
                     cand = m.group(1).strip()
-                    if any(tok in cand for tok in ("pytest", "test", "npm ", "python", "cargo ", "go ", "pwsh")):
+                    if re.search(r"\b(?:pytest|test|npm|python|python3|cargo|go|pwsh)\b", cand):
                         return cand
         except OSError:
             pass
@@ -99,7 +99,9 @@ def main() -> None:
         d = json.loads(raw) if raw else {}
     except Exception:
         d = {}
-    cwd = d.get("cwd") or d.get("workspacePath") or os.getcwd()
+    ws_paths = d.get("workspacePaths")
+    first_ws = ws_paths[0] if isinstance(ws_paths, list) and ws_paths and isinstance(ws_paths[0], str) else ""
+    cwd = d.get("cwd") or d.get("workspacePath") or first_ws or os.getcwd()
 
     lines = [
         "PreCompact checkpoint: preserve active plan/state path, exact verify command & last result, key decisions, constraints, and uncommitted files.",

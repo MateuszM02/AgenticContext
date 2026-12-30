@@ -46,7 +46,7 @@ function Test-Tool([string]$Cmd, [scriptblock]$Ok) {
     try { return [bool](& $Ok) } catch { return $false }
 }
 
-$ManifestPath = Join-Path $HOME '.local\state\agentic-context\install-manifest.json'
+$ManifestPath = [IO.Path]::Combine($HOME, '.local', 'state', 'agentic-context', 'install-manifest.json')
 
 function Invoke-NativeQuiet([scriptblock]$Body) {
     $prev = $ErrorActionPreference

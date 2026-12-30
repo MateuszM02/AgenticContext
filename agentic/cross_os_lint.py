@@ -70,12 +70,33 @@ def _is_win_only_guard(test: ast.AST) -> bool:
     return False
 
 
+def _is_which_zsh_call(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and _is_attr(node.func, "shutil", "which")
+        and bool(node.args)
+        and _is_str_const(node.args[0], "zsh")
+    )
+
+
 def _has_which_zsh_guard(test: ast.AST) -> bool:
-    for sub in ast.walk(test):
-        if isinstance(sub, ast.Call) and _is_attr(sub.func, "shutil", "which") and sub.args:
-            if _is_str_const(sub.args[0], "zsh"):
-                return True
+    if _is_which_zsh_call(test):
+        return True
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return any(_has_which_zsh_guard(v) for v in test.values)
     return False
+
+
+def _has_negated_which_zsh_guard(test: ast.AST) -> bool:
+    return isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not) and _is_which_zsh_call(test.operand)
+
+
+def _is_zero_int_const(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and type(node.value) is int and node.value == 0
+
+
+def _is_os_obj(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Name) and node.id == "os") or (isinstance(node, ast.Attribute) and node.attr == "os")
 
 
 def _check_call(
@@ -113,6 +134,27 @@ def _check_call(
         arg = node.args[0]
         if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute) and arg.func.attr == "relative_to":
             return _issue(rel_path, lineno, "COS004", "str(x.relative_to(...)) emits backslashes on Windows; use .as_posix()")
+    # COS006: patching os.name mutates global os module and breaks pathlib.Path
+    is_patch_call = (isinstance(fn, ast.Name) and fn.id == "patch") or (
+        isinstance(fn, ast.Attribute) and fn.attr == "patch"
+    )
+    if is_patch_call and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+        tgt = node.args[0].value
+        if tgt == "os.name" or tgt.endswith(".os.name"):
+            return _issue(rel_path, lineno, "COS006", "patching os.name mutates global os and breaks pathlib.Path; pass is_win= explicitly")
+    is_patch_obj = (
+        isinstance(fn, ast.Attribute)
+        and fn.attr == "object"
+        and ((isinstance(fn.value, ast.Name) and fn.value.id == "patch") or (isinstance(fn.value, ast.Attribute) and fn.value.attr == "patch"))
+    )
+    if is_patch_obj and len(node.args) >= 2 and _is_os_obj(node.args[0]) and _is_str_const(node.args[1], "name"):
+        return _issue(rel_path, lineno, "COS006", "patch.object(os, 'name', ...) mutates global os and breaks pathlib.Path; pass is_win= explicitly")
+    # COS007: chmod(0o000) / os.chmod(..., 0o000) is a no-op on Windows
+    if isinstance(fn, ast.Attribute) and fn.attr == "chmod":
+        if _is_attr(fn, "os", "chmod") and len(node.args) >= 2 and _is_zero_int_const(node.args[1]):
+            return _issue(rel_path, lineno, "COS007", "os.chmod(..., 0o000) is a no-op on Windows; mock OSError/PermissionError instead")
+        if not _is_attr(fn, "os", "chmod") and len(node.args) == 1 and _is_zero_int_const(node.args[0]):
+            return _issue(rel_path, lineno, "COS007", ".chmod(0o000) is a no-op on Windows; mock OSError/PermissionError instead")
     return None
 
 
@@ -153,10 +195,11 @@ def _walk_calls(
         body_guarded = posix_guarded or _is_posix_only_guard(node.test)
         else_guarded = posix_guarded or _is_win_only_guard(node.test)
         body_zsh = zsh_guarded or _has_which_zsh_guard(node.test)
+        else_zsh = zsh_guarded or _has_negated_which_zsh_guard(node.test)
         for stmt in node.body:
             _walk_calls(stmt, rel_path, lines, out, posix_guarded=body_guarded, zsh_guarded=body_zsh)
         for stmt in node.orelse:
-            _walk_calls(stmt, rel_path, lines, out, posix_guarded=else_guarded, zsh_guarded=zsh_guarded)
+            _walk_calls(stmt, rel_path, lines, out, posix_guarded=else_guarded, zsh_guarded=else_zsh)
         return
     for child in ast.iter_child_nodes(node):
         _walk_calls(child, rel_path, lines, out, posix_guarded=posix_guarded, zsh_guarded=zsh_guarded)

@@ -118,3 +118,10 @@ finally:
     except subprocess.TimeoutExpired:
         proc.kill()
 ```
+
+## 7. Cross-OS Test Traps
+- **Never patch `os.name`**: mutating `os.name` globally breaks `pathlib.Path` instantiation (`NotImplementedError`); pass `is_win=` explicitly or use `FakeWinPath`.
+- **Never use `chmod(0o000)` to simulate unreadable files**: it is a no-op on Windows; mock `OSError`/`PermissionError` instead.
+- **Bare git fixtures need `symbolic-ref HEAD refs/heads/main`**: otherwise `git clone` / `git push` rejects with non-fast-forward mismatches across runner defaults (`master` vs `main`).
+- **`py_compile.compile(..., cfile=os.devnull)` fails on Python 3.9**: raises `FileExistsError`; compile into a `TemporaryDirectory()`.
+- **Isolate `HOME`, `USERPROFILE`, and `XDG_STATE_HOME`**: prevent temp-home tests from reading or polluting real user configs or state files.

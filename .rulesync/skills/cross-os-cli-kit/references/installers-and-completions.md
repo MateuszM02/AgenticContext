@@ -101,6 +101,9 @@ Register-ArgumentCompleter -Native -CommandName myapp -ScriptBlock {
   ```
 - **Native command errors**: PowerShell does not stop on nonzero exit codes from `.exe` calls even with `$ErrorActionPreference = 'Stop'`; check `if ($LASTEXITCODE -ne 0) { throw "step failed ($LASTEXITCODE)" }`.
 - **Safe archive extraction (ZipSlip)**: check `$full = [System.IO.Path]::GetFullPath((Join-Path $dest $entry.FullName))` starts with `$destRoot + [System.IO.Path]::DirectorySeparatorChar`.
+- **`$PSScriptRoot` in `param()` with `[CmdletBinding()]`**: PS 5.1 leaves `$PSScriptRoot` empty inside `param()`; default `[string]$Dir = ''` and resolve `$PSScriptRoot` after the `param()` block.
+- **`pwsh -File` switch prefix matching**: passing `--yes` to `pwsh -File script.ps1` binds to `[switch]$Yes`; test unknown-flag rejection with `-BogusFlag`/`--bogus-flag` and isolate `HOME`/`USERPROFILE` to a temp dir.
+- **PS 5.1 `TabExpansion2` on bare `-`**: Windows PS 5.1 returns empty completion results for bare `-` and `--`; assert multi-char prefixes (`--a`, `--j`) on both PS 5.1 and PS 7, keeping bare-`-` checks on PS 7+.
 
 ## 6. README One-Command Install Checklist
 - Start `README.md` with working macOS/Linux and Windows one-liners matching the real file names, branch, and flags.

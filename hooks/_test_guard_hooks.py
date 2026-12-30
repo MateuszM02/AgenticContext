@@ -167,10 +167,9 @@ def test_commit_guard() -> None:
             return r"D:\Tools\Git\cmd\git.exe"
         return None
 
-    with _mock.patch.object(_cg.os, "name", "nt"), \
-         _mock.patch.object(_cg, "Path", _FakeWinPath), \
+    with _mock.patch.object(_cg, "Path", _FakeWinPath), \
          _mock.patch.object(_cg.shutil, "which", side_effect=_fake_which):
-        found = _cg._find_bash()
+        found = _cg._find_bash(is_win=True)
         assert found and "system32" not in found.lower() and found.replace("\\", "/").lower() == "d:/tools/git/bin/bash.exe", found
 
 

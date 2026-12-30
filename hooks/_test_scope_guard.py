@@ -6,7 +6,6 @@ import os
 import sys
 import tempfile
 import time
-import unittest.mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -94,9 +93,8 @@ def test_scope_lock() -> None:
         assert _dg._match_scope_glob(".env.sample", "**/.env*") is True
         assert _dg._match_scope_glob("sub/.env.sample", "**/.env*") is True
         assert _dg._match_scope_glob("notes.txt", "**/.env*") is False
-        with unittest.mock.patch.object(_dg.os, "name", "nt"):
-            assert _dg._match_scope_glob("docs/guide.md", "Docs/") is True
-            assert _dg._match_scope_glob("docs2/guide.md", "Docs/") is False
+        assert _dg._match_scope_glob("docs/guide.md", "Docs/", is_win=True) is True
+        assert _dg._match_scope_glob("docs2/guide.md", "Docs/", is_win=True) is False
         t0 = time.monotonic()
         assert _dg._match_scope_glob("a/" * 25 + "b", "**/" * 15 + "c") is False
         assert (time.monotonic() - t0) < 0.2, "scope glob backtracking regression"

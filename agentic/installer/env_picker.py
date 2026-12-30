@@ -44,8 +44,9 @@ MANAGED_ENV_SPECS: tuple[dict[str, str], ...] = (
     },
 )
 ENV_SPEC_BY_KEY: dict[str, dict[str, str]] = {s["key"]: s for s in MANAGED_ENV_SPECS}
-_EXPORT_RE = re.compile(r'^\s*(?:export\s+)?([A-Z0-9_]+)=(?:"([^"]*)"|\'([^\']*)\'|(\S+))\s*$')
+_EXPORT_RE = re.compile(r'^\s*(?:export\s+)?([A-Z0-9_]+)=(?:"((?:\\.|[^"\\])*)"|\'([^\']*)\'|(\S+))\s*$')
 _BLOCK_RE = re.compile(rf"{re.escape(BLOCK_START)}\n(.*?)\n{re.escape(BLOCK_END)}", re.DOTALL)
+_SH_DQ_UNESCAPE_RE = re.compile(r'\\([\\"$`])')
 
 
 def _norm_path_str(raw: str) -> str:
@@ -111,7 +112,12 @@ def _read_profile_env(home: Path) -> dict[str, str]:
             if not m_exp:
                 continue
             k = m_exp.group(1)
-            val = m_exp.group(2) or m_exp.group(3) or m_exp.group(4) or ""
+            if m_exp.group(2) is not None:
+                val = _SH_DQ_UNESCAPE_RE.sub(r"\1", m_exp.group(2))
+            elif m_exp.group(3) is not None:
+                val = m_exp.group(3)
+            else:
+                val = m_exp.group(4) or ""
             if k in ENV_KEYS and val.strip() and k not in found:
                 found[k] = val.strip()
     return found

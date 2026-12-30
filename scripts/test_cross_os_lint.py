@@ -63,6 +63,50 @@ class TestCrossOsLint(unittest.TestCase):
         )
         self.assertEqual([i["rule"] for i in lint_python_source(bad_zsh_guard, "bad.py")], ["COS002"])
 
+    def test_zsh_negation_or_and_cos006_cos007(self) -> None:
+        neg_zsh = (
+            "import shutil, subprocess\n"
+            "if not shutil.which('zsh'):\n"
+            "    subprocess.run(['zsh', '-n', 'x.zsh'], check=False)\n"
+            "else:\n"
+            "    subprocess.run(['zsh', '-n', 'ok.zsh'], check=False)\n"
+        )
+        hits = lint_python_source(neg_zsh, "neg.py")
+        self.assertEqual([(h["line"], h["rule"]) for h in hits], [(3, "COS002")])
+
+        or_zsh = (
+            "import shutil, subprocess\n"
+            "if True or shutil.which('zsh'):\n"
+            "    subprocess.run(['zsh', '-n', 'x.zsh'], check=False)\n"
+        )
+        self.assertEqual([h["rule"] for h in lint_python_source(or_zsh, "or.py")], ["COS002"])
+
+        and_zsh = (
+            "import shutil, subprocess\n"
+            "if True and shutil.which('zsh'):\n"
+            "    subprocess.run(['zsh', '-n', 'ok.zsh'], check=False)\n"
+        )
+        self.assertEqual(lint_python_source(and_zsh, "and.py"), [])
+
+        cos67 = (
+            "import os\n"
+            "from unittest import mock\n"
+            "from unittest.mock import patch\n"
+            "def f(p):\n"
+            "    patch('mod.os.name', 'nt')\n"
+            "    mock.patch.object(os, 'name', 'nt')\n"
+            "    patch.object(mod.os, 'name', 'nt')  # cross-os-ok\n"
+            "    p.chmod(0o000)\n"
+            "    os.chmod(p, 0)\n"
+            "    p.chmod(0o000)  # cross-os-ok\n"
+            "    p.chmod(0o755)\n"
+        )
+        hits67 = lint_python_source(cos67, "test_bad.py")
+        self.assertEqual(
+            [(h["line"], h["rule"]) for h in hits67],
+            [(5, "COS006"), (6, "COS006"), (8, "COS007"), (9, "COS007")],
+        )
+
     def test_cos005_gitattributes_and_cli_json(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

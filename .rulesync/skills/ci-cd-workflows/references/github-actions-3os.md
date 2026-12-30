@@ -8,6 +8,8 @@
 - **Ubuntu runners omit `zsh`**: guard `zsh -n` calls with `shutil.which("zsh")`.
 - **Python on Windows**: `actions/setup-python@v5` provides `python` (not always `python3`); use `python -I` in cross-OS matrix steps.
 - **Avoid raw `${{ ... }}` interpolation in `run:`**: pass event fields via `env:` to avoid shell-injection hazards.
+- **Action Node runtime deprecations (`node20` -> `node24`)**: check live release tags via `gh api repos/actions/<name>/releases/latest --jq .tag_name` before upgrading pinned majors in workflow files.
+- **Selective CI bucket parity**: keep every `scripts/test_*.py` and `hooks/test_*.py` mapped in `BUCKET_RULES` (never silently falling back to `full=True`), and keep every bucket invoking `install.py`/`rulesync` listed in `NODE_BUCKETS`.
 
 ## Inspection Commands
 - Trigger manual full run: `gh workflow run ci.yml --ref main -f full=true`

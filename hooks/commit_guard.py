@@ -251,9 +251,10 @@ def _lint_ps1_script(rel: str, raw: bytes, pwsh_bin: str) -> str | None:
     return None
 
 
-def _find_bash() -> str | None:
+def _find_bash(*, is_win: bool | None = None) -> str | None:
     bash_bin = shutil.which("bash")
-    if os.name != "nt":
+    win = (os.name == "nt") if is_win is None else is_win
+    if not win:
         return bash_bin
     if bash_bin and not bash_bin.replace("\\", "/").lower().endswith(("system32/bash.exe", "sysnative/bash.exe")):
         return bash_bin
@@ -311,11 +312,42 @@ def _stage_temp_files(repo: Path, tmp_root: Path, rels: list[str], staged: set[s
     return copied
 
 
+def _check_workflow_injection(repo: Path, wf_targets: list[str], staged: set[str], prefer_wt: set[str]) -> str | None:
+    event_interp_re = re.compile(r"\$\{\{\s*github\.event\.")
+    for rel in wf_targets:
+        raw = _read_staged_or_wt(repo, rel, staged, prefer_wt)
+        if raw is None:
+            continue
+        in_run_block = False
+        run_indent = 0
+        for lineno, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
+            stripped = line.lstrip()
+            indent = len(line) - len(stripped)
+            if in_run_block and stripped and indent <= run_indent:
+                in_run_block = False
+            m_run = re.match(r"^(?:-\s+)?run:\s*(.*)$", stripped)
+            if m_run:
+                rest = m_run.group(1)
+                if "# workflow-lint-ok" not in line and event_interp_re.search(rest):
+                    return f"{rel}:{lineno}: raw github.event interpolation in run: (pass via env: or add # workflow-lint-ok)"
+                if rest.strip() in ("|", "|-", "|+", ">", ">-", ">+"):
+                    in_run_block = True
+                    run_indent = indent
+                continue
+            if in_run_block and "# workflow-lint-ok" not in line and event_interp_re.search(line):
+                return f"{rel}:{lineno}: raw github.event interpolation in run: block (pass via env: or add # workflow-lint-ok)"
+    return None
+
+
 def _check_extra_lint(repo: Path, staged: set[str], prefer_wt: set[str] = frozenset()) -> str | None:
     if os.environ.get("AGENTIC_SKIP_EXTRA_LINT") == "1" or os.environ.get("AGENTIC_SKIP_SHELL_LINT") == "1":
         return None
     py_targets = sorted(f for f in staged if Path(f).suffix.lower() == ".py")
     wf_targets = sorted(f for f in staged if f.startswith(".github/workflows/") and Path(f).suffix.lower() in (".yml", ".yaml"))
+    if wf_targets:
+        inj_err = _check_workflow_injection(repo, wf_targets, staged, prefer_wt)
+        if inj_err:
+            return inj_err
     ruff_bin = shutil.which("ruff") if py_targets else None
     actionlint_bin = shutil.which("actionlint") if wf_targets else None
     if not ruff_bin and not actionlint_bin:
@@ -395,11 +427,7 @@ def _check_staged_privacy(root: Path, staged: set[str], prefer_wt: set[str]) -> 
 def _check_cross_os_staged(root: Path, staged: set[str], prefer_wt: set[str]) -> str | None:
     if os.environ.get("AGENTIC_SKIP_CROSS_OS_LINT") == "1":
         return None
-    py_targets = [
-        f for f in sorted(staged)
-        if f.endswith(".py")
-        and not Path(f).name.startswith(("test_", "_test_", "verify_"))
-    ]
+    py_targets = [f for f in sorted(staged) if f.endswith(".py")]
     if not py_targets:
         return None
     repo_root = str(HOOKS_DIR.parent)
@@ -411,10 +439,13 @@ def _check_cross_os_staged(root: Path, staged: set[str], prefer_wt: set[str]) ->
         return None
     hits: list[str] = []
     for rel in py_targets:
+        is_test = Path(rel).name.startswith(("test_", "_test_", "verify_"))
         raw = _read_staged_or_wt(root, rel, staged, prefer_wt)
         if raw is None:
             continue
         for item in lint_python_source(raw.decode("utf-8", errors="replace"), rel):
+            if is_test and item["rule"] not in ("COS006", "COS007"):
+                continue
             hits.append(f"{item['file']}:{item['line']} [{item['rule']}] {item['message']}")
     return "; ".join(hits[:3]) if hits else None
 
@@ -427,7 +458,10 @@ def _check_skill_and_py39_hygiene(repo: Path, staged: set[str], prefer_wt: set[s
         return f"staged bytecode inside skills dir: {bad_pyc[0]} (remove __pycache__ before committing)."
     for rel in sorted(staged):
         low = rel.lower()
-        is_py39 = (low.startswith("scripts/") or ("/.rulesync/skills/" in f"/{low}" and "/scripts/" in low)) and low.endswith(".py")
+        is_py39 = (
+            low.startswith(("scripts/", "agentic/", "hooks/"))
+            or ("/.rulesync/skills/" in f"/{low}" and "/scripts/" in low)
+        ) and low.endswith(".py")
         is_fm = low.endswith("/skill.md") or low == "skill.md" or (low.startswith(".rulesync/subagents/") and low.endswith(".md"))
         if not (is_py39 or is_fm):
             continue
@@ -473,6 +507,60 @@ def _run_commit_checks(root: Path, staged: set[str], prefer_wt: set[str]) -> tup
 _IS_AGY = False
 
 
+def _split_shell_segments(cmd: str) -> list[str]:
+    """Splits a shell command on unquoted &&, ||, ;, |, and newlines."""
+    parts: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote:
+            buf.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                i += 1
+                buf.append(cmd[i])
+            elif ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(ch)
+            i += 1
+            buf.append(cmd[i])
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in (";", "\n"):
+            seg = "".join(buf)
+            if seg.strip():
+                parts.append(seg)
+            buf = []
+            i += 1
+            continue
+        if ch in ("&", "|"):
+            seg = "".join(buf)
+            if seg.strip():
+                parts.append(seg)
+            buf = []
+            if i + 1 < n and cmd[i + 1] == ch:
+                i += 2
+            else:
+                i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    seg = "".join(buf)
+    if seg.strip():
+        parts.append(seg)
+    return parts
+
+
 def check_payload(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
     """Checks a normalized PreToolUse tool payload; returns ('deny'|'ask', reason) or None."""
     if tool not in ("run_command", "Bash", "PowerShell"):
@@ -482,7 +570,7 @@ def check_payload(tool: str, ti: dict, cwd: str) -> tuple[str, str] | None:
         return None
     cur_cwd = cwd
     pending_add_roots: set[str] = set()
-    for part in re.split(r"(?:&&|\|\||[;|\n])+", cmd):
+    for part in _split_shell_segments(cmd):
         m_cd = _CD_RE.match(part)
         if m_cd:
             target = os.path.expanduser(m_cd.group(1) or m_cd.group(2) or m_cd.group(3))

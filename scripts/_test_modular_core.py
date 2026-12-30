@@ -161,10 +161,9 @@ def test_common_utils() -> None:
             return str(self._p)
 
     for wsl_stub in (r"C:\Windows\System32\bash.exe", r"C:\Windows\Sysnative\bash.exe"):
-        with unittest.mock.patch.object(common.os, "name", "nt"), \
-             unittest.mock.patch.object(common, "Path", _FakeWinPath), \
+        with unittest.mock.patch.object(common, "Path", _FakeWinPath), \
              unittest.mock.patch("shutil.which", side_effect=lambda n, s=wsl_stub: s if n == "bash" else (r"D:\Tools\Git\cmd\git.exe" if n == "git" else None)):
-            found = common.find_bash()
+            found = common.find_bash(is_win=True)
             assert found and found.replace("\\", "/").lower() == "d:/tools/git/bin/bash.exe", (wsl_stub, found)
 
 

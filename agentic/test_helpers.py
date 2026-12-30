@@ -38,6 +38,18 @@ def init_test_git(path: Path, email: str = DEFAULT_TEST_EMAIL, name: str = "Test
     return path
 
 
+def init_test_bare_git(path: Path, branch: str = "main") -> Path:
+    """Initializes a bare git repo with explicit HEAD branch ref (avoids master/main push mismatch)."""
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "--bare", "-q", str(path)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(path), "symbolic-ref", "HEAD", f"refs/heads/{branch}"],
+        check=True,
+        capture_output=True,
+    )
+    return path
+
+
 class FakeWinPath:
     """PureWindowsPath-backed test double for mocking `os.name == 'nt'` on POSIX hosts."""
 

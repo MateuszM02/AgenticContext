@@ -270,12 +270,13 @@ def safe_is_file(path: Path) -> bool:
         return False
 
 
-def find_bash() -> str | None:
+def find_bash(*, is_win: bool | None = None) -> str | None:
     """Returns a POSIX bash executable path, skipping Windows WSL System32/Sysnative stubs."""
     import shutil
 
     bash_bin = shutil.which("bash")
-    if os.name != "nt":
+    win = (os.name == "nt") if is_win is None else is_win
+    if not win:
         return bash_bin
     if bash_bin and not bash_bin.replace("\\", "/").lower().endswith(("system32/bash.exe", "sysnative/bash.exe")):
         return bash_bin

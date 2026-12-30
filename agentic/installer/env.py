@@ -11,11 +11,17 @@ from agentic.common import MANIFEST_REL, SERVERS, read_json, run_cmd, upsert_man
 from agentic.installer.deps import bin_path
 
 
+def _sh_double_quote_escape(value: str) -> str:
+    if any(ch in value for ch in ("\n", "\r", "\x00")):
+        raise ValueError(f"shell env value contains forbidden control character: {value!r}")
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+
+
 def update_shell_profile(home: Path, env_vars: dict[str, str]) -> Path:
     """Writes or updates a managed AgenticContext env + PATH + completion block in ~/.zshrc or ~/.bashrc."""
     profile = home / (".zshrc" if (sys.platform == "darwin" or "zsh" in os.environ.get("SHELL", "")) else ".bashrc")
     lines = [
-        *(f'export {k}="{v}"' for k, v in env_vars.items()),
+        *(f'export {k}="{_sh_double_quote_escape(v)}"' for k, v in env_vars.items()),
         'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac',
     ]
     if profile.name == ".zshrc":

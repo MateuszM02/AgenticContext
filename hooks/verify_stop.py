@@ -76,9 +76,10 @@ def _has_dirty_source_files(root: Path) -> bool:
     return False
 
 
-def _split_cmd(raw: str) -> list[str]:
-    if os.name != "nt":
-        return shlex.split(raw)
+def _split_cmd(raw: str, *, is_win: bool | None = None) -> list[str]:
+    win = (os.name == "nt") if is_win is None else is_win
+    if not win:
+        return shlex.split(raw)  # cross-os-ok
     return [
         tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'") else tok
         for tok in shlex.split(raw, posix=False)

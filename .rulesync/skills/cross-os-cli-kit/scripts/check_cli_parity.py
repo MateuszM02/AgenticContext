@@ -89,13 +89,91 @@ def check_shell_and_completions(root: Path) -> list[str]:
     return issues
 
 
+def _strip_ps_strings_and_comments(line: str) -> str:
+    stripped = line.lstrip()
+    if stripped.startswith("#"):
+        return ""
+    out: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if quote == "'" and ch == "'" and i + 1 < len(line) and line[i + 1] == "'":
+                i += 2
+                continue
+            if quote == '"' and ch == "`" and i + 1 < len(line):
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch == "#":
+            break
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def check_powershell_scripts(root: Path) -> list[str]:
+    issues: list[str] = []
+    skip_dirs = {".git", "node_modules", "__pycache__", ".venv"}
+    ps_files = sorted(
+        p for p in root.rglob("*.ps1")
+        if p.is_file() and not any(part in skip_dirs for part in p.relative_to(root).parts)
+    )
+    ps7_patterns = (
+        (re.compile(r"\?\?=?"), "PS 7-only null-coalescing operator (??/??=)"),
+        (re.compile(r"-AsHashtable\b", re.I), "PS 7-only -AsHashtable parameter"),
+        (re.compile(r"-Encoding\s+utf8NoBOM\b", re.I), "PS 7-only -Encoding utf8NoBOM"),
+        (re.compile(r"&&"), "PS 7-only pipeline chain operator (&&)"),
+    )
+    bom_write_re = re.compile(r"\b(?:Out-File|Set-Content)\b.*-Encoding\s+UTF8\b", re.I)
+    for p in ps_files:
+        rel = p.relative_to(root).as_posix()
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        has_cmdlet_binding = bool(re.search(r"\[CmdletBinding\(", txt, re.I))
+        lines = txt.splitlines()
+        in_param = False
+        param_depth = 0
+        for lineno, raw in enumerate(lines, 1):
+            code = _strip_ps_strings_and_comments(raw)
+            if not code:
+                continue
+            if has_cmdlet_binding:
+                if not in_param and re.match(r"^\s*param\s*\(", code, re.I):
+                    in_param = True
+                    param_depth = code.count("(") - code.count(")")
+                    if "$PSScriptRoot" in code:
+                        issues.append(f"{rel}:{lineno}: $PSScriptRoot inside param() is empty in PS 5.1 with [CmdletBinding()]")
+                    if param_depth <= 0:
+                        in_param = False
+                elif in_param:
+                    if "$PSScriptRoot" in code:
+                        issues.append(f"{rel}:{lineno}: $PSScriptRoot inside param() is empty in PS 5.1 with [CmdletBinding()]")
+                    param_depth += code.count("(") - code.count(")")
+                    if param_depth <= 0:
+                        in_param = False
+            for pat, msg in ps7_patterns:
+                if pat.search(code):
+                    issues.append(f"{rel}:{lineno}: {msg}")
+            if bom_write_re.search(code):
+                issues.append(f"{rel}:{lineno}: Out-File/Set-Content -Encoding UTF8 writes BOM in PS 5.1; use [IO.File]::WriteAllText(..., UTF8Encoding($false))")
+    return issues
+
+
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     root = Path(args[0] if args else ".").resolve()
     if not root.is_dir():
         print(f"error: not a directory: {root}", file=sys.stderr)
         return 2
-    issues = [*check_versions(root), *check_shell_and_completions(root)]
+    issues = [*check_versions(root), *check_shell_and_completions(root), *check_powershell_scripts(root)]
     if issues:
         for item in issues:
             print(f"[FAIL] {item}")
