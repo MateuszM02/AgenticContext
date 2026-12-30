@@ -351,21 +351,25 @@ class TestEnvCli(unittest.TestCase):
                 action="set", var="APPFORGE_MEMORY_DIR", value=new_mem, browse=False, use_default=False, home=home, json=False,
             )
             self.assertEqual(cmd_env(args_set, repo=fake_repo, print_fn=lambda _m: None), 0)
-            self.assertIn("# user header line", profile.read_text(encoding="utf-8"))
-            self.assertIn("export MY_KEEP=1", profile.read_text(encoding="utf-8"))
             expected = {**init_vals, "APPFORGE_MEMORY_DIR": new_mem}
+            expected_claude = {k: Path(v).as_posix() for k, v in expected.items()}
             self.assertEqual(read_json(home / MANIFEST_REL)["env_vars"], expected)
-            self.assertEqual(read_json(home / ".claude" / "settings.json")["env"], expected)
-            self.assertEqual(_read_profile_env(home), expected)
+            self.assertEqual(read_json(home / ".claude" / "settings.json")["env"], expected_claude)
+            if os.name != "nt":
+                self.assertIn("# user header line", profile.read_text(encoding="utf-8"))
+                self.assertIn("export MY_KEEP=1", profile.read_text(encoding="utf-8"))
+                self.assertEqual(_read_profile_env(home), expected)
 
             # Reset restores only APPFORGE_MEMORY_DIR while keeping sibling vars intact
             args_rst = argparse.Namespace(
                 action="reset", var="APPFORGE_MEMORY_DIR", value=None, browse=False, use_default=False, home=home, json=False,
             )
             self.assertEqual(cmd_env(args_rst, repo=fake_repo, print_fn=lambda _m: None), 0)
+            init_claude = {k: Path(v).as_posix() for k, v in init_vals.items()}
             self.assertEqual(read_json(home / MANIFEST_REL)["env_vars"], init_vals)
-            self.assertEqual(read_json(home / ".claude" / "settings.json")["env"], init_vals)
-            self.assertEqual(_read_profile_env(home), init_vals)
+            self.assertEqual(read_json(home / ".claude" / "settings.json")["env"], init_claude)
+            if os.name != "nt":
+                self.assertEqual(_read_profile_env(home), init_vals)
 
             # Special-char roundtrip & control-char injection rejection
             tricky = r'/tmp/my dir/$HOME_LITERAL/"quoted"\back`tick`'
