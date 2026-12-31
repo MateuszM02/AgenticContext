@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from agentic.common import write_lf
+from agentic.memory.lock import with_memory_lock
 from agentic.memory.paths import invalidate_db, iter_roots
 from agentic.memory.scoring import calculate_strength, text_overlap
 from agentic.memory.store import write_index
@@ -221,17 +222,18 @@ def sync_store(store: Path) -> dict:
     if not store.is_dir():
         return counts
 
-    quarantine_dir = (store / "archive" / "unparsed-conflicts").resolve()
-    conflicts = sorted(
-        p for p in store.rglob("*.conflict*")
-        if p.is_file() and quarantine_dir not in p.resolve().parents
-    )
-    for cpath in conflicts:
-        _reconcile_conflict(store, cpath, counts)
+    with with_memory_lock(store):
+        quarantine_dir = (store / "archive" / "unparsed-conflicts").resolve()
+        conflicts = sorted(
+            p for p in store.rglob("*.conflict*")
+            if p.is_file() and quarantine_dir not in p.resolve().parents
+        )
+        for cpath in conflicts:
+            _reconcile_conflict(store, cpath, counts)
 
-    newest_md = _invalidate_stale_dbs(store, counts)
-    idx = store / "INDEX.md"
-    if counts["reconciled"] or not idx.is_file() or (newest_md and newest_md > idx.stat().st_mtime):
-        write_index(store)
-        counts["reindexed"] = True
+        newest_md = _invalidate_stale_dbs(store, counts)
+        idx = store / "INDEX.md"
+        if counts["reconciled"] or not idx.is_file() or (newest_md and newest_md > idx.stat().st_mtime):
+            write_index(store)
+            counts["reindexed"] = True
     return counts

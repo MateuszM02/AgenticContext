@@ -105,6 +105,7 @@ def cmd_write(store: Path, args) -> None:
         project=args.project,
         pinned=bool(args.pinned),
         force=bool(getattr(args, "force", False)),
+        cwd=Path.cwd(),
     )
     print(entry_id)
     if merged:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -94,11 +95,110 @@ def validate_project_key(store: Path, key: str) -> Path:
     return root
 
 
-def ensure_project(store: Path, key: str) -> None:
-    """Ensures PROJECT.json exists for a valid project key."""
+def ensure_project(store: Path, key: str, info: dict | None = None) -> None:
+    """Ensures PROJECT.json exists (merging known metadata) for a valid project key."""
     pfile = validate_project_key(store, key) / "PROJECT.json"
     if not pfile.is_file():
-        write_lf(pfile, json.dumps({"key": key, "name": key, "dir": None, "remote": None}, indent=2) + "\n")
+        meta = {
+            "key": key,
+            "name": (info or {}).get("name") or key,
+            "dir": (info or {}).get("dir"),
+            "remote": (info or {}).get("remote"),
+        }
+        write_lf(pfile, json.dumps(meta, indent=2) + "\n")
+    elif info:
+        try:
+            cur = json.loads(pfile.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(cur, dict):
+            return
+        changed = False
+        for k in ("name", "dir", "remote"):
+            if not cur.get(k) and info.get(k):
+                cur[k] = info[k]
+                changed = True
+        if changed:
+            write_lf(pfile, json.dumps(cur, indent=2) + "\n")
+
+
+def normalise_remote(url: str) -> str:
+    """Normalizes SSH/HTTPS git remote URLs into lowercase `host/owner/repo`."""
+    s = (url or "").strip()
+    s = re.sub(r"^git@([^:]+):", r"\1/", s)
+    s = re.sub(r"^[a-z+]+://", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^[^@/]+@", "", s)
+    s = re.sub(r"\.git$", "", s)
+    s = re.sub(r"/+$", "", s)
+    return s.lower()
+
+
+def _slug(s: str) -> str:
+    out = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")[:40]
+    return out or "project"
+
+
+def _hash8(s: str) -> str:
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()[:8]
+
+
+def _find_git_root(start: Path) -> Path | None:
+    cur = start.resolve()
+    while True:
+        if (cur / ".git").exists():
+            return cur
+        if cur.parent == cur:
+            return None
+        cur = cur.parent
+
+
+def _read_git_origin(repo_dir: Path) -> str | None:
+    try:
+        git_path = repo_dir / ".git"
+        git_dir = git_path
+        if git_path.is_file():
+            raw_git = git_path.read_text(encoding="utf-8", errors="replace")
+            m_dir = re.search(r"gitdir:\s*(.+)", raw_git)
+            if not m_dir:
+                return None
+            resolved = (repo_dir / m_dir.group(1).strip()).resolve()
+            common_file = resolved / "commondir"
+            if (resolved / "config").is_file():
+                git_dir = resolved
+            elif common_file.is_file():
+                git_dir = (resolved / common_file.read_text(encoding="utf-8").strip()).resolve()
+            else:
+                git_dir = resolved.parent.parent
+        cfg = (git_dir / "config").read_text(encoding="utf-8", errors="replace")
+        m_url = re.search(r'\[remote "origin"\][^[]*?url\s*=\s*(\S+)', cfg)
+        return normalise_remote(m_url.group(1)) if m_url else None
+    except OSError:
+        return None
+
+
+def project_from_dir(directory: Path) -> dict:
+    """Computes a stable project ref dict from a folder, keyed by normalized git remote when present."""
+    git_root = _find_git_root(directory)
+    base = git_root if git_root is not None else directory.resolve()
+    remote = _read_git_origin(git_root) if git_root is not None else None
+    name = remote.split("/")[-1] if remote else base.name
+    identity = remote if remote else str(base).lower().replace("\\", "/")
+    return {"key": f"{_slug(name)}-{_hash8(identity)}", "name": name, "dir": str(base), "remote": remote}
+
+
+def resolve_project(explicit: str | None = None, cwd: Path | None = None) -> dict:
+    """Resolves project identity from explicit path/remote/name or current working directory."""
+    if explicit and explicit.strip():
+        raw = explicit.strip()
+        cand = Path(raw).expanduser()
+        if cand.exists():
+            return project_from_dir(cand)
+        if re.search(r"github\.com[/:]", raw, re.IGNORECASE):
+            remote = normalise_remote(raw)
+            name = remote.split("/")[-1]
+            return {"key": f"{_slug(name)}-{_hash8(remote)}", "name": name, "dir": None, "remote": remote}
+        return {"key": f"{_slug(raw)}-{_hash8(raw.lower())}", "name": raw, "dir": None, "remote": None}
+    return project_from_dir(cwd or Path.cwd())
 
 
 def invalidate_db(root: Path) -> None:

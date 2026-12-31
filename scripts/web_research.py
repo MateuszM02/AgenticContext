@@ -134,19 +134,39 @@ def _extract_html(html: str, url: str, fmt: str, max_chars: int, trafilatura) ->
     }
 
 
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_BLOCKED_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata.goog"})
+
+
 def _is_disallowed_ip(addr: str) -> bool:
+    raw = (addr or "").strip().strip("[]")
+    if "%" in raw:
+        raw = raw.split("%", 1)[0]
     try:
-        ip = ipaddress.ip_address(addr)
+        ip = ipaddress.ip_address(raw)
     except ValueError:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NET:
         return True
     return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
 
 
 def _check_public_host(url: str) -> str | None:
     parsed = urlparse(url)
-    host = parsed.hostname
+    host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
         return "missing hostname"
+    if host in _BLOCKED_METADATA_HOSTS:
+        return f"refusing cloud metadata host {host!r} (pass --allow-private to override)"
+    try:
+        ip_literal = host.strip("[]")
+        ipaddress.ip_address(ip_literal.split("%", 1)[0])
+        if _is_disallowed_ip(ip_literal):
+            return f"refusing private/loopback/link-local address {ip_literal} for {host!r} (pass --allow-private to override)"
+    except ValueError:
+        pass
     try:
         infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
     except socket.gaierror as e:

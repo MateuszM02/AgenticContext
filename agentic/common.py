@@ -74,9 +74,111 @@ def sha256(path, text: bool = False) -> str:
 
 
 def write_lf(path: Path, text: str) -> None:
-    """Writes UTF-8 text with normalized LF line endings, creating parent directories."""
+    """Atomically writes UTF-8 text with normalized LF line endings, fsync, mode preservation, and Windows retry."""
+    import random
+    import time
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+    mode: int | None = None
+    try:
+        if path.exists():
+            mode = path.stat().st_mode & 0o777
+    except OSError:
+        mode = None
+    data = text.replace("\r\n", "\n").encode("utf-8")
+    rand = f"{random.getrandbits(32):08x}"
+    tmp = path.parent / f".{path.name}.tmp-{os.getpid()}-{rand}"
+    fd = -1
+    try:
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY  # type: ignore[attr-defined]
+        open_mode = 0o666 if mode is None else mode
+        fd = os.open(str(tmp), flags, open_mode)
+        try:
+            view = memoryview(data)
+            written = 0
+            while written < len(data):
+                written += os.write(fd, view[written:])
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+            fd = -1
+        if mode is not None and os.name == "posix":
+            try:
+                os.chmod(str(tmp), mode)
+            except OSError:
+                pass
+        max_attempts = 5 if os.name == "nt" else 1
+        for attempt in range(1, max_attempts + 1):
+            try:
+                os.replace(str(tmp), str(path))
+                break
+            except OSError as exc:
+                import errno
+
+                retryable = isinstance(exc, PermissionError) or exc.errno in (errno.EACCES, errno.EPERM, errno.EBUSY)
+                if attempt < max_attempts and retryable:
+                    time.sleep(0.025 * attempt)
+                    continue
+                raise
+    except Exception:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def is_safe_path_inside(base_dir: Path, candidate: Path) -> bool:
+    """Returns True when `candidate` resolves strictly inside `base_dir` (case-insensitive on Windows)."""
+    root = os.path.realpath(str(base_dir))
+    prefix = root if root.endswith(os.sep) else (root + os.sep)
+    resolved = os.path.realpath(str(candidate))
+    if os.name == "nt":
+        return resolved.lower().startswith(prefix.lower())
+    return resolved.startswith(prefix)
+
+
+_CORRUPT_SQLITE_RE = re.compile(
+    r"SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed|not a database|file is not a database",
+    re.IGNORECASE,
+)
+
+
+def is_sqlite_corruption_error(exc: BaseException) -> bool:
+    """Returns True when an exception indicates a corrupted SQLite database file."""
+    return bool(_CORRUPT_SQLITE_RE.search(str(exc)))
+
+
+def quarantine_sqlite_db(db_path: Path) -> Path | None:
+    """Moves a corrupt SQLite database and its `-wal`/`-shm` sidecars aside to `<db>.corrupt.<ts>`."""
+    import datetime
+
+    suffixes = ("", "-wal", "-shm")
+    if not any(Path(f"{db_path}{s}").exists() for s in suffixes):
+        return None
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H-%M-%S-%fZ")
+    base_dest = Path(f"{db_path}.corrupt.{stamp}")
+    moved = False
+    for s in suffixes:
+        src = Path(f"{db_path}{s}")
+        if not src.exists():
+            continue
+        try:
+            src.replace(Path(f"{base_dest}{s}"))
+            moved = True
+        except OSError:
+            pass
+    if moved:
+        print(f"[sqlite] quarantined corrupt database {db_path} -> {base_dest}", file=sys.stderr)
+        return base_dest
+    return None
 
 
 def _scan_jsonc_pass(text: str, strip_comments: bool) -> str:
