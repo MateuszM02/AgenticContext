@@ -35,7 +35,9 @@ async function freePort() {
 export class CamofoxManager {
   constructor(dataDir) {
     this.dataDir = dataDir;
+    this.stateFile = path.join(dataDir, 'server.json');
     this.child = null;
+    this.pid = null;
     this.baseUrl = '';
     this.accessKey = crypto.randomBytes(24).toString('hex');
     this.apiKey = crypto.randomBytes(24).toString('hex');
@@ -43,13 +45,64 @@ export class CamofoxManager {
     this.userId = 'agentic';
   }
 
+  _loadState() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      if (raw && typeof raw.port === 'number' && raw.port > 0 && raw.accessKey && raw.adminKey) return raw;
+    } catch {
+      // absent or corrupt
+    }
+    return null;
+  }
+
+  _saveState(port, pid) {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = `${this.stateFile}.tmp-${process.pid}`;
+    const body = JSON.stringify({ pid, port, accessKey: this.accessKey, apiKey: this.apiKey, adminKey: this.adminKey });
+    fs.writeFileSync(tmp, body, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, this.stateFile);
+  }
+
+  _clearState() {
+    try {
+      fs.rmSync(this.stateFile, { force: true });
+    } catch {
+      // ignore
+    }
+  }
+
+  async _tryAttach() {
+    const st = this._loadState();
+    if (!st) return false;
+    const url = `http://127.0.0.1:${st.port}`;
+    try {
+      const r = await fetch(`${url}/health`, { signal: AbortSignal.timeout(1500) });
+      if (r.ok) {
+        this.baseUrl = url;
+        this.pid = st.pid ?? null;
+        this.accessKey = st.accessKey;
+        this.apiKey = st.apiKey || st.accessKey;
+        this.adminKey = st.adminKey;
+        return true;
+      }
+    } catch {
+      // stale state
+    }
+    this._clearState();
+    return false;
+  }
+
   async start() {
     if (this.child && this.child.exitCode === null) return;
+    if (await this._tryAttach()) return;
     if (!camoufoxInstalled()) {
       throw new Error('Camoufox browser binary is not downloaded. Re-run `agentic-context ext install stealth-browser`.');
     }
     const port = await freePort();
     fs.mkdirSync(this.dataDir, { recursive: true });
+    this.accessKey = crypto.randomBytes(24).toString('hex');
+    this.apiKey = crypto.randomBytes(24).toString('hex');
+    this.adminKey = crypto.randomBytes(24).toString('hex');
     const env = {
       ...process.env,
       PORT: String(port),
@@ -70,16 +123,22 @@ export class CamofoxManager {
     this.child = spawn(process.execPath, [path.join(UPSTREAM, 'server.js')], {
       cwd: UPSTREAM,
       env,
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: 'ignore',
+      detached: process.platform !== 'win32',
       windowsHide: true,
     });
+    this.child.unref();
+    this.pid = this.child.pid ?? null;
     this.baseUrl = `http://127.0.0.1:${port}`;
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       if (this.child.exitCode !== null) throw new Error('Camofox exited during startup.');
       try {
         const r = await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(2000) });
-        if (r.ok) return;
+        if (r.ok) {
+          this._saveState(port, this.pid);
+          return;
+        }
       } catch {
         // retry
       }
@@ -106,22 +165,35 @@ export class CamofoxManager {
   }
 
   async stop() {
-    if (!this.child) return;
-    const proc = this.child;
-    try {
-      await fetch(`${this.baseUrl}/stop`, {
-        method: 'POST',
-        headers: { 'x-admin-key': this.adminKey },
-        signal: AbortSignal.timeout(3000),
-      });
-    } catch {
-      // fallback kill
+    if (!this.baseUrl) await this._tryAttach();
+    const targetPid = this.child?.pid ?? this.pid;
+    if (this.baseUrl) {
+      try {
+        await fetch(`${this.baseUrl}/stop`, {
+          method: 'POST',
+          headers: { 'x-admin-key': this.adminKey },
+          signal: AbortSignal.timeout(3000),
+        });
+      } catch {
+        // fallback kill
+      }
     }
-    try {
-      proc.kill('SIGTERM');
-    } catch {
-      // ignore
+    if (this.child) {
+      try {
+        this.child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    } else if (targetPid) {
+      try {
+        process.kill(targetPid, 'SIGTERM');
+      } catch {
+        // already exited
+      }
     }
     this.child = null;
+    this.pid = null;
+    this.baseUrl = '';
+    this._clearState();
   }
 }

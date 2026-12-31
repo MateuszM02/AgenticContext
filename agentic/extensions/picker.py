@@ -22,13 +22,13 @@ def settings_path(home: Path | None = None) -> Path:
 
 
 def load_user_settings(home: Path | None = None) -> dict:
-    """Loads user settings dict safely, returning {} when absent or invalid."""
+    """Loads user settings dict safely, returning {} when absent, unreadable, or invalid."""
     p = settings_path(home)
-    if not p.is_file():
-        return {}
     try:
+        if not p.is_file():
+            return {}
         return read_json(p)
-    except SystemExit:
+    except (SystemExit, OSError):
         return {}
 
 

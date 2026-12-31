@@ -29,8 +29,25 @@ export const PROFILES = {
   best: { embed: 'granite-small', rerank: 'zerank-2', poolSize: 1000, rerankPool: 150, quality: 0.74 },
 };
 
-export function resolveProfile(name = 'balanced') {
+import path from 'node:path';
+
+export function resolveProfile(name = 'balanced', modelsDir = '') {
   const key = Object.hasOwn(PROFILES, name) ? name : 'balanced';
   const p = PROFILES[key];
-  return { profile: key, ...p, embedModel: ENCODERS[p.embed], rerankModel: ENCODERS[p.rerank] };
+  const embedModel = { ...ENCODERS[p.embed] };
+  const rawRerank = ENCODERS[p.rerank];
+  const rerankModel = rawRerank.gguf
+    ? {
+        ...rawRerank,
+        ggufSource: rawRerank.gguf,
+        gguf: modelsDir ? path.join(modelsDir, rawRerank.gguf.file) : rawRerank.gguf.file,
+      }
+    : { ...rawRerank };
+  return {
+    profile: key,
+    ...p,
+    rerankWeight: rawRerank.weight ?? 1,
+    embedModel,
+    rerankModel,
+  };
 }

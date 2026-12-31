@@ -55,11 +55,24 @@ def read_handoff(cwd: str) -> str:
     return ""
 
 
+def _layer_is_stale(layer_dir: Path, idx_mtime: int) -> bool:
+    if not layer_dir.is_dir():
+        return False
+    if layer_dir.stat().st_mtime_ns > idx_mtime:
+        return True
+    try:
+        for entry in layer_dir.iterdir():
+            if entry.suffix == ".md" and entry.stat().st_mtime_ns > idx_mtime:
+                return True
+    except OSError:
+        return True
+    return False
+
+
 def _index_is_fresh(store: Path, idx_file: Path) -> bool:
     idx_mtime = idx_file.stat().st_mtime_ns
     for layer in ("episodic", "buffer", "semantic"):
-        sub = store / "global" / layer
-        if sub.is_dir() and sub.stat().st_mtime_ns > idx_mtime:
+        if _layer_is_stale(store / "global" / layer, idx_mtime):
             return False
     proj_root = store / "projects"
     if not proj_root.is_dir():
@@ -67,7 +80,7 @@ def _index_is_fresh(store: Path, idx_file: Path) -> bool:
     if proj_root.stat().st_mtime_ns > idx_mtime:
         return False
     for p in proj_root.iterdir():
-        if any((p / layer).is_dir() and (p / layer).stat().st_mtime_ns > idx_mtime for layer in ("episodic", "buffer", "semantic")):
+        if any(_layer_is_stale(p / layer, idx_mtime) for layer in ("episodic", "buffer", "semantic")):
             return False
     return True
 
@@ -122,7 +135,7 @@ def _load_from_index(store: Path) -> list[dict] | None:
         parsed = _parse_index_line(line, cur_scope)
         if parsed is not None:
             items.append(parsed)
-    return items or None
+    return items
 
 
 def _entry_snippet(store: Path, item: dict, max_chars: int = 120) -> str:
@@ -439,7 +452,7 @@ def main() -> None:
             print("{}")
         return
     eff_target = args.target if args.target != "auto" else ("agy" if is_agy else "claude")
-    cwd = ev.get("workspacePath") or ev.get("cwd") or os.getcwd()
+    cwd = ev.get("workspacePath") or (ev.get("workspacePaths") or [""])[0] or ev.get("cwd") or os.getcwd()
 
     try:
         mem_block = memory_context_block(cwd)

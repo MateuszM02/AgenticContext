@@ -82,7 +82,7 @@ def lint_skill_path(target: Path, *, use_skillspector: bool = True) -> dict:
     sp = shutil.which("skillspector") if use_skillspector else None
     if sp and target.is_dir():
         try:
-            r = subprocess.run([sp, str(target)], capture_output=True, text=True, timeout=30, check=False)
+            r = subprocess.run([sp, "scan", str(target), "--no-llm"], capture_output=True, text=True, timeout=30, check=False)
             report["skillspector"] = {"exitCode": r.returncode, "output": (r.stdout + r.stderr).strip()[:2000]}
         except (OSError, subprocess.SubprocessError) as exc:
             report["skillspector"] = {"exitCode": -1, "output": str(exc)}

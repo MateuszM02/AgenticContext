@@ -371,7 +371,11 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
-    ev = json.loads(raw) if raw else {}
+    try:
+        ev = json.loads(raw) if raw else {}
+    except ValueError as e:
+        print(f"guard stdin error: {e!r}", file=sys.stderr)
+        sys.exit(2)
     if not isinstance(ev, dict):
         ev = {}
     _, out = evaluate_pretool(ev, args.target)

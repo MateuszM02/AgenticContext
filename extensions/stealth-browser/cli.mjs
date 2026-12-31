@@ -78,9 +78,7 @@ async function run() {
   throw new Error(`Unknown browser action "${action}"`);
 }
 
-run()
-  .catch((err) => {
-    console.error(`browser error: ${err instanceof Error ? err.message : String(err)}`);
-    process.exitCode = 1;
-  })
-  .finally(() => mgr.stop());
+run().catch((err) => {
+  console.error(`browser error: ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 1;
+});

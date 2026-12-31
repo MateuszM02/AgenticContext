@@ -5,7 +5,7 @@
 import { env as transformersEnv } from '@huggingface/transformers';
 import { prisma } from './prisma-shim';
 import { runAppForgeSearch, searchStats, type SearchSettings } from './pipeline';
-import { disposeEncoders, rerank, setModelsDir, type EncoderSpec } from './encoders';
+import { disposeEncoders, rerank, setModelsDir, warm, type EncoderSpec } from './encoders';
 import { extractTerms } from './fetch';
 import { repoText } from './rank';
 import { serializeResult } from '@/lib/api/serialize';
@@ -80,6 +80,39 @@ export async function repoDetails(fullName: string, need?: string, rerankSpec?: 
   if (need) intent.constraints.keywords = extractTerms(need).keywords;
   const analysis = deterministicScore(intent, evidence);
   return { evidence, analysis };
+}
+
+/** Downloads and warms local embedding + reranker models into `modelsDir`. */
+export async function prefetchModels(modelsDir: string, embedSpec: EncoderSpec, rerankSpec: EncoderSpec): Promise<void> {
+  if (modelsDir) {
+    transformersEnv.cacheDir = modelsDir;
+    setModelsDir(modelsDir);
+  }
+  try {
+    await warm(embedSpec, 'embed');
+    await warm(rerankSpec, 'rerank');
+  } finally {
+    await close();
+  }
+}
+
+/** Runs a full semantic search to completion and returns RepoRadar API results. */
+export async function runSearch(
+  prompt: string,
+  filters: SearchFilters,
+  settings: SearchSettings & { modelsDir?: string },
+) {
+  if (settings.modelsDir) {
+    transformersEnv.cacheDir = settings.modelsDir;
+    setModelsDir(settings.modelsDir);
+  }
+  try {
+    const { id, done } = await startSearch(prompt, filters, settings);
+    await done;
+    return await getSearch(id);
+  } finally {
+    await close();
+  }
 }
 
 /** Close cached encoders and the SQLite cache handle cleanly on server shutdown. */

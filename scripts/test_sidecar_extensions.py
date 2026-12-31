@@ -53,12 +53,12 @@ def test_upstream_manifests_and_sha_guard() -> None:
     good = b"hello world"
     digest = hashlib.sha256(good).hexdigest()
     verify_sha256(good, digest)
-    verify_sha256(good, "")
-    try:
-        verify_sha256(good, "0" * 64)
-        raise AssertionError("expected SHA-256 mismatch error")
-    except ValueError:
-        pass
+    for bad_digest in ("", "0" * 64):
+        try:
+            verify_sha256(good, bad_digest)
+            raise AssertionError(f"expected SHA-256 error for {bad_digest!r}")
+        except ValueError:
+            pass
 
 
 def test_safe_extract_tar_gz_rejects_traversal_and_symlinks() -> None:

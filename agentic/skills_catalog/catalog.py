@@ -114,6 +114,7 @@ class SkillCatalog:
                         json.dumps(it.get("extra") or {}),
                     ),
                 )
+                self.conn.execute("DELETE FROM items_fts WHERE id = ?", (it["id"],))
                 self.conn.execute(
                     "INSERT INTO items_fts (id, name, description, kind, source, plugin) VALUES (?, ?, ?, ?, ?, ?)",
                     (

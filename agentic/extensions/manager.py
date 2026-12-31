@@ -23,7 +23,6 @@ from agentic.installer.deps import bin_path, ensure_tool
 from agentic.installer.ecosystem import (
     ensure_antigravity_disabled_plugins,
     ensure_web_research,
-    strip_codex_mcp_block,
 )
 from agentic.installer.env import launcher
 
@@ -205,10 +204,16 @@ def _remove_ext_mcps(spec: ExtensionSpec, home: Path) -> None:
                 path.unlink()
     codex_toml = home / ".codex" / "config.toml"
     if codex_toml.is_file():
-        strip_codex_mcp_block(codex_toml, managed_names=names)
-        from agentic.common import strip_managed_block
+        if spec.mcp_servers:
+            from agentic.common import strip_managed_block
 
-        strip_managed_block(codex_toml, start="# >>> AgenticContext Ext MCP >>>", end="# <<< AgenticContext Ext MCP <<<")
+            strip_managed_block(codex_toml, start="# >>> AgenticContext Ext MCP >>>", end="# <<< AgenticContext Ext MCP <<<")
+        if spec.opt_in_mcps:
+            from agentic.tools_mgr import _TOOL_CATALOG, _toggle_codex_mcp
+
+            for name in spec.opt_in_mcps:
+                if name in _TOOL_CATALOG:
+                    _toggle_codex_mcp(name, False, home, home / ".local" / "bin")
     if spec.opt_in_mcps:
         from agentic.tools_mgr import _TOOL_CATALOG, _toggle_vscode_mcp
 
@@ -359,7 +364,7 @@ def remove_extensions(
                         p.unlink()
             if spec.sidecar:
                 shutil.rmtree(home / ".local" / "share" / "agentic-context" / "extensions" / spec.sidecar, ignore_errors=True)
-        if run_system:
+        if run_system and purge:
             for cli_id in spec.optional_clis:
                 _remove_optional_cli(cli_id)
 

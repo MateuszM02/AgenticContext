@@ -316,7 +316,7 @@ def main(argv: list[str] | None = None) -> None:
             entry.update({"usage_tier": usage_tier, "usage_min_pct": usage_min_pct})
         if quota_stop_pct is not None:
             entry["quota_stop_pct"] = quota_stop_pct
-        if conv_state.get("quota_stop_pretool_pct") is not None and quota_stop_pct is not None:
+        if conv_state.get("quota_stop_pretool_pct") is not None and not (usage_dirty and quota_stop_pct is None):
             entry["quota_stop_pretool_pct"] = conv_state["quota_stop_pretool_pct"]
         _save_dedup(dedup_path, dedup_data, conv_id, entry)
     blocks = [b for b in (recall_block, usage_msg) if b]

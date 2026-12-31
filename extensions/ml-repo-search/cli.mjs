@@ -3,7 +3,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolveProfile } from './models.mjs';
+import { PROFILES, resolveProfile } from './models.mjs';
 
 const [, , action, ...rest] = process.argv;
 const modelsDir = path.join(os.homedir(), '.local', 'share', 'agentic-context', 'extensions', 'ml-repo-search', 'models');
@@ -21,7 +21,11 @@ async function run() {
   }
   const mod = await loadBundle();
   if (action === 'setup-models') {
-    const cfg = resolveProfile(rest[0] || 'balanced');
+    const reqProfile = rest[0] || 'balanced';
+    if (!Object.hasOwn(PROFILES, reqProfile)) {
+      throw new Error(`Unknown profile "${reqProfile}" (expected: ${Object.keys(PROFILES).join(', ')})`);
+    }
+    const cfg = resolveProfile(reqProfile, modelsDir);
     await mod.prefetchModels(modelsDir, cfg.embedModel, cfg.rerankModel);
     console.log(JSON.stringify({ ok: true, profile: cfg.profile, modelsDir }));
     return;
@@ -30,7 +34,11 @@ async function run() {
     const need = rest[0] || '';
     if (!need) throw new Error('ml-search requires a search description');
     const opts = rest[1] ? JSON.parse(rest[1]) : {};
-    const cfg = resolveProfile(opts.profile || 'balanced');
+    const reqProfile = opts.profile || 'balanced';
+    if (!Object.hasOwn(PROFILES, reqProfile)) {
+      throw new Error(`Unknown profile "${reqProfile}" (expected: ${Object.keys(PROFILES).join(', ')})`);
+    }
+    const cfg = resolveProfile(reqProfile, modelsDir);
     const res = await mod.runSearch(need, opts, {
       modelsDir,
       embed: cfg.embedModel,

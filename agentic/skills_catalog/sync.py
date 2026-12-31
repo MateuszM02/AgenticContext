@@ -168,6 +168,11 @@ def sync_source(
     try:
         sha = gh_head_sha(owner, repo, "HEAD", cache_db=cache_db)
         if not force and state["sha"] == sha:
+            catalog.conn.execute(
+                "INSERT OR REPLACE INTO sources (key, sha, synced_at, error) VALUES (?, ?, ?, NULL)",
+                (key, sha, time.time()),
+            )
+            catalog.conn.commit()
             return {"source": key, "status": "unchanged", "sha": sha}
         tree = gh_tree(owner, repo, sha, cache_db=cache_db)
         _, licenses = index_tree_by_dir(tree)

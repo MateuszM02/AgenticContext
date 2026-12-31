@@ -68,10 +68,10 @@ def re_has_drive(name: str) -> bool:
 
 
 def verify_sha256(data: bytes, expected_hex: str) -> None:
-    """Verifies SHA-256 digest (fail-closed when expected_hex is non-empty)."""
+    """Verifies SHA-256 digest (fail-closed when missing or mismatched)."""
     want = (expected_hex or "").strip().lower()
     if not want:
-        return
+        raise ValueError("sidecar manifest missing sha256 digest")
     got = hashlib.sha256(data).hexdigest()
     if got != want:
         raise ValueError(f"sidecar SHA-256 mismatch: expected {want}, got {got}")
@@ -92,7 +92,8 @@ def install_sidecar(
     marker = dest / ".installed-commit"
     commit = str(meta["commit"])
 
-    if not marker.is_file() or marker.read_text(encoding="utf-8").strip() != commit:
+    need_extract = not marker.is_file() or marker.read_text(encoding="utf-8").strip() != commit
+    if need_extract:
         url = str(meta["tarball_url"])
         emit(f"downloading {ext_id} upstream ({meta['repo']}@{commit[:7]})...")
         req = Request(url, headers={"User-Agent": UA})
@@ -103,7 +104,6 @@ def install_sidecar(
         verify_sha256(raw, str(meta.get("sha256") or ""))
         shutil.rmtree(upstream_dir, ignore_errors=True)
         safe_extract_tar_gz(raw, upstream_dir, strip_top=True)
-        marker.write_text(commit + "\n", encoding="utf-8")
 
     ext_src = repo / "extensions" / ext_id
     pkg_src = ext_src / "package.json"
@@ -120,6 +120,10 @@ def install_sidecar(
 
     npm = shutil.which("npm")
     node = shutil.which("node")
+    if (dest / "package.json").is_file() and not npm:
+        raise RuntimeError(f"npm is required to install sidecar extension '{ext_id}'")
+    if ((dest / "build.mjs").is_file() or (upstream_dir / "postinstall.js").is_file()) and not node:
+        raise RuntimeError(f"node is required to build sidecar extension '{ext_id}'")
     if npm and (dest / "package.json").is_file():
         env = {**os.environ, "CAMOFOX_SKIP_DOWNLOAD": "1"}
         subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=str(dest), env=env, check=True)
@@ -127,7 +131,12 @@ def install_sidecar(
         subprocess.run([node, str(dest / "build.mjs")], cwd=str(dest), check=True)
     if node and ext_id == "stealth-browser" and (upstream_dir / "postinstall.js").is_file():
         env = {**os.environ, "CAMOFOX_SKIP_DOWNLOAD": ""}
-        subprocess.run([node, str(upstream_dir / "postinstall.js")], cwd=str(upstream_dir), env=env, check=False)
+        r_pi = subprocess.run([node, str(upstream_dir / "postinstall.js")], cwd=str(upstream_dir), env=env, capture_output=True, text=True, check=False)
+        if r_pi.returncode != 0:
+            raise RuntimeError(f"stealth-browser postinstall.js failed ({r_pi.returncode}): {(r_pi.stderr or r_pi.stdout).strip()[:400]}")
     if node and ext_id == "ml-repo-search" and profile and (dest / "cli.mjs").is_file():
-        subprocess.run([node, str(dest / "cli.mjs"), "setup-models", profile], cwd=str(dest), check=False)
+        r_sm = subprocess.run([node, str(dest / "cli.mjs"), "setup-models", profile], cwd=str(dest), capture_output=True, text=True, check=False)
+        if r_sm.returncode != 0:
+            raise RuntimeError(f"ml-repo-search setup-models failed ({r_sm.returncode}): {(r_sm.stderr or r_sm.stdout).strip()[:400]}")
+    marker.write_text(commit + "\n", encoding="utf-8")
     return dest

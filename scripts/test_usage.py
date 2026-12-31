@@ -180,7 +180,13 @@ def test_session_start_skips_usage_in_temp_dir() -> None:
             {"provider": "claude", "updated_at": now, "buckets": [{"pool": "default", "window": "5h", "remaining_pct": 8.0, "resets_at": now + 3600}]},
             cache_file=cache,
         )
-        sub_env = dict(os.environ, XDG_STATE_HOME=str(xdg), AGENTIC_DISABLE_AGENTS_HINT="1", AGENTIC_DISABLE_TOOLS_HINT="1")
+        sub_env = dict(
+            os.environ,
+            XDG_STATE_HOME=str(xdg),
+            AGENTIC_SETTINGS_FILE=str(Path(td) / "no-settings.json"),
+            AGENTIC_DISABLE_AGENTS_HINT="1",
+            AGENTIC_DISABLE_TOOLS_HINT="1",
+        )
         sub_env.pop("AGENTIC_USAGE_CACHE_FILE", None)
         r = subprocess.run(
             [sys.executable, "-I", str(REPO / "hooks" / "session_start.py"), "--format", "claude"],

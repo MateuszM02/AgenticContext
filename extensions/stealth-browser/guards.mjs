@@ -3,9 +3,14 @@
 export const MAX_COOKIE_FILE_BYTES = 5 * 1024 * 1024;
 
 const BLOCKED_HOSTS = new Set([
+  'localhost',
   '169.254.169.254',
   '169.254.170.2',
   '100.100.100.200',
+  '[::]',
+  '[::1]',
+  '[0:0:0:0:0:0:0:0]',
+  '[0:0:0:0:0:0:0:1]',
   '[::ffff:169.254.169.254]',
   '[::ffff:a9fe:a9fe]',
   '[::ffff:a9fe:aa02]',
@@ -15,22 +20,30 @@ const BLOCKED_HOSTS = new Set([
   'metadata.goog',
 ]);
 
+function isBlockedIpv4(a, b) {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
 export function isBlockedIpHost(host) {
-  if (BLOCKED_HOSTS.has(host)) return true;
+  if (BLOCKED_HOSTS.has(host) || host.endsWith('.localhost')) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4) {
-    const a = Number(v4[1]);
-    const b = Number(v4[2]);
-    if (a === 169 && b === 254) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-  }
+  if (v4 && isBlockedIpv4(Number(v4[1]), Number(v4[2]))) return true;
   if (host.startsWith('[') && host.endsWith(']')) {
     const ip6 = host.slice(1, -1);
     if (/^f[cd][0-9a-f]{0,2}:/i.test(ip6)) return true;
     if (/^fe[89ab][0-9a-f]?:/i.test(ip6)) return true;
-    if (/^::ffff:169\.254\./i.test(ip6) || /^::ffff:a9fe:/i.test(ip6)) return true;
-    if (/^::ffff:100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./i.test(ip6)) return true;
-    if (/^::ffff:64([4-7][0-9a-f]):/i.test(ip6)) return true;
+    const mappedDot = /^::ffff:(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/i.exec(ip6);
+    if (mappedDot && isBlockedIpv4(Number(mappedDot[1]), Number(mappedDot[2]))) return true;
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/i.exec(ip6);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      if (isBlockedIpv4((hi >> 8) & 0xff, hi & 0xff)) return true;
+    }
   }
   return false;
 }
