@@ -74,7 +74,19 @@ _agentic_context_complete() {
       if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --bench --json -h --help" "$cur"; fi
       ;;
     usage)
-      if [ "$prev" = "--provider" ]; then _ac_comp_words "all agy claude codex cursor" "$cur"; else _ac_comp_words "--provider --refresh --json -h --help" "$cur"; fi
+      if [ "$COMP_CWORD" -eq 2 ] && [[ "$cur" != -* ]]; then
+        _ac_comp_words "guard" "$cur"
+      elif [ "${COMP_WORDS[2]:-}" = "guard" ] && [ "$COMP_CWORD" -eq 3 ] && [[ "$cur" != -* ]]; then
+        _ac_comp_words "status enable disable" "$cur"
+      elif [ "$prev" = "--provider" ]; then
+        _ac_comp_words "all agy claude codex cursor" "$cur"
+      elif [ "$prev" = "--mode" ]; then
+        _ac_comp_words "notify ask" "$cur"
+      elif [ "$prev" = "--home" ]; then
+        _ac_comp_files d "$cur"
+      else
+        _ac_comp_words "--provider --refresh --weekly --session --mode --home --json -h --help" "$cur"
+      fi
       ;;
     harden-repo)
       if [ "$prev" = "--visibility" ]; then _ac_comp_words "all public private" "$cur"; else _ac_comp_words "--all --visibility --dry-run --json -h --help" "$cur"; fi

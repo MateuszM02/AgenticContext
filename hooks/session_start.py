@@ -399,9 +399,12 @@ def usage_context_block(
     eff_cwd = cwd or str((ev or {}).get("workspacePath") or (ev or {}).get("cwd") or "")
     if eff_cwd and not explicit_cache and is_temp_dir(eff_cwd, empty_is_temp=False):
         return ""
-    from agentic.usage import evaluate_usage_alert
+    from agentic.usage import evaluate_quota_guard, evaluate_usage_alert
 
     eff_bg = (target == "agy") if allow_bg_refresh is None else allow_bg_refresh
+    guard = evaluate_quota_guard(target, ev=ev, allow_bg_refresh=eff_bg, read_only=read_only)
+    if guard and guard["triggered"]:
+        return guard["message"]
     alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=eff_bg, read_only=read_only)
     if not alert:
         return ""

@@ -60,6 +60,8 @@ Register-ArgumentCompleter -Native -CommandName @(
         $candidates = @('claude', 'agy', 'gemini', 'codex', 'copilot', 'vscode', 'cursor', 'generic', 'rulesync')
     } elseif ($prev -eq '--provider') {
         $candidates = @('all', 'agy', 'claude', 'codex', 'cursor')
+    } elseif ($prev -eq '--mode') {
+        $candidates = @('notify', 'ask')
     } elseif ($prev -eq '--visibility') {
         $candidates = @('all', 'public', 'private')
     } elseif ($prev -eq '--format') {
@@ -101,7 +103,15 @@ Register-ArgumentCompleter -Native -CommandName @(
                 'status'       { $candidates = @('--json', '-h', '--help') }
                 'doctor'       { $candidates = @('--fix', '--home', '--json', '-h', '--help') }
                 'budget'       { $candidates = @('--home', '--bench', '--json', '-h', '--help') }
-                'usage'        { $candidates = @('--provider', '--refresh', '--json', '-h', '--help') }
+                'usage'        {
+                    if ($argIdx -eq 2 -and $wordToComplete -notlike '-*') {
+                        $candidates = @('guard')
+                    } elseif ($tokens.Count -ge 3 -and $tokens[2] -eq 'guard' -and $argIdx -eq 3 -and $wordToComplete -notlike '-*') {
+                        $candidates = @('status', 'enable', 'disable')
+                    } else {
+                        $candidates = @('--provider', '--refresh', '--weekly', '--session', '--mode', '--home', '--json', '-h', '--help')
+                    }
+                }
                 'harden-repo'  { $candidates = @('--all', '--visibility', '--dry-run', '--json', '-h', '--help') }
                 'repo'         {
                     if ($argIdx -le 2) {

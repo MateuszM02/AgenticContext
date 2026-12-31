@@ -46,7 +46,7 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   status [--json]                show memory store, installed configs/plugins, git hook, and conflicts
   doctor [--fix] [--json]        run diagnostics (with --fix to auto-repair safe drift)
   budget [--bench] [--json]      measure startup token footprint and hook latency across 5 agents
-  usage [--refresh] [--json]     show cached subscription quota remaining (agy/claude/codex/cursor)
+  usage [--refresh] [--json]     show cached quota remaining or configure `usage guard`
   harden-repo [REPO|--all]       protect default branch, lock Actions token, and enable secret scanning
   repo <tree|read> <owner/repo>  inspect remote GitHub repo tree or file without cloning (repos ext)
   skills <sync|list|search|get|install|lint|sources>
@@ -157,8 +157,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bg.add_argument("--json", action="store_true")
 
     p_us = sub.add_parser("usage")
+    p_us.add_argument("action", nargs="?", choices=("guard",), help="optional subcommand: guard")
+    p_us.add_argument("guard_action", nargs="?", choices=("status", "enable", "disable"), default="status", help="quota guard action")
     p_us.add_argument("--provider", choices=("all", "agy", "claude", "codex", "cursor"), default="all")
     p_us.add_argument("--refresh", action="store_true", help="synchronously refresh Antigravity quota via `agy usage --json`")
+    p_us.add_argument("--weekly", type=float, help="weekly remaining percentage cutoff (0.1-95.0) for `usage guard enable`")
+    p_us.add_argument("--session", type=float, help="5h session remaining percentage cutoff (0.1-95.0) for `usage guard enable`")
+    p_us.add_argument("--mode", choices=("notify", "ask"), help="quota guard mode: notify (default) or ask")
+    p_us.add_argument("--home", type=Path, help="manage settings.json under this folder instead of HOME")
     p_us.add_argument("--json", action="store_true")
 
     p_hr = sub.add_parser("harden-repo")

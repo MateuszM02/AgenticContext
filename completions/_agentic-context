@@ -167,11 +167,26 @@ _agentic_context_comp() {
       _describe -t flags 'budget flag' flags
       ;;
     usage)
+      if (( CURRENT == 3 )) && [[ "$cur" != -* ]]; then
+        local -a u_cmds=('guard:configure off-by-default per-window quota cutoff hook')
+        _describe -t subcommands 'usage subcommand' u_cmds; return
+      fi
+      if [[ "${words[3]:-}" == "guard" ]] && (( CURRENT == 4 )) && [[ "$cur" != -* ]]; then
+        local -a ug_cmds=('status:show quota guard status' 'enable:enable quota guard' 'disable:disable quota guard')
+        _describe -t subcommands 'guard action' ug_cmds; return
+      fi
       if [[ "$prev" == "--provider" ]]; then
         local -a provs=('all' 'agy' 'claude' 'codex' 'cursor')
         _describe -t providers 'provider' provs; return
       fi
-      flags=('--provider:target provider' '--refresh:sync refresh agy quota' '--json:emit JSON report' '-h:show help' '--help:show help')
+      if [[ "$prev" == "--mode" ]]; then
+        local -a gmodes=('notify' 'ask')
+        _describe -t modes 'guard mode' gmodes; return
+      fi
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      flags=('--provider:target provider' '--refresh:sync refresh agy quota' '--weekly:weekly cutoff pct' '--session:5h session cutoff pct' '--mode:notify or ask' '--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
       _describe -t flags 'usage flag' flags
       ;;
     harden-repo)

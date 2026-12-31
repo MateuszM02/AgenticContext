@@ -233,7 +233,41 @@ def cmd_tools(args: argparse.Namespace, home: Path | None = None) -> int:
     return 0
 
 
+def _cmd_usage_guard(args: argparse.Namespace, home: Path | None = None) -> int:
+    from agentic.usage import load_quota_guard_config, save_quota_guard_config
+
+    resolved_home = (Path(args.home) if getattr(args, "home", None) else home)
+    gact = getattr(args, "guard_action", None) or "status"
+    try:
+        if gact == "enable":
+            cfg = save_quota_guard_config(
+                enabled=True,
+                weekly_pct=getattr(args, "weekly", None),
+                session_pct=getattr(args, "session", None),
+                mode=getattr(args, "mode", None),
+                home=resolved_home,
+            )
+        elif gact == "disable":
+            cfg = save_quota_guard_config(enabled=False, home=resolved_home)
+        else:
+            cfg = load_quota_guard_config(home=resolved_home)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(cfg, indent=2))
+        return 0
+    state = "enabled" if cfg["enabled"] else "disabled"
+    print(
+        f"quota guard: {state} "
+        f"(weekly < {cfg['weekly_pct']:g}%, session/5h < {cfg['session_pct']:g}%, mode={cfg['mode']})"
+    )
+    return 0
+
+
 def cmd_usage(args: argparse.Namespace, home: Path | None = None) -> int:
+    if getattr(args, "action", None) == "guard":
+        return _cmd_usage_guard(args, home=home)
     from agentic.usage import evaluate_usage_alert, get_provider_usage, refresh_agy_usage
 
     providers = ("agy", "claude", "codex", "cursor") if args.provider == "all" else (args.provider,)

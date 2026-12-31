@@ -228,27 +228,41 @@ def _evaluate_usage_update(
     usage_enabled: bool,
     usage_tier: str,
     usage_min_pct: object,
-) -> tuple[str, str, object, bool]:
+    quota_stop_pct: object = None,
+) -> tuple[str, str, object, object, bool]:
     if not usage_enabled:
-        return "", usage_tier, usage_min_pct, False
+        return "", usage_tier, usage_min_pct, quota_stop_pct, False
+    guard_dirty = False
+    next_stop_pct: object = quota_stop_pct
     try:
-        from agentic.usage import evaluate_usage_alert
+        from agentic.usage import evaluate_quota_guard, evaluate_usage_alert
 
+        guard = evaluate_quota_guard(target, ev=ev, allow_bg_refresh=(target == "agy"))
+        if guard is not None:
+            if guard["triggered"]:
+                cur_pct = float(guard["min_tripped_pct"])
+                prev_stop = float(quota_stop_pct) if isinstance(quota_stop_pct, (int, float)) else None
+                if prev_stop is None or cur_pct <= prev_stop - 2.0:
+                    return guard["message"], usage_tier, usage_min_pct, cur_pct, True
+                return "", usage_tier, usage_min_pct, quota_stop_pct, False
+            if quota_stop_pct is not None:
+                next_stop_pct = None
+                guard_dirty = True
         alert = evaluate_usage_alert(target, ev=ev, allow_bg_refresh=(target == "agy"))
     except Exception:
         alert = None
     if not alert:
-        return "", usage_tier, usage_min_pct, False
+        return "", usage_tier, usage_min_pct, next_stop_pct, guard_dirty
     if alert["level"] == "ok" and usage_tier:
-        return "", "", None, True
+        return "", "", None, next_stop_pct, True
     if alert["level"] not in ("warn", "critical"):
-        return "", usage_tier, usage_min_pct, False
+        return "", usage_tier, usage_min_pct, next_stop_pct, guard_dirty
     prev_pct = float(usage_min_pct) if isinstance(usage_min_pct, (int, float)) else 101.0
     tier_changed = alert["level"] != usage_tier
     crit_drop = alert["level"] == "critical" and usage_tier == "critical" and alert["min_pct"] <= prev_pct - 5.0
     if tier_changed or crit_drop:
-        return alert["message"], alert["level"], alert["min_pct"], True
-    return "", usage_tier, usage_min_pct, False
+        return alert["message"], alert["level"], alert["min_pct"], next_stop_pct, True
+    return "", usage_tier, usage_min_pct, next_stop_pct, guard_dirty
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -288,13 +302,22 @@ def main(argv: list[str] | None = None) -> None:
             recall_block = format_recall_block(hits, header=header)
             dirty = True
 
-    usage_msg, usage_tier, usage_min_pct, usage_dirty = _evaluate_usage_update(
-        target, ev, usage_ok, str(conv_state.get("usage_tier") or ""), conv_state.get("usage_min_pct"),
+    usage_msg, usage_tier, usage_min_pct, quota_stop_pct, usage_dirty = _evaluate_usage_update(
+        target,
+        ev,
+        usage_ok,
+        str(conv_state.get("usage_tier") or ""),
+        conv_state.get("usage_min_pct"),
+        conv_state.get("quota_stop_pct"),
     )
     if dirty or usage_dirty:
         entry: dict = {"ids": sorted(seen_ids)[-200:], "last_prompt": last_prompt_h, "last_err": last_err_h}
         if usage_tier:
             entry.update({"usage_tier": usage_tier, "usage_min_pct": usage_min_pct})
+        if quota_stop_pct is not None:
+            entry["quota_stop_pct"] = quota_stop_pct
+        if conv_state.get("quota_stop_pretool_pct") is not None and quota_stop_pct is not None:
+            entry["quota_stop_pretool_pct"] = conv_state["quota_stop_pretool_pct"]
         _save_dedup(dedup_path, dedup_data, conv_id, entry)
     blocks = [b for b in (recall_block, usage_msg) if b]
     _emit(target, args.event, "\n\n".join(blocks))

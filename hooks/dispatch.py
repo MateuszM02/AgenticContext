@@ -85,7 +85,13 @@ def _check_write_hygiene(ti: dict, cwd: str, *, is_full_write: bool = True) -> s
     return check_write_hygiene(ti, cwd, REPO, is_full_write=is_full_write)
 
 
-def _format_decision(target: str, decision: str, reason: str, updated: tuple[dict, str, str] | None = None) -> str:
+def _format_decision(
+    target: str,
+    decision: str,
+    reason: str,
+    updated: tuple[dict, str, str] | None = None,
+    extra_context: str = "",
+) -> str:
     if target == "agy":
         if updated is not None:
             return json.dumps({"decision": "allow", "overwrite": {updated[1]: updated[2]}})
@@ -94,18 +100,18 @@ def _format_decision(target: str, decision: str, reason: str, updated: tuple[dic
         return json.dumps({"permissionDecision": decision, **({"permissionDecisionReason": reason} if reason else {})})
     if target == "cursor":
         return json.dumps({"permission": decision, **({"user_message": reason, "agent_message": reason} if reason else {})})
+    out: dict = {"hookEventName": "PreToolUse"}
     if updated is not None:
         ti, key, rewritten = updated
-        return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": dict(ti, **{key: rewritten})}})
-    if decision in ("deny", "ask"):
-        return json.dumps({
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": decision,
-                "permissionDecisionReason": reason,
-            }
-        })
-    return ""
+        out["updatedInput"] = dict(ti, **{key: rewritten})
+    elif decision in ("deny", "ask"):
+        out["permissionDecision"] = decision
+        out["permissionDecisionReason"] = reason
+    if extra_context and decision != "deny":
+        out["additionalContext"] = extra_context
+    if len(out) == 1:
+        return ""
+    return json.dumps({"hookSpecificOutput": out})
 
 
 def _parse_pretool_event(ev: dict, target: str) -> tuple[str, bool, str, dict, str]:
@@ -225,6 +231,50 @@ def _eval_single_target(eff_target: str, is_agy: bool, tool: str, ti: dict, cwd:
     return None, updated
 
 
+def _check_quota_guard_pretool(eff_target: str, ev: dict, tool: str, cwd: str) -> tuple[str | None, str]:
+    """Checks off-by-default quota guard on write/shell tools (read-only cache check, 0 overhead when off)."""
+    if tool not in WRITE_TOOLS and tool not in CMD_TOOLS:
+        return None, ""
+    import os
+
+    from _hook_io import atomic_write_json, is_temp_dir, state_path
+
+    if cwd and is_temp_dir(cwd, empty_is_temp=False) and not os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip():
+        return None, ""
+    try:
+        from agentic.usage import evaluate_quota_guard
+
+        guard = evaluate_quota_guard(eff_target, ev=ev, allow_bg_refresh=False, read_only=True)
+    except Exception:
+        return None, ""
+    if not guard or not guard["triggered"]:
+        return None, ""
+    if guard["mode"] == "ask":
+        return f"quota-guard: {guard['message']}", ""
+    if eff_target not in ("claude", "codex"):
+        return None, ""
+    conv_id = str(ev.get("conversationId") or ev.get("session_id") or ev.get("transcriptPath") or ev.get("transcript_path") or "default")
+    dedup_path = state_path("recall-dedup.json", "AGENTIC_RECALL_DEDUP_FILE", "agentic-recall-dedup.json")
+    try:
+        dedup_data = json.loads(dedup_path.read_text(encoding="utf-8")) if dedup_path.is_file() else {}
+        if not isinstance(dedup_data, dict):
+            dedup_data = {}
+    except Exception:
+        dedup_data = {}
+    conv_state = dedup_data.get(conv_id) if isinstance(dedup_data.get(conv_id), dict) else {}
+    cur_pct = float(guard["min_tripped_pct"])
+    prev_pct = conv_state.get("quota_stop_pretool_pct")
+    if isinstance(prev_pct, (int, float)) and cur_pct > float(prev_pct) - 2.0:
+        return None, ""
+    conv_state = dict(conv_state, quota_stop_pretool_pct=cur_pct)
+    dedup_data[conv_id] = conv_state
+    try:
+        atomic_write_json(dedup_path, dedup_data, prefix=".rd-")
+    except OSError:
+        pass
+    return None, guard["message"]
+
+
 def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
     """Evaluates PreToolUse guards in-process and returns (effective_target, json_stdout)."""
     eff_target, is_agy, tool, ti, cwd = _parse_pretool_event(ev, target)
@@ -242,9 +292,12 @@ def evaluate_pretool(ev: dict, target: str = "auto") -> tuple[str, str]:
             return eff_target, _format_decision(eff_target, "deny", deny_msg)
         if sub_updated is not None and updated is None:
             updated = sub_updated
+    qg_ask, qg_ctx = _check_quota_guard_pretool(eff_target, ev, tool, cwd)
+    if qg_ask:
+        asks.append(qg_ask)
     if asks:
-        return eff_target, _format_decision(eff_target, "ask", "; ".join(asks))
-    return eff_target, _format_decision(eff_target, "allow", "", updated=updated)
+        return eff_target, _format_decision(eff_target, "ask", "; ".join(asks), extra_context=qg_ctx)
+    return eff_target, _format_decision(eff_target, "allow", "", updated=updated, extra_context=qg_ctx)
 
 
 def _format_stop_decision(target: str, payload: dict | None) -> str:

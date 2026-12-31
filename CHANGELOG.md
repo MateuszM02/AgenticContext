@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+- Added off-by-default per-window subscription quota guard hook (`agentic-context usage guard [status|enable|disable] [--weekly PCT] [--session PCT] [--mode notify|ask]`): triggers independently when `weekly < weekly_pct` or `5h < session_pct` (default cutoffs `7%` / `15%`, persisted in `~/.config/agentic-context/settings.json` with `AGENTIC_QUOTA_STOP*` env overrides).
+- Wired into `hooks/session_start.py`, `hooks/memory_recall.py` (`PreInvocation`/`UserPromptSubmit` with dedup, 2% re-alert, and recovery reset), and `hooks/dispatch.py` (`PreToolUse`: one-shot `additionalContext` on Claude/Codex in `notify` mode, or `ask` confirmation on write/shell tools in `ask` mode), with `60s` near-cutoff `agy` background refresh TTL and zero overhead when disabled.
+- Updated `zsh`/`bash`/`pwsh` completions, `README.md`, and regression tests in `scripts/test_usage.py`.
+
 ## 2.0.0
 - Core + 11 Use-Case Extensions architecture: split universal Core tools (rules, permissions, 5-agent hooks, pure-Python memory, 6 Core skills, 7 Core subagents incl. `plan-critic`, `security-scan`, `rtk`, LSP/`mcpls`, `context7`) from 11 opt-in vertical extension bundles (`repos`, `skills-hub`, `web-browser`, `stealth-browser`, `ml-repo-search`, `mcp-bridge`, `agensi`, `cross-os-ci`, `code-analysis`, `data-and-llms`, `writing-prose`) managed via `agentic-context extensions|ext [list|select|install|remove|info|confirm]`.
 - Interactive terminal extension picker & 3-choice confirmation gate: first install defaults to Core-only with all extensions OFF, displays a 1-line-per-extension multi-select picker showing download notice and estimated size, and asks `[y] Yes / [a] Yes and don't ask again / [n] No` on install/remove changes (persisted in `~/.config/agentic-context/settings.json`).

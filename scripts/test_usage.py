@@ -271,6 +271,129 @@ def test_get_provider_usage_read_only_no_side_effects() -> None:
             assert usage.get_provider_usage("agy", allow_bg_refresh=True, read_only=True, cache_file=cache) is None
 
 
+def test_quota_guard_config_thresholds_and_hooks() -> None:
+    import dispatch
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        settings = tmp / "settings.json"
+        cache = tmp / "usage-cache.json"
+        dedup = tmp / "recall-dedup.json"
+        now = time.time()
+        base_env = {
+            **os.environ,
+            "AGENTIC_SETTINGS_FILE": str(settings),
+            "AGENTIC_USAGE_CACHE_FILE": str(cache),
+            "AGENTIC_RECALL_DEDUP_FILE": str(dedup),
+            "AGENTIC_DISABLE_JIT_RECALL": "1",
+        }
+        for k in ("AGENTIC_QUOTA_STOP", "AGENTIC_QUOTA_STOP_WEEKLY", "AGENTIC_QUOTA_STOP_SESSION", "AGENTIC_QUOTA_STOP_MODE", "AGENTIC_DISABLE_USAGE_HINT"):
+            base_env.pop(k, None)
+
+        def write_snap(prov: str, weekly: float, session: float, pool: str = "default") -> None:
+            data = {
+                prov: {
+                    "provider": prov,
+                    "updated_at": now,
+                    "buckets": [
+                        {"pool": pool, "window": "weekly", "remaining_pct": weekly, "resets_at": now + 86400},
+                        {"pool": pool, "window": "5h", "remaining_pct": session, "resets_at": now + 3600},
+                    ],
+                }
+            }
+            cache.write_text(json.dumps(data), encoding="utf-8")
+
+        with mock.patch.dict(os.environ, base_env, clear=True):
+            # 1. Off by default: returns None even at 1%
+            write_snap("agy", 1.0, 1.0, pool="gemini")
+            assert usage.load_quota_guard_config()["enabled"] is False
+            assert usage.evaluate_quota_guard("agy", allow_bg_refresh=False, now=now) is None
+
+            # 2. Boundary (exact 7.0% and 15.0%) does NOT trip when enabled
+            usage.save_quota_guard_config(enabled=True, weekly_pct=7.0, session_pct=15.0, mode="notify")
+            write_snap("agy", 7.0, 15.0, pool="gemini")
+            res_eq = usage.evaluate_quota_guard("agy", allow_bg_refresh=False, now=now)
+            assert res_eq is not None and res_eq["triggered"] is False
+
+            # 3. Independent weekly-only trip (6.9% < 7%, 5h healthy at 80%)
+            write_snap("agy", 6.9, 80.0, pool="gemini")
+            res_wk = usage.evaluate_quota_guard("agy", allow_bg_refresh=False, now=now)
+            assert res_wk is not None and res_wk["triggered"] is True and "weekly 6.9% < 7%" in res_wk["message"]
+
+            # 4. Independent session-only trip (14.9% < 15%, weekly healthy at 50%)
+            write_snap("agy", 50.0, 14.9, pool="gemini")
+            res_s = usage.evaluate_quota_guard("agy", allow_bg_refresh=False, now=now)
+            assert res_s is not None and res_s["triggered"] is True and "5h 14.9% < 15%" in res_s["message"]
+
+            # 5. session_start emits cutoff message
+            ss_block = session_start.usage_context_block("agy", cwd=str(tmp), allow_bg_refresh=False, read_only=True)
+            assert "QUOTA CUTOFF REACHED" in ss_block and "5h 14.9% < 15%" in ss_block
+
+            # 6. memory_recall dedup, 2% drop re-alert, and recovery reset
+            mr_cmd = [sys.executable, "-I", str(REPO / "hooks" / "memory_recall.py"), "--target", "agy", "--event", "prompt"]
+            ev = json.dumps({"conversationId": "qg-1", "lastUserInput": "hi", "cwd": str(tmp)})
+            r1 = subprocess.run(mr_cmd, input=ev, env=base_env, capture_output=True, text=True, check=True)
+            assert "QUOTA CUTOFF REACHED" in r1.stdout, r1.stdout
+            r2 = subprocess.run(mr_cmd, input=ev, env=base_env, capture_output=True, text=True, check=True)
+            assert "QUOTA CUTOFF REACHED" not in r2.stdout, r2.stdout
+            # 2% further drop re-alerts
+            write_snap("agy", 50.0, 12.8, pool="gemini")
+            r3 = subprocess.run(mr_cmd, input=ev, env=base_env, capture_output=True, text=True, check=True)
+            assert "QUOTA CUTOFF REACHED" in r3.stdout and "12.8%" in r3.stdout, r3.stdout
+            # Recover and trip again -> fires again
+            write_snap("agy", 50.0, 40.0, pool="gemini")
+            subprocess.run(mr_cmd, input=ev, env=base_env, capture_output=True, text=True, check=True)
+            write_snap("agy", 50.0, 14.5, pool="gemini")
+            r4 = subprocess.run(mr_cmd, input=ev, env=base_env, capture_output=True, text=True, check=True)
+            assert "QUOTA CUTOFF REACHED" in r4.stdout, r4.stdout
+
+            # 7. dispatch PreToolUse notify mode on Claude (one-shot on Bash, silent on Read)
+            write_snap("claude", 5.0, 80.0)
+            _, out_read = dispatch.evaluate_pretool(
+                {"session_id": "cl-1", "tool_name": "Read", "tool_input": {"file_path": str(tmp / "a.txt")}, "cwd": str(tmp)},
+                target="claude",
+            )
+            assert "QUOTA CUTOFF REACHED" not in out_read
+            _, out_bash1 = dispatch.evaluate_pretool(
+                {"session_id": "cl-1", "tool_name": "Bash", "tool_input": {"command": "echo ok"}, "cwd": str(tmp)},
+                target="claude",
+            )
+            assert "additionalContext" in out_bash1 and "QUOTA CUTOFF REACHED" in out_bash1, out_bash1
+            _, out_bash2 = dispatch.evaluate_pretool(
+                {"session_id": "cl-1", "tool_name": "Bash", "tool_input": {"command": "echo ok"}, "cwd": str(tmp)},
+                target="claude",
+            )
+            assert "QUOTA CUTOFF REACHED" not in out_bash2
+
+            # 8. dispatch PreToolUse ask mode returns ask, deny still wins
+            usage.save_quota_guard_config(enabled=True, weekly_pct=7.0, session_pct=15.0, mode="ask")
+            _, out_ask = dispatch.evaluate_pretool(
+                {"session_id": "cl-2", "tool_name": "Bash", "tool_input": {"command": "echo hi"}, "cwd": str(tmp)},
+                target="claude",
+            )
+            parsed_ask = json.loads(out_ask)
+            assert parsed_ask["hookSpecificOutput"]["permissionDecision"] == "ask"
+            _, out_deny = dispatch.evaluate_pretool(
+                {"session_id": "cl-2", "tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}, "cwd": str(tmp)},
+                target="claude",
+            )
+            parsed_deny = json.loads(out_deny)
+            assert parsed_deny["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+        # 9. CLI roundtrip + negative out-of-range test
+        cli = [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py")]
+        cli_env = {**base_env}
+        cli_env.pop("AGENTIC_SETTINGS_FILE", None)
+        r_st0 = subprocess.run([*cli, "usage", "guard", "status", "--home", str(tmp), "--json"], env=cli_env, capture_output=True, text=True, check=True)
+        assert json.loads(r_st0.stdout)["enabled"] is False
+        r_en = subprocess.run([*cli, "usage", "guard", "enable", "--weekly", "7", "--session", "15", "--mode", "notify", "--home", str(tmp), "--json"], env=cli_env, capture_output=True, text=True, check=True)
+        assert json.loads(r_en.stdout) == {"enabled": True, "weekly_pct": 7.0, "session_pct": 15.0, "mode": "notify"}
+        r_bad = subprocess.run([*cli, "usage", "guard", "enable", "--weekly", "99", "--home", str(tmp)], env=cli_env, capture_output=True, text=True, check=False)
+        assert r_bad.returncode == 2
+        r_dis = subprocess.run([*cli, "usage", "guard", "disable", "--home", str(tmp), "--json"], env=cli_env, capture_output=True, text=True, check=True)
+        assert json.loads(r_dis.stdout)["enabled"] is False
+
+
 def main() -> None:
     test_parse_ts_normalizes_ms()
     test_spawn_bg_agy_refresh_passes_cache_file()
@@ -281,7 +404,8 @@ def main() -> None:
     test_statusline_rejects_empty_cwd_and_expired_resets()
     test_session_start_skips_usage_in_temp_dir()
     test_memory_recall_usage_when_jit_disabled_and_tier_reset()
-    print("test_usage: ok (9 tests)")
+    test_quota_guard_config_thresholds_and_hooks()
+    print("test_usage: ok (10 tests)")
 
 
 if __name__ == "__main__":
