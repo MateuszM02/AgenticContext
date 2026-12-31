@@ -13,9 +13,139 @@ import zipfile
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import BACKUP_REPO, out_cmd, run_cmd, safe_home, sha256
+from agentic.common import BACKUP_REPO, MANIFEST_REL, out_cmd, read_json, run_cmd, safe_home, sha256
 
 RULES = safe_home(fallback_cwd=True) / ".cache" / "agentic-context" / "opengrep-rules"  # type: ignore[operator]
+CORE_PINNED_TOOLS = ("rtk", "trivy", "opengrep", "mcpls")
+CORE_DOWNLOAD_SIZES_MB: dict[str, int] = {
+    "node_modules": 85,
+    "rtk": 6,
+    "trivy": 45,
+    "opengrep": 55,
+    "opengrep-rules": 10,
+    "mcpls": 12,
+}
+
+
+def is_first_install(home: Path) -> bool:
+    """Returns True when install-manifest.json is absent or has no recorded version."""
+    manifest = home / MANIFEST_REL
+    if not manifest.is_file():
+        return True
+    try:
+        data = read_json(manifest)
+    except SystemExit:
+        return True
+    ver = data.get("version")
+    return not (isinstance(ver, str) and bool(ver.strip()))
+
+
+def _tool_is_current(name: str, tag: str, bin_dir: Path) -> bool:
+    exe_names = (f"{name}.exe", name) if os.name == "nt" else (name,)
+    candidates = [bin_dir / en for en in exe_names if (bin_dir / en).is_file()]
+    which_hit = shutil.which(name)
+    if which_hit:
+        candidates.append(Path(which_hit))
+    want = tag.lstrip("v")
+    for cand in candidates:
+        try:
+            if want in out_cmd(str(cand), "--version"):
+                return True
+        except (subprocess.SubprocessError, OSError, SystemExit):
+            continue
+    return False
+
+
+def plan_missing_core_deps(
+    home: Path,
+    bin_dir: Path,
+    repo: Path = REPO,
+    rules_dir: Path | None = None,
+) -> list[dict]:
+    """Lists missing Core downloads with estimated download sizes (MB)."""
+    missing: list[dict] = []
+    lock_file = repo / "package-lock.json"
+    marker = repo / "node_modules" / ".lock-sha256"
+    if lock_file.is_file():
+        want_lock = sha256(lock_file, text=True)
+        have_lock = marker.read_text(encoding="utf-8", errors="replace").strip() if marker.is_file() else ""
+        if have_lock != want_lock:
+            missing.append({
+                "name": "node_modules",
+                "label": "npm tools (rulesync, tsserver, pyright)",
+                "est_mb": CORE_DOWNLOAD_SIZES_MB["node_modules"],
+                "source": "npm",
+            })
+
+    deps_data = load_deps()
+    for tool_name in CORE_PINNED_TOOLS:
+        tool = deps_data.get("tools", {}).get(tool_name)
+        if not tool:
+            continue
+        if not _tool_is_current(tool_name, tool["tag"], bin_dir):
+            missing.append({
+                "name": tool_name,
+                "label": f"{tool_name} {tool['tag']}",
+                "est_mb": CORE_DOWNLOAD_SIZES_MB.get(tool_name, 10),
+                "source": tool["repo"],
+            })
+
+    eff_rules = rules_dir or (home / ".cache" / "agentic-context" / "opengrep-rules")
+    rules_meta = deps_data.get("opengrep_rules", {})
+    commit_file = eff_rules / ".commit"
+    have_commit = commit_file.read_text(encoding="utf-8", errors="replace").strip() if commit_file.is_file() else ""
+    if rules_meta and have_commit != rules_meta.get("commit"):
+        missing.append({
+            "name": "opengrep-rules",
+            "label": "opengrep-rules YAML bundle",
+            "est_mb": CORE_DOWNLOAD_SIZES_MB["opengrep-rules"],
+            "source": rules_meta.get("repo", "opengrep/opengrep-rules"),
+        })
+    return missing
+
+
+def format_missing_deps_table(missing: list[dict]) -> str:
+    """Formats missing Core dependencies and total estimated download size."""
+    lines = ["Missing Core dependencies to install:"]
+    total = 0
+    for item in missing:
+        mb = int(item.get("est_mb") or 0)
+        total += mb
+        lines.append(f"  - {item['label']:<42} ~{mb} MB")
+    lines.append(f"Total estimated download: ~{total} MB")
+    return "\n".join(lines)
+
+
+def confirm_first_install_deps(
+    missing: list[dict],
+    *,
+    interactive: bool,
+    auto_approve: bool,
+    input_fn=input,
+    emit=print,
+) -> bool:
+    """Prompts once for first-install missing dependencies; returns False to abort the entire install."""
+    if not missing:
+        return True
+    emit(format_missing_deps_table(missing))
+    if auto_approve or not interactive:
+        return True
+    try:
+        answer = input_fn("Proceed with installation? [y/N]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    if answer in ("y", "yes"):
+        return True
+    emit("Installation aborted.")
+    return False
+
+
+def notify_new_core_deps(missing: list[dict], *, emit=print) -> None:
+    """Prints a non-blocking notification when an update adds new Core dependencies."""
+    if not missing:
+        return
+    summary = ", ".join(f"{it['name']} (~{int(it.get('est_mb') or 0)} MB)" for it in missing)
+    emit(f"Installing new Core dependency(s) without prompting: {summary}")
 
 
 def load_deps() -> dict:

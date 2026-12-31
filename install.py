@@ -39,6 +39,7 @@ from agentic.installer import (  # noqa: E402
     RULES,
     apply_env_vars,
     bin_path,
+    confirm_first_install_deps,
     ensure_antigravity_disabled_plugins,
     ensure_node_modules,
     ensure_optional_clis,
@@ -50,13 +51,16 @@ from agentic.installer import (  # noqa: E402
     fetch_backup,
     install_completions,
     install_git_precommit,
+    is_first_install,
     launcher,
     link_commands,
     load_deps as deps,
     macos_asset,
     managed_permission_denies,
     merge_claude_settings,
+    notify_new_core_deps,
     parse_release_notes,
+    plan_missing_core_deps,
     read_git_head_info,
     read_version,
     record_manifest,
@@ -207,7 +211,9 @@ def main() -> None:
     ap.add_argument("--with-git-hook", action="store_true",
                     help="install global git pre-commit hook (~/.config/agentic-context/git-hooks) in ~/.gitconfig")
     ap.add_argument("-y", "--yes", "--defaults", dest="defaults", action="store_true",
-                    help="accept default locations for any unconfigured env vars without prompting")
+                    help="accept default locations and Core dependency installs without prompting")
+    ap.add_argument("--deps-approved", action="store_true",
+                    help="skip first-install Core dependency prompt (already approved in wrapper)")
     ap.add_argument("--reconfigure-env", action="store_true",
                     help="re-prompt all managed env vars (default vs OS file explorer)")
     ap.add_argument("--quiet-notes", action="store_true",
@@ -220,6 +226,17 @@ def main() -> None:
         and os.environ.get("AGENTIC_CONTEXT_AUTO_INSTALL") != "1"
         and not args.home
     )
+    if not args.home:
+        missing_core = plan_missing_core_deps(home, home / ".local" / "bin", repo=REPO)
+        if is_first_install(home):
+            if not args.deps_approved and not confirm_first_install_deps(
+                missing_core,
+                interactive=interactive,
+                auto_approve=args.defaults,
+            ):
+                sys.exit(1)
+        elif missing_core:
+            notify_new_core_deps(missing_core)
     resolved_env = resolve_install_env_vars(
         home,
         REPO,
