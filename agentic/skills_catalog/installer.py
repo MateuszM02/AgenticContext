@@ -71,6 +71,99 @@ def _default_tree_at(loc: dict, cache_db: Path | None) -> tuple[str, list[dict]]
     return sha, gh_tree(loc["owner"], loc["repo"], sha, cache_db=cache_db)
 
 
+def _collect_safe_entries(files: list[dict], prefix: str, tmp: Path) -> list[tuple[str, Path]]:
+    safe_entries: list[tuple[str, Path]] = []
+    for f in files:
+        rel = str(f["path"])[len(prefix):]
+        if not rel or "\\" in rel or "\x00" in rel:
+            continue
+        segs = rel.split("/")
+        if any(not s or s in (".", "..") for s in segs):
+            continue
+        target = tmp.joinpath(*segs)
+        if is_safe_path_inside(tmp, target):
+            safe_entries.append((str(f["path"]), target))
+    return safe_entries
+
+
+def _download_entries(
+    safe_entries: list[tuple[str, Path]],
+    loc: dict,
+    sha: str,
+    skill_md_path: str,
+    skill_md_bytes: bytes,
+    skill_name: str,
+    fetch_bytes: Callable[[str, str, str, str], bytes | None],
+) -> list[bytes]:
+    def _dl(pair: tuple[str, Path]) -> bytes:
+        fpath, out_path = pair
+        if fpath == skill_md_path:
+            raw = skill_md_bytes
+        else:
+            fetched = fetch_bytes(loc["owner"], loc["repo"], sha, fpath)
+            if fetched is None:
+                raise RuntimeError(f"failed to download {fpath!r} for skill {skill_name!r}")
+            raw = fetched
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(raw)
+        return raw
+
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(safe_entries)))) as pool:
+        return list(pool.map(_dl, safe_entries))
+
+
+def _scan_script_risks(
+    safe_entries: list[tuple[str, Path]],
+    downloaded: list[bytes],
+    prefix: str,
+) -> list[str]:
+    from agentic.skills_catalog.lint import _EXEC_FILE_RE, _READS_SECRETS_RE, _UNTRUSTED_INSTALL_RE
+
+    extra_risks: list[str] = []
+    for (fpath, _), blob in zip(safe_entries, downloaded):
+        rel = fpath[len(prefix):]
+        if rel != "SKILL.md" and _EXEC_FILE_RE.search(rel.replace("\\", "/")):
+            txt = blob.decode("utf-8", errors="ignore")
+            if _UNTRUSTED_INSTALL_RE.search(txt):
+                extra_risks.append("untrusted_install")
+            if _READS_SECRETS_RE.search(txt):
+                extra_risks.append("reads_secrets")
+    return sorted(set(extra_risks))
+
+
+def _swap_staged_dir(target_root: Path, dest: Path, tmp: Path, bak: Path, skill_name: str) -> None:
+    if not (tmp / "SKILL.md").is_file():
+        raise RuntimeError(f"downloaded skill {skill_name} is missing SKILL.md")
+    target_root.mkdir(parents=True, exist_ok=True)
+    moved_old = False
+    try:
+        if dest.is_symlink():
+            dest.unlink()
+        elif dest.exists():
+            dest.rename(bak)
+            moved_old = True
+        tmp.rename(dest)
+        if moved_old:
+            shutil.rmtree(bak, ignore_errors=True)
+    except Exception:
+        if moved_old and not dest.exists() and bak.exists():
+            try:
+                bak.rename(dest)
+            except OSError:
+                pass
+        raise
+
+
+def _risk_confirmation(risks: list[str], report: dict, license_val: object) -> dict:
+    return {
+        "installed": False,
+        "needsConfirmation": True,
+        "reason": f"flagged ({', '.join(risks)}); pass --accept-risks after user approval",
+        "lint": report,
+        "license": license_val,
+    }
+
+
 def install_skill_item(
     item: dict,
     *,
@@ -105,7 +198,8 @@ def install_skill_item(
         return {"installed": False, "reason": f"{dest} already exists; pass --overwrite to replace it."}
 
     sha, tree = tree_fn(loc) if tree_fn else _default_tree_at(loc, cache_db)
-    prefix = f"{str(loc.get('path') or '').strip('/')}/" if str(loc.get("path") or "").strip("/") else ""
+    raw_path = str(loc.get("path") or "").strip("/")
+    prefix = f"{raw_path}/" if raw_path else ""
     fetch_text = raw_text_fn or (lambda o, r, s, p: gh_raw(o, r, s, p, cache_db=cache_db))
     fetch_bytes = raw_bytes_fn or gh_raw_bytes
 
@@ -117,100 +211,32 @@ def install_skill_item(
     if len(files) > MAX_SKILL_FILES:
         raise ValueError(f"{item['name']} has {len(files)} files (limit {MAX_SKILL_FILES})")
 
-    rel_names = [str(f["path"])[len(prefix):] for f in files]
-    report = lint_skill_text(skill_md, files=rel_names)
+    report = lint_skill_text(skill_md, files=[str(f["path"])[len(prefix):] for f in files])
     risky = [f for f in report["securityFlags"] if f in ("untrusted_install", "reads_secrets")]
     if risky and not accept_risks:
-        return {
-            "installed": False,
-            "needsConfirmation": True,
-            "reason": f"flagged ({', '.join(risky)}); pass --accept-risks after user approval",
-            "lint": report,
-            "license": item.get("license"),
-        }
+        return _risk_confirmation(risky, report, item.get("license"))
 
     suffix = f"{os.getpid()}-{id(item) & 0xFFFF:04x}"
     tmp = dest.parent / f".{dest.name}.tmp-{suffix}"
     bak = dest.parent / f".{dest.name}.bak-{suffix}"
     tmp.mkdir(parents=True, exist_ok=True)
-    safe_entries: list[tuple[str, Path]] = []
-    for f in files:
-        rel = str(f["path"])[len(prefix):]
-        if not rel or "\\" in rel or "\x00" in rel:
-            continue
-        segs = rel.split("/")
-        if any(not s or s in (".", "..") for s in segs):
-            continue
-        target = tmp.joinpath(*segs)
-        if not is_safe_path_inside(tmp, target):
-            continue
-        safe_entries.append((str(f["path"]), target))
-
-    moved_old = False
-    skill_md_path = f"{prefix}SKILL.md"
-    skill_md_bytes = skill_md.encode("utf-8")
+    safe_entries = _collect_safe_entries(files, prefix, tmp)
     try:
-        def _dl(pair: tuple[str, Path]) -> bytes:
-            fpath, out_path = pair
-            if fpath == skill_md_path:
-                raw = skill_md_bytes
-            else:
-                fetched = fetch_bytes(loc["owner"], loc["repo"], sha, fpath)
-                if fetched is None:
-                    raise RuntimeError(f"failed to download {fpath!r} for skill {item['name']!r}")
-                raw = fetched
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_bytes(raw)
-            return raw
-
-        with ThreadPoolExecutor(max_workers=min(8, max(1, len(safe_entries)))) as pool:
-            downloaded = list(pool.map(_dl, safe_entries))
-
+        downloaded = _download_entries(
+            safe_entries, loc, sha, f"{prefix}SKILL.md", skill_md.encode("utf-8"), item["name"], fetch_bytes
+        )
         if not accept_risks:
-            from agentic.skills_catalog.lint import _EXEC_FILE_RE, _READS_SECRETS_RE, _UNTRUSTED_INSTALL_RE
-
-            extra_risks: list[str] = []
-            for (fpath, _), blob in zip(safe_entries, downloaded):
-                rel = fpath[len(prefix):]
-                if rel != "SKILL.md" and _EXEC_FILE_RE.search(rel.replace("\\", "/")):
-                    txt = blob.decode("utf-8", errors="ignore")
-                    if _UNTRUSTED_INSTALL_RE.search(txt):
-                        extra_risks.append("untrusted_install")
-                    if _READS_SECRETS_RE.search(txt):
-                        extra_risks.append("reads_secrets")
+            extra_risks = _scan_script_risks(safe_entries, downloaded, prefix)
             if extra_risks:
-                merged_flags = sorted(set(report["securityFlags"]) | set(extra_risks))
-                report["securityFlags"] = merged_flags
+                report["securityFlags"] = sorted(set(report["securityFlags"]) | set(extra_risks))
                 shutil.rmtree(tmp, ignore_errors=True)
-                return {
-                    "installed": False,
-                    "needsConfirmation": True,
-                    "reason": f"flagged ({', '.join(sorted(set(extra_risks)))}); pass --accept-risks after user approval",
-                    "lint": report,
-                    "license": item.get("license"),
-                }
-
-        if not (tmp / "SKILL.md").is_file():
-            raise RuntimeError(f"downloaded skill {item['name']} is missing SKILL.md")
-        target_root.mkdir(parents=True, exist_ok=True)
-        if dest.is_symlink():
-            dest.unlink()
-        elif dest.exists():
-            dest.rename(bak)
-            moved_old = True
-        tmp.rename(dest)
-        if moved_old:
-            shutil.rmtree(bak, ignore_errors=True)
+                return _risk_confirmation(extra_risks, report, item.get("license"))
+        _swap_staged_dir(target_root, dest, tmp, bak, item["name"])
     except Exception:
-        if moved_old and not dest.exists() and bak.exists():
-            try:
-                bak.rename(dest)
-            except OSError:
-                pass
         shutil.rmtree(tmp, ignore_errors=True)
         raise
 
-    return {
+    out = {
         "installed": True,
         "kind": "skill",
         "name": item["name"],
@@ -219,9 +245,7 @@ def install_skill_item(
         "lint": report,
         "license": item.get("license"),
         "source": f"https://github.com/{loc['owner']}/{loc['repo']}/tree/{sha}/{loc.get('path') or ''}",
-        **(
-            {"warning": f"Contains {len(report['executableFiles'])} script/hook/config file(s) not executed."}
-            if report["executableFiles"]
-            else {}
-        ),
     }
+    if report["executableFiles"]:
+        out["warning"] = f"Contains {len(report['executableFiles'])} script/hook/config file(s) not executed."
+    return out

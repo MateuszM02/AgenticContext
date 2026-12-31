@@ -45,6 +45,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         frozenset({
             "claude/settings.json",
             "agentic/usage.py",
+            "agentic/usage_guard.py",
             "agentic/usage_providers.py",
         }),
     ),
@@ -53,6 +54,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         (),
         frozenset({
             "agentic/usage.py",
+            "agentic/usage_guard.py",
             "agentic/usage_providers.py",
             "scripts/test_usage.py",
             "scripts/statusline.py",
