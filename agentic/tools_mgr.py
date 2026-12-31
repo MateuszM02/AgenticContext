@@ -1,12 +1,15 @@
 """Inspect and toggle optional AgenticContext plugins, MCP servers, and CLI tools."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
+from agentic import REPO
 from agentic.common import (
     is_real_user_home as _is_real_home,
     mcp_servers_of,
@@ -23,6 +26,7 @@ _TOOL_CATALOG = {
     "mcpls": {"kind": "mcp", "role": "LSP bridge (pyright + tsserver)", "est_tokens": 900, "bin": "mcpls"},
     "context7": {"kind": "mcp", "role": "Live library docs", "est_tokens": 300, "bin": None},
     "chrome-devtools": {"kind": "mcp", "role": "Browser/DOM/LCP debugging", "est_tokens": 700, "bin": None},
+    "agentic-mcp": {"kind": "mcp", "role": "Unified AgenticContext stdio MCP", "est_tokens": 600, "bin": None},
     "web-research": {"kind": "cli", "role": "Keyless search + trafilatura text", "est_tokens": 0, "bin": "web-research"},
     "skillspector": {"kind": "cli", "role": "Skill security auditor", "est_tokens": 0, "bin": "skillspector"},
     "ruff": {"kind": "cli", "role": "Fast Python linter/formatter", "est_tokens": 0, "bin": "ruff"},
@@ -40,7 +44,95 @@ _MCP_FILES = {
     "copilot": Path(".copilot") / "mcp-config.json",
     "cursor": Path(".cursor") / "mcp.json",
 }
-_ALL_MCP_AGENTS = ("agy", "claude", "copilot", "cursor", "codex")
+_ALL_MCP_AGENTS = ("agy", "claude", "copilot", "cursor", "codex", "vscode")
+_MANAGED_MCP_NAMES = tuple(name for name, info in _TOOL_CATALOG.items() if info["kind"] == "mcp")
+
+
+def _vscode_mcp_files(home: Path) -> list[Path]:
+    """Returns user mcp.json paths for installed VS Code and VS Code Insiders editions."""
+    real_home = _is_real_home(home)
+    if os.name == "nt":
+        base = Path(os.environ["APPDATA"]) if (real_home and os.environ.get("APPDATA")) else (home / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = home / "Library" / "Application Support"
+    else:
+        base = Path(os.environ["XDG_CONFIG_HOME"]) if (real_home and os.environ.get("XDG_CONFIG_HOME")) else (home / ".config")
+    out: list[Path] = []
+    for app in ("Code", "Code - Insiders"):
+        if _safe_is_dir(base / app):
+            out.append(base / app / "User" / "mcp.json")
+    return out
+
+
+def _strip_jsonc(text: str) -> str:
+    """Strips // comments, /* */ comments, and trailing commas outside JSON strings."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    no_comments = "".join(out)
+    cleaned: list[str] = []
+    i, n = 0, len(no_comments)
+    in_str = False
+    while i < n:
+        ch = no_comments[i]
+        if in_str:
+            cleaned.append(ch)
+            if ch == "\\" and i + 1 < n:
+                cleaned.append(no_comments[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            cleaned.append(ch)
+        elif ch == ",":
+            j = i + 1
+            while j < n and no_comments[j].isspace():
+                j += 1
+            if j >= n or no_comments[j] not in ("}", "]"):
+                cleaned.append(ch)
+        else:
+            cleaned.append(ch)
+        i += 1
+    return "".join(cleaned).strip()
+
+
+def _parse_jsonc(text: str) -> dict:
+    """Parses VS Code JSONC text into a JSON object dict."""
+    cleaned = _strip_jsonc(text)
+    if not cleaned:
+        return {}
+    doc = json.loads(cleaned)
+    if not isinstance(doc, dict):
+        raise ValueError("mcp.json must contain a JSON object")
+    return doc
 
 
 def _safe_is_dir(p: Path) -> bool:
@@ -73,6 +165,11 @@ def _mcp_spec(name: str, home: Path, bin_dir: Path) -> dict:
         }
     if name == "context7":
         return {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]}
+    if name == "agentic-mcp":
+        return {
+            "command": sys.executable,
+            "args": ["-I", str(REPO / "scripts" / "agentic_cli.py"), "mcp", "serve"],
+        }
     return {"command": "npx", "args": ["-y", "chrome-devtools-mcp@latest"]}
 
 
@@ -95,9 +192,72 @@ def _read_codex_managed_block(codex_toml: Path, home: Path, bin_dir: Path) -> di
     if not m:
         return found
     for sname in re.findall(r"(?m)^\s*\[mcp_servers\.([A-Za-z0-9_-]+)\]\s*$", m.group(1)):
-        if sname in ("mcpls", "context7", "chrome-devtools"):
+        if sname in _MANAGED_MCP_NAMES:
             found[sname] = _mcp_spec(sname, home, bin_dir)
     return found
+
+
+def _vscode_has_server(home: Path, name: str) -> bool:
+    for p in _vscode_mcp_files(home):
+        if _safe_is_file(p):
+            try:
+                doc = _parse_jsonc(p.read_text(encoding="utf-8", errors="replace"))
+                servers = doc.get("servers")
+                if isinstance(servers, dict) and name in servers:
+                    return True
+            except (OSError, ValueError):
+                pass
+    return False
+
+
+def _drop_if_empty_vscode(path: Path) -> None:
+    try:
+        doc = _parse_jsonc(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return
+    if all(k in ("servers", "inputs") and not doc[k] for k in doc):
+        try:
+            path.unlink()
+            backup = path.with_name(f"{path.name}.agentic-backup")
+            if backup.is_file():
+                backup.unlink()
+        except OSError:
+            pass
+
+
+def _toggle_vscode_mcp(name: str, enabled: bool, home: Path, eff_bin: Path) -> bool:
+    files = _vscode_mcp_files(home)
+    if not files:
+        return False
+    changed = False
+    spec = _mcp_spec(name, home, eff_bin)
+    entry = {"type": "http", "url": spec["url"]} if "url" in spec else {"type": "stdio", **spec}
+    for path in files:
+        exists = _safe_is_file(path)
+        if not exists and not enabled:
+            continue
+        doc = _parse_jsonc(path.read_text(encoding="utf-8", errors="replace")) if exists else {}
+        servers = doc.get("servers") if isinstance(doc.get("servers"), dict) else {}
+        if enabled:
+            if servers.get(name) == entry:
+                continue
+            servers[name] = entry
+            doc["servers"] = servers
+            doc.setdefault("inputs", [])
+        else:
+            if name not in servers:
+                continue
+            del servers[name]
+            doc["servers"] = servers
+        backup = path.with_name(f"{path.name}.agentic-backup")
+        if exists and not backup.exists():
+            shutil.copy2(path, backup)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, doc)
+        if not enabled:
+            _drop_if_empty_vscode(path)
+        changed = True
+    return changed
 
 
 def list_tools(home: Path, bin_dir: Path | None = None) -> list[dict]:
@@ -135,6 +295,9 @@ def list_tools(home: Path, bin_dir: Path | None = None) -> list[dict]:
                         pass
             if name in codex_servers:
                 enabled_in.append("codex")
+                installed = True
+            if _vscode_has_server(home, name):
+                enabled_in.append("vscode")
                 installed = True
             if name == "context7" and _safe_is_dir(plugins_root / "context7"):
                 enabled_in.append("agy-plugin")
@@ -231,10 +394,16 @@ def set_tool_state(
     if info["kind"] == "plugin":
         return {"name": name, "enabled": enabled, "changed": _toggle_plugin(name, enabled, home, _is_real_home(home))}
     targets = list(_ALL_MCP_AGENTS) if agent == "all" else [agent]
-    changed = [
-        ag for ag in targets
-        if (_toggle_codex_mcp(name, enabled, home, eff_bin) if ag == "codex" else _toggle_json_mcp(ag, name, enabled, home, eff_bin))
-    ]
+    changed: list[str] = []
+    for ag in targets:
+        if ag == "codex":
+            ok = _toggle_codex_mcp(name, enabled, home, eff_bin)
+        elif ag == "vscode":
+            ok = _toggle_vscode_mcp(name, enabled, home, eff_bin)
+        else:
+            ok = _toggle_json_mcp(ag, name, enabled, home, eff_bin)
+        if ok:
+            changed.append(ag)
     return {"name": name, "enabled": enabled, "changed": changed}
 
 

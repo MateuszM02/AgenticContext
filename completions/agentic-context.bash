@@ -56,7 +56,7 @@ _agentic_context_complete() {
   prev=""
   if [ "$COMP_CWORD" -ge 1 ]; then prev="${COMP_WORDS[COMP_CWORD-1]:-}"; fi
   cmd="${COMP_WORDS[1]:-}"
-  local cmds="help version update status doctor budget usage harden-repo tools extensions ext env memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
+  local cmds="help version update status doctor budget usage harden-repo repo skills browser mcp tools extensions ext env memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
     _ac_comp_words "$cmds -h --help --version" "$cur"
@@ -79,11 +79,47 @@ _agentic_context_complete() {
     harden-repo)
       if [ "$prev" = "--visibility" ]; then _ac_comp_words "all public private" "$cur"; else _ac_comp_words "--all --visibility --dry-run --json -h --help" "$cur"; fi
       ;;
+    repo)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        _ac_comp_words "tree read ml-search setup-models -h --help" "$cur"
+      elif [ "$prev" = "--profile" ]; then
+        _ac_comp_words "small balanced best" "$cur"
+      else
+        _ac_comp_words "--path --ref --recursive --limit --offset --max-chars --language --min-stars --pushed-within --profile --no-ext-check --json -h --help" "$cur"
+      fi
+      ;;
+    skills)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        _ac_comp_words "sync list search get install lint sources -h --help" "$cur"
+      elif [ "$prev" = "--kind" ]; then
+        _ac_comp_words "skill plugin command agent mcp" "$cur"
+      elif [ "$prev" = "--client" ]; then
+        _ac_comp_words "claude agy gemini codex copilot vscode cursor generic rulesync" "$cur"
+      elif [ "$prev" = "--scope" ]; then
+        _ac_comp_words "user project" "$cur"
+      else
+        _ac_comp_words "--kind --source --limit --force --client --scope --overwrite --accept-risks --no-ext-check --json -h --help" "$cur"
+      fi
+      ;;
+    browser)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        _ac_comp_words "open snapshot act navigate extract tabs cookies stop -h --help" "$cur"
+      fi
+      ;;
+    mcp)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        _ac_comp_words "serve -h --help" "$cur"
+      elif [ "$prev" = "--home" ]; then
+        _ac_comp_files d "$cur"
+      else
+        _ac_comp_words "--home --no-ext-check -h --help" "$cur"
+      fi
+      ;;
     tools)
       if [ "$COMP_CWORD" -eq 2 ]; then
         _ac_comp_words "list enable disable -h --help" "$cur"
       elif [ "$prev" = "--agent" ]; then
-        _ac_comp_words "all agy claude codex copilot cursor" "$cur"
+        _ac_comp_words "all agy claude codex copilot cursor vscode" "$cur"
       elif [ "$prev" = "--home" ]; then
         _ac_comp_files d "$cur"
       else

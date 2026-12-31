@@ -293,11 +293,11 @@ def _run_edge_and_cli_checks() -> None:
         assert r_miss.returncode == 2 and "Traceback" not in r_miss.stderr
 
     for agent_name in ("ai-detector.md", "text-humanizer.md"):
-        ap = REPO / ".rulesync" / "subagents" / agent_name
+        ap = REPO / "extensions" / "writing-prose" / "subagents" / agent_name
         fm, body = split_frontmatter(ap.read_text(encoding="utf-8"))
         desc = str(fm.get("description") or "")
         assert fm.get("name") == ap.stem and 20 <= len(desc) <= 150 and "call" in desc.lower() and "ai-text-detect" in body
-    det_fm, _ = split_frontmatter((REPO / ".rulesync" / "subagents" / "ai-detector.md").read_text(encoding="utf-8"))
+    det_fm, _ = split_frontmatter((REPO / "extensions" / "writing-prose" / "subagents" / "ai-detector.md").read_text(encoding="utf-8"))
     assert "disallowedTools" in (det_fm.get("claudecode") or {})
     det_agy_tools = (det_fm.get("antigravity-ide") or {}).get("tools") or []
     assert "write_file" not in det_agy_tools and "edit_file" not in det_agy_tools

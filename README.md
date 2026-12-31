@@ -1,10 +1,10 @@
 # AgenticContext
 
-Shared rules, skills, subagents, hooks, MCP configs, and long-term memory for **Claude Code**, **Google Antigravity (IDE & CLI)**, **GPT Codex**, **GitHub Copilot**, and **Cursor** — installed with one command per OS.
+Shared **Core** rules, skills, subagents, hooks, security scanners, LSP configs, and long-term memory — plus 11 opt-in use-case **Extensions** — for **Claude Code**, **Google Antigravity (IDE & CLI)**, **GPT Codex**, **GitHub Copilot**, and **Cursor**, installed with one command per OS.
 
 ## Install
 
-Requires Git, GitHub CLI (`gh`), Python 3.10+, and Node 22.22+ (`install.sh` installs missing tools via Homebrew on macOS; `install.ps1` installs Git, `gh`, Python, Node, and Claude Code via winget on Windows).
+Requires Git, GitHub CLI (`gh`), Python 3.10+, and Node 22.22+ uniformly across macOS, Linux, and Windows. On **first install**, the installer lists any missing Core dependencies with estimated download sizes and asks for `yes`/`no` approval (`no` aborts the entire install). Updates only notify about new Core dependencies without prompting.
 
 **macOS / Linux:**
 
@@ -12,7 +12,7 @@ Requires Git, GitHub CLI (`gh`), Python 3.10+, and Node 22.22+ (`install.sh` ins
 gh repo clone MateuszM02/AgenticContext "$HOME/AgenticContext" && bash "$HOME/AgenticContext/install.sh"
 ```
 
-*(If `gh` is not installed yet on macOS: `brew install gh && gh auth login -w -p https` first.)*
+*(Linux includes automatic package-manager and rootless SHA-256 `gh` / Node 24 LTS fallbacks. If `gh` is not installed yet on macOS, `install.sh` offers to install it via Homebrew.)*
 
 **Windows (PowerShell):**
 
@@ -20,17 +20,24 @@ gh repo clone MateuszM02/AgenticContext "$HOME/AgenticContext" && bash "$HOME/Ag
 $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install -e --id GitHub.cli; $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); gh auth login -w -p https; gh repo clone MateuszM02/AgenticContext "$HOME\AgenticContext"; powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\AgenticContext\install.ps1"
 ```
 
+On first install only **Core** tools are installed by default. One interactive terminal step lets you multi-select optional extensions (all OFF by default), explicitly states that selecting an extension downloads/installs it with its estimated size, and asks for confirmation (`[y] Yes`, `[a] Yes and don't ask again`, `[n] No`).
+
 ## Quick Commands
 
 | Command | Purpose |
 | --- | --- |
 | `agentic-context status [--json]` | Show version, memory store, target configs, and git hook state |
 | `agentic-context doctor [--fix] [--json]` | Check rules, JSON/TOML configs, hooks, memory, and lockfile; `--fix` repairs safe drift |
+| `agentic-context ext [list\|select\|install\|remove\|info\|confirm]` | List, interactively select, install, or remove use-case extension bundles (`extensions` alias) |
+| `agentic-context repo <tree\|read\|ml-search\|setup-models>` | Inspect remote GitHub repos without cloning (`repos`) or run local semantic search (`ml-repo-search`) |
+| `agentic-context skills <sync\|list\|search\|get\|install\|lint\|sources>` | Search, lint, and install agent skills/plugins (`skills-hub` ext) |
+| `agentic-context browser <open\|snapshot\|act\|navigate\|extract\|tabs\|cookies\|stop>` | Drive stealth Camoufox browser (`stealth-browser` ext) |
+| `agentic-context mcp serve [--home DIR]` | Run pure-Python stdio JSON-RPC 2.0 MCP server (`mcp-bridge` ext) |
+| `agentic-context tools [list\|enable\|disable] [--agent ...]` | Inspect or toggle optional plugins and MCPs (incl. `agentic-mcp` and `--agent vscode`) |
 | `agentic-context budget [--bench] [--json]` | Measure startup token footprint and hook latency across all 5 agents |
 | `agentic-context usage [--refresh] [--json]` | Show cached subscription quota remaining (`agy`, `claude`, `codex`, `cursor`) |
 | `agentic-context harden-repo [REPO\|--all] [--dry-run] [--json]` | Protect default branch, lock Actions token to `read`, disable auto-merge, and enable secret scanning on public repos |
-| `agentic-context tools [list\|enable\|disable]` | Inspect or toggle optional plugins (`cbm`, `fast-anything`, `egm`) and MCPs (`chrome-devtools`, `mcpls`, `context7`) |
-| `agentic-context env [list\|edit\|set\|reset]` | View or edit managed env var paths (`AGENTIC_CONTEXT_DIR`, `CLAUDE_GLOBAL_DIR`, `APPFORGE_MEMORY_DIR`, `AGENTIC_LOCAL_GUARDS_FILE`) via default or OS file explorer |
+| `agentic-context env [list\|edit\|set\|reset]` | View or edit managed env var paths (`AGENTIC_CONTEXT_DIR`, `CLAUDE_GLOBAL_DIR`, `APPFORGE_MEMORY_DIR`, `AGENTIC_LOCAL_GUARDS_FILE`) |
 | `agentic-context update [--dry-run] [--force]` | Pull updates, re-run `install.py`, and print delta notes from `CHANGELOG.md` |
 | `agentic-context memory recall "<query>"` | Query the shared Markdown memory store (`write`, `update`, `sync`, `consolidate`) |
 | `agentic-context scan [PATH] [--all]` | Run offline Trivy + Opengrep scan (`security-scan`) |
@@ -38,6 +45,7 @@ $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install 
 
 ## Table of Contents
 
+- [Extensions](#extensions)
 - [What `install.py` configures](#what-installpy-configures)
 - [Local customization](#local-customization)
 - [Update and uninstall](#update-and-uninstall)
@@ -50,16 +58,36 @@ $ErrorActionPreference = 'Stop'; winget install -e --id Git.Git; winget install 
 - [Known gaps](#known-gaps)
 - [License](#license)
 
+## Extensions
+
+Core stays universal (memory, planning, coding, verification, security scan, `rtk`, LSP/`mcpls`, `context7`). Everything use-case-specific lives in opt-in extensions (all OFF by default on first install):
+
+| Extension ID | Est. Size | Purpose |
+| --- | --- | --- |
+| `repos` | ~1 MB | GitHub search, health, remote `repo tree`/`repo read`, `harden-repo` |
+| `skills-hub` | ~5 MB | FTS5 catalog to search, lint & install skills/plugins (`skillspector`, `skill-plugin-packager`) |
+| `web-browser` | ~35 MB | Keyless web search, page extraction (`web-research`), `frontend-design`, `localhost-web-ui`, UI subagents |
+| `stealth-browser` | ~320 MB | On-demand Camoufox anti-bot Firefox browser sidecar (`agentic-context browser`) |
+| `ml-repo-search` | ~0.2-2.6GB | On-demand RepoRadar local ONNX/GGUF semantic repo search (`agentic-context repo ml-search`) |
+| `mcp-bridge` | ~0 MB | Pure-Python stdio MCP server (`agentic-context mcp serve`) + VS Code `mcp.json` |
+| `agensi` | ~0 MB | Agensi skills marketplace remote HTTP MCP |
+| `cross-os-ci` | ~10 MB | Cross-OS CLIs, PowerShell audits & 3-OS CI (`cross-os-cli-kit`, `ci-cd-workflows`, `actionlint`) |
+| `code-analysis` | ~45 MB | Code graph (`codebase-memory-mcp`), `ast-grep`/`sg`, `fast-anything`, `mcp2cli`, EGM plugin |
+| `data-and-llms` | ~15 MB | `sqlite-sync-safe`, `subscription-cli-llm`, `state-and-sync-auditor`, `eval-regression-analyst`, `sqlite-utils` |
+| `writing-prose` | ~0 MB | EN/PL AI-text detector & humanizer (`ai-text-detect`, `ai-detector`, `text-humanizer`) |
+
+Manage extensions anytime with `agentic-context ext list`, `agentic-context ext select`, `agentic-context ext install <id...>`, `agentic-context ext remove <id...> [--purge]`, or `agentic-context ext confirm [status|reset|skip]`.
+
 ## What `install.py` configures
 
 - Regenerates the `memory-archive` skill from `memory-engine/store` and installs pinned, non-deprecated npm packages (`rulesync`, language servers) into `node_modules/`.
 - Sets `AGENTIC_CONTEXT_DIR`, `CLAUDE_GLOBAL_DIR` (compat alias), `APPFORGE_MEMORY_DIR`, and `AGENTIC_LOCAL_GUARDS_FILE` (Windows user env or managed block in `~/.zshrc` / `~/.bashrc`) and adds `~/.local/bin` to `PATH`. On first install (or update when a new env var is missing locally), interactive runs prompt for each unconfigured variable with its default shown in parentheses or the OS-native file explorer (`--defaults`/`-y` accepts defaults; `--reconfigure-env` re-prompts all; `agentic-context env edit` changes them later).
-- Installs pinned `rtk` (Apache-2.0 edition), `trivy`, `opengrep`, `mcpls`, and `codebase-memory-mcp` binaries into `~/.local/bin` (Windows, macOS, Linux `x86_64`/`arm64`, SHA-256 checked when published), Opengrep rules into `~/.cache/agentic-context/opengrep-rules`, shell completions (`zsh`, `bash`, `pwsh`), and launchers for `agentic-context`, `agentic-doctor`, `agent-memory`, `security-scan`, `ai-text-detect`, `web-research`, and both language servers.
+- Installs pinned Core binaries (`rtk` Apache-2.0 edition, `trivy`, `opengrep`, `mcpls`) into `~/.local/bin` (Windows, macOS, Linux `x86_64`/`arm64`, SHA-256 checked when published), Opengrep rules into `~/.cache/agentic-context/opengrep-rules`, shell completions (`zsh`, `bash`, `pwsh`), and launchers for `agentic-context`, `agentic-doctor`, `agent-memory`, `security-scan`, and both language servers.
 - Runs [rulesync](https://github.com/dyoshikawa/rulesync) across `claudecode`, `antigravity-ide`, `antigravity-cli`, `codexcli`, `copilot`, `copilotcli`, and `cursor`, preserving user-owned `mcpServers`, non-managed hooks, and permissions.
-- Configures `mcpls` and `context7` for non-Antigravity agents (Antigravity uses Marketplace plugins). `chrome-devtools` MCP is opt-in (`agentic-context tools enable chrome-devtools`) and Antigravity plugins `cbm`, `fast-anything`, and `egm` install disabled by default (0 startup tokens).
+- Configures Core `mcpls` and `context7` for non-Antigravity agents (Antigravity uses Marketplace plugins). `agensi`, `chrome-devtools`, `agentic-mcp`, `web-research`, `ai-text-detect`, and `codebase-memory-mcp` are installed only via their extensions.
 - Removes tracked retired items (`RETIRED_SKILLS` / `RETIRED_AGENTS`) despite `rulesync` using `"delete": false`, merges `claude/settings.json`, and installs enabled Claude Code plugins.
 
-After installing, restart Claude Code and Antigravity (or run `source ~/.zshrc`), sign in to `agensi` via `/mcp`, and paste `chat/preferences.md` into claude.ai profile preferences.
+After installing, restart Claude Code and Antigravity (or run `source ~/.zshrc`), paste `chat/preferences.md` into claude.ai profile preferences, and (if you enabled `agensi`) sign in via `/mcp`.
 
 ## Local customization
 
@@ -96,12 +124,13 @@ Uninstall removes managed configs, rules, skills, subagents, hooks, completions,
 | --- | --- | --- |
 | `install.sh`, `install.ps1`, `install.py` | Per-OS bootstrappers and cross-platform installer (writes install manifest) | `~/.local/state/agentic-context/install-manifest.json` |
 | `uninstall.sh`, `uninstall.ps1`, `uninstall.py` | Uninstallers reverting env vars, configs, launchers, caches, `node_modules/`, and tracked system deps | |
-| `agentic/` | Modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `usage`, `usage_providers`, `repo_harden`, `tools_mgr`, `cli_commands`, `doctor_checks`, `guard/`, `memory/`, `plugin/`, `installer/` incl. `hooks_sync.py`) | |
+| `agentic/` | Modular Python core (`common`, `security`, `yaml_frontmatter`, `rules_gen`, `ai_text`, `ai_text_patterns`, `budget`, `usage`, `usage_providers`, `repo_harden`, `github_client`, `repo_inspect`, `mcp_server`, `tools_mgr`, `cli_*`, `doctor_checks`, `cross_os_lint`, `impact`, `extensions/`, `skills_catalog/`, `guard/`, `memory/`, `plugin/`, `installer/`) | |
 | `.rulesync/rules/` | Always-on `global.md` (< 6,000 chars) and generated OS `machine.md` (<= 15 lines) | `~/.claude/`, `~/.gemini/`, `~/.codex/AGENTS.md`, `~/.copilot/instructions/`, `~/.cursor/rules/` |
-| `.rulesync/skills/` | 13 skills (`check-repo`, `cross-os-cli-kit`, `feature-workflow`, `find-repo`, `frontend-design`, `localhost-web-ui`, `memory-archive`, `readme-craft`, `repo-architect`, `sqlite-sync-safe`, `subscription-cli-llm`, `testing-workflow`, `upgrade-loop`) | `~/.claude/skills/`, `~/.gemini/*/skills/`, `~/.agents/skills/`, `~/.copilot/skills/`, `~/.cursor/skills/` |
-| `.rulesync/subagents/` | 14 shared subagents (`adversarial-verifier`, `ai-detector`, `cross-os-auditor`, `eval-regression-analyst`, `fast-explorer`, `repo-optimizer`, `repro-fixture-engineer`, `root-cause-debugger`, `security-auditor`, `skill-plugin-packager`, `state-and-sync-auditor`, `text-humanizer`, `web-researcher`, `web-ui-verifier`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |
+| `.rulesync/skills/` | 6 Core skills (`feature-workflow`, `memory-archive`, `readme-craft`, `repo-architect`, `testing-workflow`, `upgrade-loop`) | `~/.claude/skills/`, `~/.gemini/*/skills/`, `~/.agents/skills/`, `~/.copilot/skills/`, `~/.cursor/skills/` |
+| `.rulesync/subagents/` | 7 Core subagents (`adversarial-verifier`, `fast-explorer`, `plan-critic`, `repo-optimizer`, `repro-fixture-engineer`, `root-cause-debugger`, `security-auditor`) | `~/.claude/agents/`, `~/.gemini/config/agents/`, `~/.codex/agents/`, `~/.copilot/agents/`, `~/.cursor/agents/` |
+| `extensions/` | 11 opt-in extension bundles (8 domain skills, 8 domain subagents, `stealth-browser` & `ml-repo-search` sidecars) | Installed selectively via `agentic-context ext` |
 | `.rulesync/permissions.jsonc`, `.aiignore` | Cross-agent secret-read and destructive-command deny rules and ignore list | `permissions.deny` in Claude / AGY CLI; `~/.gemini/.geminiignore` |
-| `.rulesync/mcp.jsonc`, `hooks.jsonc` | Shared MCP (`agensi`) and 7-target hook registrations | Agent MCP configs and hooks JSON |
+| `.rulesync/mcp.jsonc`, `hooks.jsonc` | Empty Core MCP (optional `agensi` moved to extension) and 7-target hook registrations | Agent MCP configs and hooks JSON |
 | `hooks/` | `dispatch.py` (+ `_dispatch_guards.py`, `_scope_guard.py`, `_hook_io.py`), `pretool.py`, `commit_guard.py`, `agy_guard.py`, `hook_adapter.py`, `memory_recall.py`, `memory_commit.py`, `session_start.py`, `session_end.py`, `verify_stop.py`, `drift_notify.py`, `worktree_setup.py`, `precompact.py`, `git_precommit.py`, `quiet.py`, split hook tests | `~/.config/agentic-context/git-hooks/` (`--with-git-hook`) |
 | `scripts/` | CLI entrypoints (`agentic_cli.py`, `doctor.py`, `scan.py`, `memory_store.py`, `web_research.py`, `ai_text_detect.py`, `statusline.py`, `build_plugin.py`, `build_archive.py`, `update_deps.py`, `sync_chat_prefs.py`) and test/parity suites (incl. `test_usage.py`, `test_harden_repo.py`) | `~/.local/bin/` launchers |
 | `completions/` | Tab completions for `zsh`, `bash`, and `pwsh` | `~/.local/share/agentic-context/completions/` |
@@ -168,11 +197,10 @@ Pinned files (`node_modules`, Windows + macOS/Linux `arm64`/`x86_64` tool binari
 
 ## Known gaps
 
-- `check-repo` and `find-repo` come from the companion Agensi repo (`../Agensi` or `AGENSI_DIR`); copy `repo-finder/skills/<name>/` manually if the build warns about missing source.
 - Inside the Agensi repo, its local-scope `agensi` MCP overrides the global one.
 - Cloud sessions and claude.ai chat do not load local hooks or files; chat uses `chat/preferences.md`.
 - Binary auto-downloads cover Windows (`x86_64`), macOS (`arm64`/`x86_64`), and Linux (`x86_64`/`arm64`).
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE.md) (`Copyright 2026 MateuszM02`): free to use, modify, and redistribute with attribution, while requiring notice of changes and prohibiting claiming ownership or using the author's name/trademarks as endorsement.
+Licensed under the [Apache License, Version 2.0](LICENSE.md) (`Copyright 2026 MateuszM02`): free to use, modify, and redistribute with attribution, while requiring notice of changes and prohibiting claiming ownership or using the author's name/trademarks as endorsement. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for MIT-licensed components and on-demand sidecars.

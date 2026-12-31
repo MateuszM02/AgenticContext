@@ -13,6 +13,7 @@ from agentic import REPO
 from agentic.cli_browser import cmd_browser
 from agentic.cli_env import _env_edit_interactive, _env_list_rows, _env_reload_hint, cmd_env
 from agentic.cli_extensions import cmd_extensions
+from agentic.cli_mcp import cmd_mcp
 from agentic.cli_repo import cmd_repo
 from agentic.cli_skills import cmd_skills
 from agentic.cli_update import (
@@ -64,6 +65,7 @@ __all__ = [
     "cmd_harden_repo",
     "cmd_impact",
     "cmd_lint_os",
+    "cmd_mcp",
     "cmd_repo",
     "cmd_skills",
     "cmd_status",

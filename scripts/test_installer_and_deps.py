@@ -28,7 +28,7 @@ def _load_parity_mod():
     prev_db = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
     try:
-        path = REPO / ".rulesync" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"
+        path = REPO / "extensions" / "cross-os-ci" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"
         spec = importlib.util.spec_from_file_location("check_cli_parity_test_mod", path)
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)

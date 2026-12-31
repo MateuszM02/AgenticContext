@@ -22,6 +22,7 @@ from agentic.cli_commands import (  # noqa: E402
     cmd_harden_repo,
     cmd_impact,
     cmd_lint_os,
+    cmd_mcp,
     cmd_repo,
     cmd_skills,
     cmd_status,
@@ -52,6 +53,7 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
                                  discover, lint, and install agent skills/plugins (skills-hub ext)
   browser <open|snapshot|act|navigate|extract|tabs|cookies|stop>
                                  drive stealth Camoufox browser (stealth-browser ext)
+  mcp serve [--home DIR]         run stdio JSON-RPC MCP server (mcp-bridge ext)
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
   extensions|ext [list|select|install|remove|info|confirm]
                                  manage use-case extension bundles
@@ -87,7 +89,7 @@ _PASS_THROUGH = {
 }
 _HELP_TOPICS = {
     "memory", "scan", "lint-os", "impact", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
-    "version", "update", "status", "budget", "usage", "harden-repo", "repo", "skills", "browser", "tools", "extensions", "ext", "env", "completion",
+    "version", "update", "status", "budget", "usage", "harden-repo", "repo", "skills", "browser", "mcp", "tools", "extensions", "ext", "env", "completion",
 }
 _CMD_HANDLERS = {
     "version": cmd_version,
@@ -98,6 +100,7 @@ _CMD_HANDLERS = {
     "repo": cmd_repo,
     "skills": cmd_skills,
     "browser": cmd_browser,
+    "mcp": cmd_mcp,
     "lint-os": cmd_lint_os,
     "impact": cmd_impact,
     "tools": cmd_tools,
@@ -200,10 +203,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_br.add_argument("action", choices=("open", "snapshot", "act", "navigate", "extract", "tabs", "cookies", "stop"))
     p_br.add_argument("args", nargs="*", help="arguments forwarded to stealth-browser CLI")
 
+    p_mc = sub.add_parser("mcp")
+    p_mc.add_argument("action", nargs="?", choices=("serve",), default="serve")
+    p_mc.add_argument("--home", type=Path, help="resolve extensions and memory under this folder instead of HOME")
+    p_mc.add_argument("--no-ext-check", action="store_true", help="expose all MCP tools without checking installed extensions")
+
     p_tl = sub.add_parser("tools")
     p_tl.add_argument("action", nargs="?", choices=("list", "enable", "disable"), default="list")
     p_tl.add_argument("name", nargs="?", help="tool/plugin/MCP name for enable/disable")
-    p_tl.add_argument("--agent", choices=("all", "agy", "claude", "codex", "copilot", "cursor"), default="all")
+    p_tl.add_argument("--agent", choices=("all", "agy", "claude", "codex", "copilot", "cursor", "vscode"), default="all")
     p_tl.add_argument("--home", type=Path, help="manage configs under this folder instead of HOME")
     p_tl.add_argument("--json", action="store_true")
 

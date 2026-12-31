@@ -44,7 +44,7 @@ Register-ArgumentCompleter -Native -CommandName @(
         'forget'      = @('--store')
         'reindex'     = @('--store')
     }
-    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'tools', 'extensions', 'ext', 'env', 'memory', 'scan', 'lint-os', 'impact', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
+    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'repo', 'skills', 'browser', 'mcp', 'tools', 'extensions', 'ext', 'env', 'memory', 'scan', 'lint-os', 'impact', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
 
     $memSub = if ($exeName -eq 'agent-memory' -and $tokens.Count -ge 2) { $tokens[1] } elseif ($tokens.Count -ge 3 -and $tokens[1] -eq 'memory') { $tokens[2] } else { '' }
     $candidates = @()
@@ -55,7 +55,9 @@ Register-ArgumentCompleter -Native -CommandName @(
     } elseif ($prev -eq '--pinned' -and $memSub -eq 'update') {
         $candidates = @('true', 'false')
     } elseif ($prev -eq '--agent') {
-        $candidates = @('all', 'agy', 'claude', 'codex', 'copilot', 'cursor')
+        $candidates = @('all', 'agy', 'claude', 'codex', 'copilot', 'cursor', 'vscode')
+    } elseif ($prev -eq '--client') {
+        $candidates = @('claude', 'agy', 'gemini', 'codex', 'copilot', 'vscode', 'cursor', 'generic', 'rulesync')
     } elseif ($prev -eq '--provider') {
         $candidates = @('all', 'agy', 'claude', 'codex', 'cursor')
     } elseif ($prev -eq '--visibility') {
@@ -101,6 +103,32 @@ Register-ArgumentCompleter -Native -CommandName @(
                 'budget'       { $candidates = @('--home', '--bench', '--json', '-h', '--help') }
                 'usage'        { $candidates = @('--provider', '--refresh', '--json', '-h', '--help') }
                 'harden-repo'  { $candidates = @('--all', '--visibility', '--dry-run', '--json', '-h', '--help') }
+                'repo'         {
+                    if ($argIdx -le 2) {
+                        $candidates = @('tree', 'read', 'ml-search', 'setup-models', '-h', '--help')
+                    } else {
+                        $candidates = @('--path', '--ref', '--recursive', '--limit', '--offset', '--max-chars', '--language', '--min-stars', '--pushed-within', '--profile', '--no-ext-check', '--json', '-h', '--help')
+                    }
+                }
+                'skills'       {
+                    if ($argIdx -le 2) {
+                        $candidates = @('sync', 'list', 'search', 'get', 'install', 'lint', 'sources', '-h', '--help')
+                    } else {
+                        $candidates = @('--kind', '--source', '--limit', '--force', '--client', '--scope', '--overwrite', '--accept-risks', '--no-ext-check', '--json', '-h', '--help')
+                    }
+                }
+                'browser'      {
+                    if ($argIdx -le 2) {
+                        $candidates = @('open', 'snapshot', 'act', 'navigate', 'extract', 'tabs', 'cookies', 'stop', '-h', '--help')
+                    }
+                }
+                'mcp'          {
+                    if ($argIdx -le 2) {
+                        $candidates = @('serve', '-h', '--help')
+                    } else {
+                        $candidates = @('--home', '--no-ext-check', '-h', '--help')
+                    }
+                }
                 'tools'        {
                     if ($argIdx -le 2) {
                         $candidates = @('list', 'enable', 'disable', '-h', '--help')

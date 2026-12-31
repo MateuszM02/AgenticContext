@@ -102,6 +102,9 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/test_coverage_gaps.py",
             "scripts/test_github_and_repo.py",
             "scripts/test_skills_catalog.py",
+            "scripts/test_mcp_bridge.py",
+            "agentic/mcp_server.py",
+            "agentic/cli_mcp.py",
             "scripts/update_deps.py",
         }),
     ),
@@ -296,6 +299,8 @@ def _py(script: str, *args: str, no_bytecode: bool = False) -> list[str]:
 def _run_ecosystem() -> list[tuple[str, bool]]:
     scripts = (
         "scripts/test_ecosystem.py",
+        "scripts/test_extensions.py",
+        "scripts/test_sidecar_extensions.py",
         "scripts/verify_parity.py",
         "scripts/verify_improvements.py",
         "scripts/verify_7_9.py",
@@ -345,6 +350,10 @@ def _run_installers() -> list[tuple[str, bool]]:
         "scripts/test_installer_and_deps.py",
         _run(_py("scripts/test_installer_and_deps.py"), "installers:deps-and-parity"),
     ))
+    results.append((
+        "scripts/test_first_install_gate.py",
+        _run(_py("scripts/test_first_install_gate.py"), "installers:first-install-gate"),
+    ))
 
     with tempfile.TemporaryDirectory(prefix="ac-home-") as tmp:
         ins_ok = _run(_py("install.py", "--home", tmp), "installers:install-smoke")
@@ -370,6 +379,10 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
             _py("scripts/test_memory_audit.py"),
             _py("scripts/test_env_config.py"),
             _py("scripts/test_coverage_gaps.py"),
+            _py("scripts/test_memory_hardening.py"),
+            _py("scripts/test_github_and_repo.py"),
+            _py("scripts/test_skills_catalog.py"),
+            _py("scripts/test_mcp_bridge.py"),
         ),
         "docs": (
             _py(".rulesync/skills/readme-craft/scripts/audit_readme.py", "README.md", no_bytecode=True),

@@ -11,6 +11,10 @@ _agentic_context_comp() {
     'budget:measure startup token footprint and hook latency'
     'usage:show subscription quota remaining (agy/claude/codex/cursor)'
     'harden-repo:protect default branch, lock Actions token, and enable secret scanning'
+    'repo:inspect remote GitHub repo tree/read or run ml-search (repos/ml-repo-search ext)'
+    'skills:discover, lint, and install agent skills/plugins (skills-hub ext)'
+    'browser:drive stealth Camoufox browser (stealth-browser ext)'
+    'mcp:run stdio JSON-RPC MCP server (mcp-bridge ext)'
     'tools:list/enable/disable optional plugins and MCP servers'
     'extensions:manage use-case extension bundles'
     'ext:manage use-case extension bundles (alias for extensions)'
@@ -178,6 +182,79 @@ _agentic_context_comp() {
       flags=('--all:harden all owned repos' '--visibility:filter for --all' '--dry-run:preview without modifying GitHub' '--json:emit JSON report' '-h:show help' '--help:show help')
       _describe -t flags 'harden-repo flag' flags
       ;;
+    repo)
+      local -a repo_cmds=('tree:list remote repo tree' 'read:read remote repo file' 'ml-search:semantic repo search' 'setup-models:download local ONNX/GGUF models')
+      if (( CURRENT == 3 )); then
+        if [[ "$cur" == -* ]]; then
+          flags=('-h:show help' '--help:show help')
+          _describe -t flags 'repo flag' flags
+        else
+          _describe -t subcommands 'repo command' repo_cmds
+        fi
+        return
+      fi
+      if [[ "$prev" == "--profile" ]]; then
+        local -a rprofs=('small' 'balanced' 'best')
+        _describe -t profiles 'profile' rprofs; return
+      fi
+      flags=('--path:subfolder path' '--ref:branch/tag/sha' '--recursive:list full subtree' '--limit:max entries' '--offset:char offset' '--max-chars:max chars' '--language:language filter' '--min-stars:minimum stars' '--pushed-within:days since push' '--profile:model profile' '--no-ext-check:skip ext check' '--json:emit JSON report' '-h:show help' '--help:show help')
+      _describe -t flags 'repo flag' flags
+      ;;
+    skills)
+      local -a sk_cmds=('sync:sync catalog sources' 'list:list indexed items' 'search:search skills and plugins' 'get:fetch item metadata and SKILL.md' 'install:install item into agent' 'lint:lint local skill path' 'sources:manage catalog sources')
+      if (( CURRENT == 3 )); then
+        if [[ "$cur" == -* ]]; then
+          flags=('-h:show help' '--help:show help')
+          _describe -t flags 'skills flag' flags
+        else
+          _describe -t subcommands 'skills command' sk_cmds
+        fi
+        return
+      fi
+      if [[ "$prev" == "--kind" ]]; then
+        local -a skinds=('skill' 'plugin' 'command' 'agent' 'mcp')
+        _describe -t kinds 'kind' skinds; return
+      fi
+      if [[ "$prev" == "--client" ]]; then
+        local -a sclients=('claude' 'agy' 'gemini' 'codex' 'copilot' 'vscode' 'cursor' 'generic' 'rulesync')
+        _describe -t clients 'client' sclients; return
+      fi
+      if [[ "$prev" == "--scope" ]]; then
+        local -a sscopes=('user' 'project')
+        _describe -t scopes 'scope' sscopes; return
+      fi
+      flags=('--kind:filter kind' '--source:filter source' '--limit:max results' '--force:force re-sync' '--client:target client' '--scope:install scope' '--overwrite:overwrite existing' '--accept-risks:accept lint risk flags' '--no-ext-check:skip ext check' '--json:emit JSON report' '-h:show help' '--help:show help')
+      _describe -t flags 'skills flag' flags
+      ;;
+    browser)
+      local -a br_cmds=('open:open URL' 'snapshot:accessibility snapshot' 'act:interact with element ref' 'navigate:navigate tab to URL' 'extract:extract readable page content' 'tabs:list open tabs' 'cookies:manage browser cookies' 'stop:stop browser daemon')
+      if (( CURRENT == 3 )); then
+        if [[ "$cur" == -* ]]; then
+          flags=('-h:show help' '--help:show help')
+          _describe -t flags 'browser flag' flags
+        else
+          _describe -t subcommands 'browser command' br_cmds
+        fi
+        return
+      fi
+      ;;
+    mcp)
+      local -a mcp_cmds=('serve:run stdio JSON-RPC MCP server')
+      if (( CURRENT == 3 )); then
+        if [[ "$cur" == -* ]]; then
+          flags=('-h:show help' '--help:show help')
+          _describe -t flags 'mcp flag' flags
+        else
+          _describe -t subcommands 'mcp command' mcp_cmds
+        fi
+        return
+      fi
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      flags=('--home:custom home dir' '--no-ext-check:expose all tools' '-h:show help' '--help:show help')
+      _describe -t flags 'mcp flag' flags
+      ;;
     tools)
       if (( CURRENT == 3 )); then
         if [[ "$cur" == -* ]]; then
@@ -189,7 +266,7 @@ _agentic_context_comp() {
         return
       fi
       if [[ "$prev" == "--agent" ]]; then
-        agents=('all' 'agy' 'claude' 'codex' 'copilot' 'cursor')
+        agents=('all' 'agy' 'claude' 'codex' 'copilot' 'cursor' 'vscode')
         _describe -t agents 'agent' agents; return
       fi
       if [[ "$prev" == "--home" ]]; then

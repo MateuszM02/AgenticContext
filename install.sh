@@ -256,7 +256,8 @@ install_linux_gh_rootless() {
     *) echo "Unsupported Linux arch for gh tarball: $raw_arch" >&2; return 1 ;;
   esac
   tmpdir="$(mktemp -d)"
-  tag="$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
+  curl -fsSL https://api.github.com/repos/cli/cli/releases/latest -o "$tmpdir/gh-release.json"
+  tag="$(grep -m1 '"tag_name"' "$tmpdir/gh-release.json" | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
   [ -n "$tag" ] || { rm -rf "$tmpdir"; return 1; }
   local ver="${tag#v}"
   asset="gh_${ver}_linux_${arch}.tar.gz"
@@ -278,7 +279,7 @@ install_linux_gh_rootless() {
 }
 
 install_linux_node_rootless() {
-  local arch raw_arch shas line asset expected actual tmpdir dest
+  local arch raw_arch line asset expected actual tmpdir dest
   raw_arch="$(uname -m)"
   case "$raw_arch" in
     x86_64|amd64) arch="x64" ;;

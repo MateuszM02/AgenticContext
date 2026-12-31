@@ -10,7 +10,14 @@ import tempfile
 from pathlib import Path
 
 from agentic import REPO
-from agentic.common import MANIFEST_REL, mcp_servers_of, read_json, remove_if_empty, run_cmd, write_json
+from agentic.common import (
+    MANIFEST_REL,
+    mcp_servers_of,
+    read_json,
+    remove_if_empty,
+    run_cmd,
+    write_json,
+)
 from agentic.extensions.registry import EXT_BY_ID, ExtensionSpec, validate_extension_ids
 from agentic.installer.deps import bin_path, ensure_tool
 from agentic.installer.ecosystem import (
@@ -202,6 +209,12 @@ def _remove_ext_mcps(spec: ExtensionSpec, home: Path) -> None:
         from agentic.common import strip_managed_block
 
         strip_managed_block(codex_toml, start="# >>> AgenticContext Ext MCP >>>", end="# <<< AgenticContext Ext MCP <<<")
+    if spec.opt_in_mcps:
+        from agentic.tools_mgr import _TOOL_CATALOG, _toggle_vscode_mcp
+
+        for name in spec.opt_in_mcps:
+            if name in _TOOL_CATALOG:
+                _toggle_vscode_mcp(name, False, home, home / ".local" / "bin")
 
 
 def remove_extension_customizations(ext_id: str, home: Path) -> None:
@@ -298,6 +311,10 @@ def install_extensions(
                 ensure_web_research(home, eff_bin)
             if spec.agy_disabled_plugins:
                 ensure_antigravity_disabled_plugins(home, eff_bin, run_network=True)
+        if eid == "mcp-bridge":
+            from agentic.tools_mgr import set_tool_state
+
+            set_tool_state("agentic-mcp", True, home, bin_dir=eff_bin, agent="all")
         if "ai-text-detect" in spec.launchers and run_network:
             launcher(eff_bin, "ai-text-detect", sys.executable, repo / "scripts" / "ai_text_detect.py", flags=("-I",))
         if spec.sidecar:

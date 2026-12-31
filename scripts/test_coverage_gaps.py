@@ -266,8 +266,18 @@ class TestSkillAndAgentVisibility(unittest.TestCase):
     def test_all_skills_and_subagents_visible_in_upgrade_loop_and_targets(self) -> None:
         from agentic.yaml_frontmatter import split_frontmatter
 
-        skills = sorted(p.name for p in (REPO / ".rulesync" / "skills").iterdir() if p.is_dir())
-        agents = sorted(p.stem for p in (REPO / ".rulesync" / "subagents").glob("*.md"))
+        skill_paths = sorted(
+            p for p in (REPO / ".rulesync" / "skills").iterdir() if p.is_dir()
+        ) + sorted(
+            p for ext in (REPO / "extensions").iterdir() if (ext / "skills").is_dir()
+            for p in (ext / "skills").iterdir() if p.is_dir()
+        )
+        agent_paths = sorted((REPO / ".rulesync" / "subagents").glob("*.md")) + sorted(
+            p for ext in (REPO / "extensions").iterdir() if (ext / "subagents").is_dir()
+            for p in (ext / "subagents").glob("*.md")
+        )
+        skills = [p.name for p in skill_paths]
+        agents = [p.stem for p in agent_paths]
         self.assertGreaterEqual(len(skills), 14)
         self.assertGreaterEqual(len(agents), 15)
 
@@ -277,14 +287,14 @@ class TestSkillAndAgentVisibility(unittest.TestCase):
         self.assertEqual(missing_sk, [], f"skills missing from upgrade-loop/SKILL.md: {missing_sk}")
         self.assertEqual(missing_ag, [], f"subagents missing from upgrade-loop/SKILL.md: {missing_ag}")
 
-        for sk in skills:
-            fm, _ = split_frontmatter((REPO / ".rulesync" / "skills" / sk / "SKILL.md").read_text(encoding="utf-8"))
+        for sk_path in skill_paths:
+            fm, _ = split_frontmatter((sk_path / "SKILL.md").read_text(encoding="utf-8"))
             targets = fm.get("targets")
-            self.assertTrue(targets is None or targets == ["*"] or targets == "*", f"restrictive targets on skill {sk}: {targets!r}")
-        for ag in agents:
-            fm, _ = split_frontmatter((REPO / ".rulesync" / "subagents" / f"{ag}.md").read_text(encoding="utf-8"))
+            self.assertTrue(targets is None or targets == ["*"] or targets == "*", f"restrictive targets on skill {sk_path.name}: {targets!r}")
+        for ag_path in agent_paths:
+            fm, _ = split_frontmatter(ag_path.read_text(encoding="utf-8"))
             targets = fm.get("targets")
-            self.assertTrue(targets is None or targets == ["*"] or targets == "*", f"restrictive targets on subagent {ag}: {targets!r}")
+            self.assertTrue(targets is None or targets == ["*"] or targets == "*", f"restrictive targets on subagent {ag_path.stem}: {targets!r}")
 
 
 if __name__ == "__main__":
