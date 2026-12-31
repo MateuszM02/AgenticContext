@@ -21,6 +21,7 @@ from agentic.cli_commands import (  # noqa: E402
     cmd_harden_repo,
     cmd_impact,
     cmd_lint_os,
+    cmd_repo,
     cmd_status,
     cmd_tools,
     cmd_update as _cmd_update_impl,
@@ -44,6 +45,7 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   budget [--bench] [--json]      measure startup token footprint and hook latency across 5 agents
   usage [--refresh] [--json]     show cached subscription quota remaining (agy/claude/codex/cursor)
   harden-repo [REPO|--all]       protect default branch, lock Actions token, and enable secret scanning
+  repo <tree|read> <owner/repo>  inspect remote GitHub repo tree or file without cloning (repos ext)
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
   extensions|ext [list|select|install|remove|info|confirm]
                                  manage use-case extension bundles
@@ -79,7 +81,7 @@ _PASS_THROUGH = {
 }
 _HELP_TOPICS = {
     "memory", "scan", "lint-os", "impact", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
-    "version", "update", "status", "budget", "usage", "harden-repo", "tools", "extensions", "ext", "env", "completion",
+    "version", "update", "status", "budget", "usage", "harden-repo", "repo", "tools", "extensions", "ext", "env", "completion",
 }
 _CMD_HANDLERS = {
     "version": cmd_version,
@@ -87,6 +89,7 @@ _CMD_HANDLERS = {
     "budget": cmd_budget,
     "usage": cmd_usage,
     "harden-repo": cmd_harden_repo,
+    "repo": cmd_repo,
     "lint-os": cmd_lint_os,
     "impact": cmd_impact,
     "tools": cmd_tools,
@@ -153,6 +156,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hr.add_argument("--visibility", choices=("all", "public", "private"), default="all", help="filter for --all")
     p_hr.add_argument("--dry-run", action="store_true", help="preview changes without modifying GitHub settings")
     p_hr.add_argument("--json", action="store_true")
+
+    p_rp = sub.add_parser("repo")
+    p_rp.add_argument("action", choices=("tree", "read"))
+    p_rp.add_argument("target", help="owner/repo or GitHub URL")
+    p_rp.add_argument("file_path", nargs="?", help="file path inside repo (for read)")
+    p_rp.add_argument("--path", default="", help="subfolder path (for tree)")
+    p_rp.add_argument("--ref", default="HEAD", help="branch, tag, or commit SHA")
+    p_rp.add_argument("--recursive", action="store_true", help="list whole subtree")
+    p_rp.add_argument("--limit", type=int, default=500, help="max tree entries")
+    p_rp.add_argument("--offset", type=int, default=0, help="character offset (for read)")
+    p_rp.add_argument("--max-chars", type=int, default=40000, help="max chars per read chunk")
+    p_rp.add_argument("--no-ext-check", action="store_true", help="bypass installed extension check")
+    p_rp.add_argument("--json", action="store_true")
 
     p_tl = sub.add_parser("tools")
     p_tl.add_argument("action", nargs="?", choices=("list", "enable", "disable"), default="list")

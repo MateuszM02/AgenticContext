@@ -48,6 +48,7 @@ For each repository it prints what the project is (stars, forks, language, licen
 ## Reference Index
 
 - **`scripts/health.py`** — the check; `python scripts/health.py --help` lists its arguments.
+- **`agentic-context repo tree|read <owner/repo>`** — zero-clone remote tree and file reader (quota-free ETag + raw cache).
 - **find-repo skill** — finds the candidates to check.
 
 ## When To Use This Skill
