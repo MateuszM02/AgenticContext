@@ -280,7 +280,6 @@ def install_extensions(
     emit=print,
 ) -> list[str]:
     """Installs one or more extensions, deploys their customizations, and records them in manifest."""
-    del profile  # consumed by sidecar extensions starting in Wave 6
     valid = validate_extension_ids(ext_ids)
     if not valid:
         return get_installed_extensions(home)
@@ -302,7 +301,12 @@ def install_extensions(
         if "ai-text-detect" in spec.launchers and run_network:
             launcher(eff_bin, "ai-text-detect", sys.executable, repo / "scripts" / "ai_text_detect.py", flags=("-I",))
         if spec.sidecar:
-            emit(f"note: '{eid}' sidecar runtime installer will activate in its module setup (run `agentic-context ext info {eid}`).")
+            if run_network:
+                from agentic.extensions.sidecar import install_sidecar
+
+                install_sidecar(eid, home, repo=repo, profile=profile, emit=emit)
+            else:
+                emit(f"note: skipped network sidecar install for '{eid}' (--no-network).")
 
     merged = sorted(set(get_installed_extensions(home)) | set(valid))
     set_installed_extensions(home, merged)

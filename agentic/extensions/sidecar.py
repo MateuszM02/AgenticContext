@@ -1,0 +1,133 @@
+"""On-demand sidecar installer with SHA-256 verification and strict tar traversal/symlink rejection."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from agentic import REPO
+from agentic.common import is_safe_path_inside
+from agentic.github_client import UA
+
+MAX_SIDECAR_TARBALL_BYTES = 100 * 1024 * 1024
+
+
+def sidecar_install_dir(home: Path, ext_id: str) -> Path:
+    return home.resolve() / ".local" / "share" / "agentic-context" / "extensions" / ext_id
+
+
+def load_upstream_manifest(ext_id: str, repo: Path = REPO) -> dict:
+    path = repo / "extensions" / ext_id / "upstream.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def safe_extract_tar_gz(archive_bytes: bytes, dest: Path, *, strip_top: bool = True) -> int:
+    """Safely extracts a .tar.gz strictly inside `dest`, rejecting `..`, absolute paths, and links."""
+    root = dest.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
+        for member in tf.getmembers():
+            if member.issym() or member.islnk() or member.isdev():
+                raise ValueError(f"refusing unsafe tar link/device entry: {member.name!r}")
+            raw = member.name.replace("\\", "/")
+            if raw.startswith("/") or re_has_drive(raw):
+                raise ValueError(f"refusing absolute tar entry: {member.name!r}")
+            parts = [p for p in raw.split("/") if p and p != "."]
+            if ".." in parts:
+                raise ValueError(f"refusing path traversal tar entry: {member.name!r}")
+            if strip_top:
+                parts = parts[1:]
+            if not parts:
+                continue
+            target = root.joinpath(*parts)
+            if not is_safe_path_inside(root, target):
+                raise ValueError(f"refusing escaping tar entry: {member.name!r}")
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                src = tf.extractfile(member)
+                if src is None:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(src.read())
+                if member.mode & 0o111 and os.name == "posix":
+                    target.chmod(0o755)
+                count += 1
+    return count
+
+
+def re_has_drive(name: str) -> bool:
+    return len(name) >= 2 and name[1] == ":" and name[0].isalpha()
+
+
+def verify_sha256(data: bytes, expected_hex: str) -> None:
+    """Verifies SHA-256 digest (fail-closed when expected_hex is non-empty)."""
+    want = (expected_hex or "").strip().lower()
+    if not want:
+        return
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        raise ValueError(f"sidecar SHA-256 mismatch: expected {want}, got {got}")
+
+
+def install_sidecar(
+    ext_id: str,
+    home: Path,
+    *,
+    repo: Path = REPO,
+    profile: str | None = None,
+    emit=print,
+) -> Path:
+    """Downloads pinned upstream tarball and sets up node_modules/bundle inside ~/.local/share/agentic-context/extensions/<id>."""
+    meta = load_upstream_manifest(ext_id, repo=repo)
+    dest = sidecar_install_dir(home, ext_id)
+    upstream_dir = dest / "upstream"
+    marker = dest / ".installed-commit"
+    commit = str(meta["commit"])
+
+    if not marker.is_file() or marker.read_text(encoding="utf-8").strip() != commit:
+        url = str(meta["tarball_url"])
+        emit(f"downloading {ext_id} upstream ({meta['repo']}@{commit[:7]})...")
+        req = Request(url, headers={"User-Agent": UA})
+        with urlopen(req, timeout=120) as resp:
+            raw = resp.read(MAX_SIDECAR_TARBALL_BYTES + 1)
+        if len(raw) > MAX_SIDECAR_TARBALL_BYTES:
+            raise ValueError(f"{ext_id} tarball exceeds {MAX_SIDECAR_TARBALL_BYTES} bytes")
+        verify_sha256(raw, str(meta.get("sha256") or ""))
+        shutil.rmtree(upstream_dir, ignore_errors=True)
+        safe_extract_tar_gz(raw, upstream_dir, strip_top=True)
+        marker.write_text(commit + "\n", encoding="utf-8")
+
+    ext_src = repo / "extensions" / ext_id
+    pkg_src = ext_src / "package.json"
+    if pkg_src.is_file():
+        shutil.copy2(pkg_src, dest / "package.json")
+    for item in ext_src.iterdir():
+        if item.name in ("upstream.json", "package.json"):
+            continue
+        dst_item = dest / item.name
+        if item.is_dir():
+            shutil.copytree(item, dst_item, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, dst_item)
+
+    npm = shutil.which("npm")
+    node = shutil.which("node")
+    if npm and (dest / "package.json").is_file():
+        env = {**os.environ, "CAMOFOX_SKIP_DOWNLOAD": "1"}
+        subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=str(dest), env=env, check=True)
+    if node and (dest / "build.mjs").is_file():
+        subprocess.run([node, str(dest / "build.mjs")], cwd=str(dest), check=True)
+    if node and ext_id == "stealth-browser" and (upstream_dir / "postinstall.js").is_file():
+        env = {**os.environ, "CAMOFOX_SKIP_DOWNLOAD": ""}
+        subprocess.run([node, str(upstream_dir / "postinstall.js")], cwd=str(upstream_dir), env=env, check=False)
+    if node and ext_id == "ml-repo-search" and profile and (dest / "cli.mjs").is_file():
+        subprocess.run([node, str(dest / "cli.mjs"), "setup-models", profile], cwd=str(dest), check=False)
+    return dest

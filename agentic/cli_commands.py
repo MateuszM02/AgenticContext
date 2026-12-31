@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from agentic import REPO
+from agentic.cli_browser import cmd_browser
 from agentic.cli_env import _env_edit_interactive, _env_list_rows, _env_reload_hint, cmd_env
 from agentic.cli_extensions import cmd_extensions
 from agentic.cli_repo import cmd_repo
@@ -55,6 +56,7 @@ __all__ = [
     "_print_update_notes",
     "_resolve_upstream",
     "_run_install_py",
+    "cmd_browser",
     "cmd_budget",
     "cmd_completion",
     "cmd_env",

@@ -3,12 +3,39 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 from agentic.extensions import get_installed_extensions
+from agentic.extensions.sidecar import sidecar_install_dir
 from agentic.github_client import GitHubError
 from agentic.repo_inspect import repo_read_file, repo_tree
+
+
+def _cmd_repo_ml(args: argparse.Namespace, home: Path) -> int:
+    if "ml-repo-search" not in get_installed_extensions(home):
+        print(
+            "Install the 'ml-repo-search' extension first: agentic-context ext install ml-repo-search",
+            file=sys.stderr,
+        )
+        return 2
+    cli_js = sidecar_install_dir(home, "ml-repo-search") / "cli.mjs"
+    node = shutil.which("node")
+    if not cli_js.is_file() or not node:
+        print("ml-repo-search sidecar runtime is missing; re-run: agentic-context ext install ml-repo-search", file=sys.stderr)
+        return 2
+    if args.action == "setup-models":
+        prof = args.target or "balanced"
+        return subprocess.run([node, str(cli_js), "setup-models", prof], check=False).returncode
+    opts = {
+        "profile": args.profile or "balanced",
+        **({"language": args.language} if args.language else {}),
+        **({"minStars": args.min_stars} if args.min_stars is not None else {}),
+        **({"pushedWithinDays": args.pushed_within} if args.pushed_within is not None else {}),
+    }
+    return subprocess.run([node, str(cli_js), "ml-search", args.target, json.dumps(opts)], check=False).returncode
 
 
 def _check_repos_ext(home: Path) -> bool:
@@ -23,6 +50,8 @@ def _check_repos_ext(home: Path) -> bool:
 
 def cmd_repo(args: argparse.Namespace, home: Path | None = None) -> int:
     resolved_home = (home or Path.home()).resolve()
+    if args.action in ("ml-search", "setup-models"):
+        return _cmd_repo_ml(args, resolved_home)
     if not getattr(args, "no_ext_check", False) and not _check_repos_ext(resolved_home):
         return 2
 

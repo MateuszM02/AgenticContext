@@ -14,6 +14,7 @@ if str(REPO) not in sys.path:
 
 from agentic.cli_commands import (  # noqa: E402
     _run_install_py,
+    cmd_browser,
     cmd_budget,
     cmd_completion,
     cmd_env,
@@ -49,6 +50,8 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   repo <tree|read> <owner/repo>  inspect remote GitHub repo tree or file without cloning (repos ext)
   skills <sync|list|search|get|install|lint|sources>
                                  discover, lint, and install agent skills/plugins (skills-hub ext)
+  browser <open|snapshot|act|navigate|extract|tabs|cookies|stop>
+                                 drive stealth Camoufox browser (stealth-browser ext)
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
   extensions|ext [list|select|install|remove|info|confirm]
                                  manage use-case extension bundles
@@ -84,7 +87,7 @@ _PASS_THROUGH = {
 }
 _HELP_TOPICS = {
     "memory", "scan", "lint-os", "impact", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
-    "version", "update", "status", "budget", "usage", "harden-repo", "repo", "skills", "tools", "extensions", "ext", "env", "completion",
+    "version", "update", "status", "budget", "usage", "harden-repo", "repo", "skills", "browser", "tools", "extensions", "ext", "env", "completion",
 }
 _CMD_HANDLERS = {
     "version": cmd_version,
@@ -94,6 +97,7 @@ _CMD_HANDLERS = {
     "harden-repo": cmd_harden_repo,
     "repo": cmd_repo,
     "skills": cmd_skills,
+    "browser": cmd_browser,
     "lint-os": cmd_lint_os,
     "impact": cmd_impact,
     "tools": cmd_tools,
@@ -162,8 +166,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hr.add_argument("--json", action="store_true")
 
     p_rp = sub.add_parser("repo")
-    p_rp.add_argument("action", choices=("tree", "read"))
-    p_rp.add_argument("target", help="owner/repo or GitHub URL")
+    p_rp.add_argument("action", choices=("tree", "read", "ml-search", "setup-models"))
+    p_rp.add_argument("target", nargs="?", default="", help="owner/repo, search need, or model profile")
     p_rp.add_argument("file_path", nargs="?", help="file path inside repo (for read)")
     p_rp.add_argument("--path", default="", help="subfolder path (for tree)")
     p_rp.add_argument("--ref", default="HEAD", help="branch, tag, or commit SHA")
@@ -171,6 +175,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rp.add_argument("--limit", type=int, default=500, help="max tree entries")
     p_rp.add_argument("--offset", type=int, default=0, help="character offset (for read)")
     p_rp.add_argument("--max-chars", type=int, default=40000, help="max chars per read chunk")
+    p_rp.add_argument("--language", help="language filter (for ml-search)")
+    p_rp.add_argument("--min-stars", type=int, help="minimum stars (for ml-search)")
+    p_rp.add_argument("--pushed-within", type=int, help="pushed within N days (for ml-search)")
+    p_rp.add_argument("--profile", choices=("small", "balanced", "best"), help="model profile (for ml-search)")
     p_rp.add_argument("--no-ext-check", action="store_true", help="bypass installed extension check")
     p_rp.add_argument("--json", action="store_true")
 
@@ -187,6 +195,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sk.add_argument("--accept-risks", action="store_true")
     p_sk.add_argument("--no-ext-check", action="store_true")
     p_sk.add_argument("--json", action="store_true")
+
+    p_br = sub.add_parser("browser")
+    p_br.add_argument("action", choices=("open", "snapshot", "act", "navigate", "extract", "tabs", "cookies", "stop"))
+    p_br.add_argument("args", nargs="*", help="arguments forwarded to stealth-browser CLI")
 
     p_tl = sub.add_parser("tools")
     p_tl.add_argument("action", nargs="?", choices=("list", "enable", "disable"), default="list")

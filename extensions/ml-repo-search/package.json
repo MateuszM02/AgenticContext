@@ -1,0 +1,14 @@
+{
+  "name": "agentic-context-ml-repo-search",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "@huggingface/transformers": "^3.8.1",
+    "node-llama-cpp": "^3.22.2",
+    "octokit": "^5.0.5"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0"
+  }
+}
