@@ -3,6 +3,7 @@
 1. **Reuse Gate (before writing code):**
    - Run `find-repo` for the core need and `check-repo` on the top 2–3 candidates.
    - Prefer maintained, permissively licensed (`MIT`, `Apache-2.0`, `BSD`) libraries or CLIs over rebuilding from scratch.
+   - Check for reusable agent skills via `agentic-context skills search "<topic>"` when `skills-hub` is installed.
 2. **Design & Spec Review:**
    - Draft a compact `DESIGN.md` or plan with explicit goal, non-goals, public CLI/API contract, and acceptance checks.
    - Optionally enable `egm` (`customization://egm`) for a fresh-eyes critique before scaffolding.

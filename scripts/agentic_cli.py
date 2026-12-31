@@ -22,6 +22,7 @@ from agentic.cli_commands import (  # noqa: E402
     cmd_impact,
     cmd_lint_os,
     cmd_repo,
+    cmd_skills,
     cmd_status,
     cmd_tools,
     cmd_update as _cmd_update_impl,
@@ -46,6 +47,8 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   usage [--refresh] [--json]     show cached subscription quota remaining (agy/claude/codex/cursor)
   harden-repo [REPO|--all]       protect default branch, lock Actions token, and enable secret scanning
   repo <tree|read> <owner/repo>  inspect remote GitHub repo tree or file without cloning (repos ext)
+  skills <sync|list|search|get|install|lint|sources>
+                                 discover, lint, and install agent skills/plugins (skills-hub ext)
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
   extensions|ext [list|select|install|remove|info|confirm]
                                  manage use-case extension bundles
@@ -81,7 +84,7 @@ _PASS_THROUGH = {
 }
 _HELP_TOPICS = {
     "memory", "scan", "lint-os", "impact", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
-    "version", "update", "status", "budget", "usage", "harden-repo", "repo", "tools", "extensions", "ext", "env", "completion",
+    "version", "update", "status", "budget", "usage", "harden-repo", "repo", "skills", "tools", "extensions", "ext", "env", "completion",
 }
 _CMD_HANDLERS = {
     "version": cmd_version,
@@ -90,6 +93,7 @@ _CMD_HANDLERS = {
     "usage": cmd_usage,
     "harden-repo": cmd_harden_repo,
     "repo": cmd_repo,
+    "skills": cmd_skills,
     "lint-os": cmd_lint_os,
     "impact": cmd_impact,
     "tools": cmd_tools,
@@ -169,6 +173,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rp.add_argument("--max-chars", type=int, default=40000, help="max chars per read chunk")
     p_rp.add_argument("--no-ext-check", action="store_true", help="bypass installed extension check")
     p_rp.add_argument("--json", action="store_true")
+
+    p_sk = sub.add_parser("skills")
+    p_sk.add_argument("action", choices=("sync", "list", "search", "get", "install", "lint", "sources"))
+    p_sk.add_argument("args", nargs="*", help="query, id, path, or source arguments")
+    p_sk.add_argument("--kind", choices=("skill", "plugin", "command", "agent", "mcp"))
+    p_sk.add_argument("--source", help="filter by source key")
+    p_sk.add_argument("--limit", type=int, default=15)
+    p_sk.add_argument("--force", action="store_true", help="force re-sync even if unchanged")
+    p_sk.add_argument("--client", choices=("claude", "agy", "gemini", "codex", "copilot", "vscode", "cursor", "generic", "rulesync"), default="claude")
+    p_sk.add_argument("--scope", choices=("user", "project"), default="user")
+    p_sk.add_argument("--overwrite", action="store_true")
+    p_sk.add_argument("--accept-risks", action="store_true")
+    p_sk.add_argument("--no-ext-check", action="store_true")
+    p_sk.add_argument("--json", action="store_true")
 
     p_tl = sub.add_parser("tools")
     p_tl.add_argument("action", nargs="?", choices=("list", "enable", "disable"), default="list")

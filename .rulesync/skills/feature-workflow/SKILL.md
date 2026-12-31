@@ -12,7 +12,7 @@ Lightweight delivery loop for non-trivial features and multi-file changes (no ma
 
 1. **Research (read-only; no code changes)**
    - Preflight `git status -sb`, branch, and dirty files; avoid mixing unrelated features on one branch.
-   - Check for prior work / existing helpers before building new code (`find-repo`, `check-repo`, codebase grep, `web-researcher` for external docs).
+   - Check for prior work / existing helpers before building new code (`find-repo`, `check-repo`, codebase grep, `web-researcher` for external docs, `agentic-context skills search` if `skills-hub` is installed).
    - Run `<cli> --help`, inspect live CI/runner manifests, and check `agentic-context impact <paths>` before guessing flags, versions, or frozen-test contracts.
    - Map every file to edit plus **one hop** of callers and dependencies both ways (delegate broad surveys to `fast-explorer`); read entry points, adjacent modules, and existing tests.
    - Run the **Divergence Gate**: if the request conflicts with existing specs, docs, or code, **stop and ask** before guessing.

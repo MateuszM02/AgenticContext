@@ -3,6 +3,7 @@
 1. **Baseline & Map (read-only):**
    - Run `python3 scripts/audit_layout.py <repo_path>` for deterministic structural findings.
    - Use `mcpls` (diagnostics/references) or `cbm` (`customization://cbm`) to map callers and change blast radius before moving code.
+   - Search existing agent skills via `agentic-context skills search "<topic>"` when `skills-hub` is installed.
 2. **Tri-Axis Audit:**
    - Delegate to `repo-optimizer` to produce a ranked table covering **time**, **tokens**, and **security**.
    - Delegate to `cross-os-auditor` if the repo ships `.sh`/`.ps1` installers, PowerShell libs, or shell completions.
