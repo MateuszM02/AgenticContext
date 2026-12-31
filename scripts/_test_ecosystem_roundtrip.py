@@ -84,12 +84,13 @@ def _assert_installed_outputs(home: Path) -> None:
     assert "hook_adapter.py" in (home / ".codex" / "hooks.json").read_text()
     assert "hook_adapter.py" in (home / ".copilot" / "hooks" / "copilot-hooks.json").read_text()
     assert "hook_adapter.py" in (home / ".cursor" / "hooks.json").read_text()
+    # Core-only install deploys ONLY .rulesync/skills and .rulesync/subagents (no extension bundles).
     expected_files = (
-        home / ".claude" / "agents" / "web-researcher.md",
+        home / ".claude" / "agents" / "adversarial-verifier.md",
         home / ".gemini" / "config" / "agents" / "repo-optimizer.md",
-        home / ".codex" / "agents" / "web-researcher.toml",
+        home / ".codex" / "agents" / "plan-critic.toml",
         home / ".copilot" / "agents" / "repo-optimizer.agent.md",
-        home / ".cursor" / "agents" / "web-researcher.md",
+        home / ".cursor" / "agents" / "root-cause-debugger.md",
         home / ".agents" / "skills" / "repo-architect" / "SKILL.md",
         home / ".copilot" / "skills" / "repo-architect" / "SKILL.md",
         home / ".cursor" / "skills" / "repo-architect" / "SKILL.md",
@@ -101,12 +102,6 @@ def _assert_installed_outputs(home: Path) -> None:
         home / ".cursor" / "skills" / "testing-workflow" / "SKILL.md",
         home / ".agents" / "skills" / "testing-workflow" / "references" / "edge-case-matrix.md",
         home / ".copilot" / "skills" / "testing-workflow" / "references" / "mocking-and-anti-patterns.md",
-        home / ".agents" / "skills" / "frontend-design" / "SKILL.md",
-        home / ".copilot" / "skills" / "frontend-design" / "SKILL.md",
-        home / ".cursor" / "skills" / "frontend-design" / "SKILL.md",
-        home / ".agents" / "skills" / "frontend-design" / "references" / "craft-and-anti-slop.md",
-        home / ".cursor" / "skills" / "frontend-design" / "references" / "hardening-and-a11y.md",
-        home / ".agents" / "skills" / "cross-os-cli-kit" / "references" / "installers-and-completions.md",
         home / ".claude" / "skills" / "readme-craft" / "SKILL.md",
         home / ".gemini" / "config" / "skills" / "readme-craft" / "SKILL.md",
         home / ".agents" / "skills" / "readme-craft" / "SKILL.md",
@@ -119,17 +114,6 @@ def _assert_installed_outputs(home: Path) -> None:
         home / ".cursor" / "skills" / "feature-workflow" / "SKILL.md",
         home / ".agents" / "skills" / "feature-workflow" / "references" / "spec-and-validation.md",
         home / ".copilot" / "skills" / "feature-workflow" / "references" / "debug-protocol.md",
-        home / ".claude" / "skills" / "ci-cd-workflows" / "SKILL.md",
-        home / ".gemini" / "config" / "skills" / "ci-cd-workflows" / "SKILL.md",
-        home / ".agents" / "skills" / "ci-cd-workflows" / "SKILL.md",
-        home / ".copilot" / "skills" / "ci-cd-workflows" / "SKILL.md",
-        home / ".cursor" / "skills" / "ci-cd-workflows" / "SKILL.md",
-        home / ".agents" / "skills" / "ci-cd-workflows" / "references" / "github-actions-3os.md",
-        home / ".claude" / "agents" / "cross-os-auditor.md",
-        home / ".gemini" / "config" / "agents" / "cross-os-auditor.md",
-        home / ".codex" / "agents" / "cross-os-auditor.toml",
-        home / ".copilot" / "agents" / "cross-os-auditor.agent.md",
-        home / ".cursor" / "agents" / "cross-os-auditor.md",
         home / ".claude" / "agents" / "root-cause-debugger.md",
         home / ".gemini" / "config" / "agents" / "root-cause-debugger.md",
         home / ".codex" / "agents" / "root-cause-debugger.toml",
@@ -143,6 +127,14 @@ def _assert_installed_outputs(home: Path) -> None:
     )
     for p in expected_files:
         assert p.is_file(), f"missing generated file: {p}"
+    # Verify non-Core extension items are NOT installed on Core-only install.
+    for absent in (
+        home / ".claude" / "skills" / "find-repo",
+        home / ".claude" / "skills" / "frontend-design",
+        home / ".claude" / "agents" / "ai-detector.md",
+        home / ".claude" / "agents" / "web-researcher.md",
+    ):
+        assert not absent.exists(), f"extension item leaked into Core install: {absent}"
     all_skills = sorted(d.name for d in (REPO / ".rulesync" / "skills").iterdir() if d.is_dir())
     all_agents = sorted(f.stem for f in (REPO / ".rulesync" / "subagents").glob("*.md"))
     for sk in all_skills:

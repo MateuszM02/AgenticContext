@@ -105,7 +105,7 @@ def check_i8_shared_subagents():
                            cwd=REPO, capture_output=True, text=True)
         assert r.returncode == 0, f"install --home failed: {r.stderr}"
 
-        names = ("adversarial-verifier.md", "security-auditor.md", "fast-explorer.md", "ai-detector.md", "text-humanizer.md")
+        names = ("adversarial-verifier.md", "security-auditor.md", "fast-explorer.md", "plan-critic.md", "root-cause-debugger.md")
         for n in names:
             assert (cl_agents / n).is_file(), f"missing Claude agent {n}"
             assert (ag_agents / n).is_file(), f"missing Antigravity agent {n}"
@@ -115,7 +115,7 @@ def check_i8_shared_subagents():
         assert "haiku" in cl_fast.lower(), f"Claude fast-explorer missing haiku:\n{cl_fast}"
         assert "flash" in ag_fast.lower(), f"Antigravity fast-explorer missing flash:\n{ag_fast}"
 
-        for ro_name in ("adversarial-verifier.md", "ai-detector.md"):
+        for ro_name in ("adversarial-verifier.md", "security-auditor.md"):
             cl_ro = (cl_agents / ro_name).read_text(encoding="utf-8")
             ag_ro = (ag_agents / ro_name).read_text(encoding="utf-8")
             assert "disallowedTools" in cl_ro, f"Claude {ro_name} missing disallowedTools:\n{cl_ro}"
@@ -168,12 +168,12 @@ def check_i9_antigravity_plugin():
         assert "AgenticContext" in rules_txt or "APPFORGE_MEMORY_DIR" in rules_txt
         assert "Windows 11" not in rules_txt if sys.platform == "darwin" else True
 
-        for sk in ("check-repo", "find-repo", "memory-archive"):
+        for sk in ("feature-workflow", "testing-workflow", "memory-archive"):
             assert (plug / "skills" / sk / "SKILL.md").is_file(), f"missing plugin skill {sk}"
-        for ag in ("adversarial-verifier.md", "security-auditor.md", "fast-explorer.md", "ai-detector.md", "text-humanizer.md"):
+        for ag in ("adversarial-verifier.md", "security-auditor.md", "fast-explorer.md", "plan-critic.md", "root-cause-debugger.md"):
             assert (plug / "agents" / ag).is_file(), f"missing plugin agent {ag}"
         assert (plug / "mcp_config.json").is_file()
-        assert "agensi" in json.loads((plug / "mcp_config.json").read_text(encoding="utf-8")).get("mcpServers", {})
+        assert "agensi" not in json.loads((plug / "mcp_config.json").read_text(encoding="utf-8")).get("mcpServers", {})
 
         hooks_data = json.loads((plug / "hooks.json").read_text(encoding="utf-8"))
         hook_block = hooks_data.get("agentic-context") or hooks_data.get("rulesync") or hooks_data

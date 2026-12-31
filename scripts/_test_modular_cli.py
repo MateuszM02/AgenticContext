@@ -29,7 +29,7 @@ def test_plugin_negative_validation_and_no_mcp() -> None:
             (plug / "plugin.json", json.dumps({"name": "ok", "description": "d", "suggestedPrompts": ["a", "b", "c", "d"]})),
             (plug / "rules" / "AGENTS.md", "---\nroot: true\n---\nBody\n"),
             (plug / "rules" / "AGENTS.md", "x" * (plugin.MAX_RULES_BYTES + 1)),
-            (plug / "skills" / "check-repo" / "SKILL.md", "---\nname: check-repo\n---\nNo desc\n"),
+            (plug / "skills" / "feature-workflow" / "SKILL.md", "---\nname: feature-workflow\n---\nNo desc\n"),
             (plug / "agents" / "fast-explorer.md", "---\nname: fast-explorer\n---\nNo desc\n"),
             (plug / "hooks.json", json.dumps({"agentic-context": {"BadEvent": []}})),
             (plug / "hooks.json", json.dumps({"agentic-context": {"SessionStart": ["bad"]}})),

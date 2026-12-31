@@ -110,11 +110,10 @@ def launcher(bin_dir: Path, command: str, program, script, flags: tuple[str, ...
 
 
 def link_commands(bin_dir: Path) -> None:
-    """Writes launchers for language servers, agentic-context, security-scan, agent-memory, and agentic-doctor."""
+    """Writes Core launchers for language servers, agentic-context, security-scan, agent-memory, and agentic-doctor."""
     for command, package in SERVERS.items():
         launcher(bin_dir, command, "node", bin_path(package, command))
     launcher(bin_dir, "agentic-context", sys.executable, REPO / "scripts" / "agentic_cli.py", flags=("-I",))
     launcher(bin_dir, "security-scan", sys.executable, REPO / "scripts" / "scan.py", flags=("-I",))
     launcher(bin_dir, "agent-memory", sys.executable, REPO / "scripts" / "memory_store.py", flags=("-I",))
     launcher(bin_dir, "agentic-doctor", sys.executable, REPO / "scripts" / "doctor.py", flags=("-I",))
-    launcher(bin_dir, "ai-text-detect", sys.executable, REPO / "scripts" / "ai_text_detect.py", flags=("-I",))

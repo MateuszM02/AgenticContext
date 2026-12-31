@@ -35,17 +35,25 @@ from agentic.common import (  # noqa: E402
     upsert_managed_block,
     write_lf,
 )
+from agentic.extensions import (  # noqa: E402
+    EXTENSIONS,
+    confirm_extension_changes,
+    get_installed_extensions,
+    install_extensions,
+    remove_extensions,
+    select_extensions_interactive,
+    sync_installed_extensions,
+    validate_extension_ids,
+)
 from agentic.installer import (  # noqa: E402
+    CORE_PINNED_TOOLS,
     RULES,
     apply_env_vars,
     bin_path,
     confirm_first_install_deps,
-    ensure_antigravity_disabled_plugins,
     ensure_node_modules,
-    ensure_optional_clis,
     ensure_rules,
     ensure_tool,
-    ensure_web_research,
     extract_rules,
     extract_tar_binary,
     fetch_backup,
@@ -122,17 +130,12 @@ def _setup_local_env_and_tools(home: Path, env_vars: dict[str, str]) -> tuple[di
     if prof:
         print(f"updated shell profile: {prof}")
     bin_dir = user_bin()
-    installed_bins = [got for tool in deps()["tools"] if (got := ensure_tool(tool, bin_dir))]
+    installed_bins = [got for tool in CORE_PINNED_TOOLS if (got := ensure_tool(tool, bin_dir))]
     ensure_rules()
     link_commands(bin_dir)
-    wr_bin = ensure_web_research(home, bin_dir)
-    if wr_bin:
-        installed_bins.append(wr_bin)
-    installed_optional_clis = ensure_optional_clis()
-    ensure_antigravity_disabled_plugins(home, bin_dir, run_network=True)
     ext = ".cmd" if os.name == "nt" else ""
-    installed_bins.extend(f"{c}{ext}" for c in (*SERVERS, "agentic-context", "security-scan", "agent-memory", "agentic-doctor", "ai-text-detect"))
-    return env_vars, installed_bins, installed_optional_clis, prof
+    installed_bins.extend(f"{c}{ext}" for c in (*SERVERS, "agentic-context", "security-scan", "agent-memory", "agentic-doctor"))
+    return env_vars, installed_bins, [], prof
 
 
 def _configure_antigravity_plugin_state(home: Path, as_plugin: bool) -> Path | None:
@@ -216,10 +219,17 @@ def main() -> None:
                     help="skip first-install Core dependency prompt (already approved in wrapper)")
     ap.add_argument("--reconfigure-env", action="store_true",
                     help="re-prompt all managed env vars (default vs OS file explorer)")
+    ap.add_argument("--extensions", default="",
+                    help="comma-separated extension IDs to install (non-interactive)")
+    ap.add_argument("--all-extensions", action="store_true",
+                    help="install all optional extensions")
+    ap.add_argument("--select-extensions", action="store_true",
+                    help="open interactive extension multi-select picker")
     ap.add_argument("--quiet-notes", action="store_true",
                     help="suppress release-note output (used by agentic-context update)")
     args = ap.parse_args()
     home = (args.home or Path.home()).resolve()
+    first_inst = is_first_install(home)
     interactive = (
         sys.stdin.isatty()
         and not args.defaults
@@ -228,7 +238,7 @@ def main() -> None:
     )
     if not args.home:
         missing_core = plan_missing_core_deps(home, home / ".local" / "bin", repo=REPO)
-        if is_first_install(home):
+        if first_inst:
             if not args.deps_approved and not confirm_first_install_deps(
                 missing_core,
                 interactive=interactive,
@@ -271,9 +281,33 @@ def main() -> None:
             home, env_vars, installed_bins, installed_optional_clis, installed_plugins,
             prof, agy_plugin_dir, git_hooks_dir, args.quiet_notes,
         )
+
+    eff_bin = home / ".local" / "bin"
+    run_net = not bool(args.home)
+    current_exts = set(get_installed_extensions(home))
+    if args.all_extensions:
+        wanted = [s.id for s in EXTENSIONS]
+        install_extensions(wanted, home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
+    elif args.extensions:
+        wanted = validate_extension_ids([x.strip() for x in args.extensions.split(",") if x.strip()])
+        to_add = [e for e in wanted if e not in current_exts]
+        if to_add and confirm_extension_changes(to_add, [], home=home, auto_yes=(args.defaults or not interactive)) != "no":
+            install_extensions(to_add, home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
+    elif (first_inst and interactive) or (args.select_extensions and interactive):
+        picked = select_extensions_interactive(current_exts, first_install=first_inst, home=home)
+        if picked is not None:
+            to_add = [s.id for s in EXTENSIONS if s.id in picked and s.id not in current_exts]
+            to_rm = [s.id for s in EXTENSIONS if s.id not in picked and s.id in current_exts]
+            if to_add:
+                install_extensions(to_add, home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
+            if to_rm:
+                remove_extensions(to_rm, home, bin_dir=eff_bin, run_system=run_net)
+    elif not first_inst and current_exts:
+        sync_installed_extensions(home, bin_dir=eff_bin, run_network=run_net)
+
     print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
+    print("Manage optional extensions any time with `agentic-context ext list` or `agentic-context ext select`.")
     print("Run `agentic-context help` or `agentic-doctor` any time to check health and commands.")
-    print("First time on this machine: sign in to agensi via /mcp in Claude Code or MCP settings in Antigravity.")
 
 
 if __name__ == "__main__":

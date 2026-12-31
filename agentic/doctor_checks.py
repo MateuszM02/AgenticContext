@@ -44,31 +44,31 @@ def check_rule_budgets() -> dict:
     elif len(m_path.read_text(encoding="utf-8").splitlines()) > 15:
         errors.append(f"machine.md has {len(m_path.read_text(encoding='utf-8').splitlines())} lines (>15)")
 
-    skills_dir = REPO / ".rulesync" / "skills"
-    if skills_dir.is_dir():
-        for sd in sorted(skills_dir.iterdir()):
-            sm = sd / "SKILL.md"
-            if not (sd.is_dir() and sm.is_file()):
-                continue
-            fm, _ = split_frontmatter(sm.read_text(encoding="utf-8"))
-            desc = str(fm.get("description") or "")
-            if not desc:
-                errors.append(f"{sd.name}: missing description")
-            elif len(desc) > 300:
-                errors.append(f"{sd.name}: description {len(desc)} > 300 chars")
+    for skills_dir in (REPO / ".rulesync" / "skills", *sorted((REPO / "extensions").glob("*/skills"))):
+        if skills_dir.is_dir():
+            for sd in sorted(skills_dir.iterdir()):
+                sm = sd / "SKILL.md"
+                if not (sd.is_dir() and sm.is_file()):
+                    continue
+                fm, _ = split_frontmatter(sm.read_text(encoding="utf-8"))
+                desc = str(fm.get("description") or "")
+                if not desc:
+                    errors.append(f"{sd.name}: missing description")
+                elif len(desc) > 300:
+                    errors.append(f"{sd.name}: description {len(desc)} > 300 chars")
 
-    agents_dir = REPO / ".rulesync" / "subagents"
-    if agents_dir.is_dir():
-        for af in sorted(agents_dir.glob("*.md")):
-            fm, _ = split_frontmatter(af.read_text(encoding="utf-8"))
-            name = str(fm.get("name") or "")
-            desc = str(fm.get("description") or "")
-            if not name:
-                errors.append(f"subagent {af.name}: missing name")
-            if not desc:
-                errors.append(f"subagent {af.name}: missing description")
-            elif len(desc) > 300:
-                errors.append(f"subagent {af.name}: description {len(desc)} > 300 chars")
+    for agents_dir in (REPO / ".rulesync" / "subagents", *sorted((REPO / "extensions").glob("*/subagents"))):
+        if agents_dir.is_dir():
+            for af in sorted(agents_dir.glob("*.md")):
+                fm, _ = split_frontmatter(af.read_text(encoding="utf-8"))
+                name = str(fm.get("name") or "")
+                desc = str(fm.get("description") or "")
+                if not name:
+                    errors.append(f"subagent {af.name}: missing name")
+                if not desc:
+                    errors.append(f"subagent {af.name}: missing description")
+                elif len(desc) > 300:
+                    errors.append(f"subagent {af.name}: description {len(desc)} > 300 chars")
 
     return {
         "name": "rule_budgets",

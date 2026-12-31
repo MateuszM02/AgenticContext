@@ -58,8 +58,10 @@ def check_skill_drift():
     source = Path(os.environ.get("AGENSI_DIR", repo.parent / "Agensi")) / "repo-finder" / "skills"
     if not source.is_dir():
         return print(f"skipped drift check: {source} not found")
+    ext_skills = repo / "extensions" / "repos" / "skills"
+    base_dir = ext_skills if ext_skills.is_dir() else skills
     for f in sorted(p for p in source.rglob("*") if p.is_file()):
-        copy = skills / f.relative_to(source)
+        copy = base_dir / f.relative_to(source)
         if not copy.is_file() or copy.read_bytes().replace(b"\r\n", b"\n") != f.read_bytes().replace(b"\r\n", b"\n"):
             print(f"WARNING: {copy.relative_to(repo)} differs from {f}; copy it over")
 

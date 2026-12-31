@@ -12,6 +12,8 @@ _agentic_context_comp() {
     'usage:show subscription quota remaining (agy/claude/codex/cursor)'
     'harden-repo:protect default branch, lock Actions token, and enable secret scanning'
     'tools:list/enable/disable optional plugins and MCP servers'
+    'extensions:manage use-case extension bundles'
+    'ext:manage use-case extension bundles (alias for extensions)'
     'env:view or edit managed env var paths (default vs file explorer)'
     'memory:manage shared memory store (agent-memory)'
     'scan:run offline Trivy + Opengrep security scan'
@@ -196,6 +198,36 @@ _agentic_context_comp() {
       flags=('--agent:target agent' '--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
       _describe -t flags 'tools flag' flags
       ;;
+    extensions|ext)
+      local -a ext_cmds ext_ids
+      ext_cmds=('list:list all extensions and status' 'select:interactive multi-select TUI' 'install:install extension(s)' 'remove:remove extension(s)' 'info:show extension details' 'confirm:view/reset confirmation setting')
+      ext_ids=('repos' 'skills-hub' 'web-browser' 'stealth-browser' 'ml-repo-search' 'mcp-bridge' 'agensi' 'cross-os-ci' 'code-analysis' 'data-and-llms' 'writing-prose')
+      if (( CURRENT == 3 )); then
+        if [[ "$cur" == -* ]]; then
+          flags=('-h:show help' '--help:show help')
+          _describe -t flags 'ext flag' flags
+        else
+          _describe -t subcommands 'ext command' ext_cmds
+        fi
+        return
+      fi
+      if [[ "$prev" == "--home" ]]; then
+        _files -/; return
+      fi
+      if [[ "$prev" == "--profile" ]]; then
+        local -a profs=('small' 'balanced' 'best')
+        _describe -t profiles 'profile' profs; return
+      fi
+      if [[ "$cur" == -* ]]; then
+        flags=('-y:approve without prompting' '--yes:approve without prompting' '--ask:always ask for confirmation' '--purge:remove caches and sidecar data' '--profile:model profile for ml-repo-search' '--no-network:skip network steps' '--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
+        _describe -t flags 'ext flag' flags
+      elif [[ "${words[3]}" == "confirm" ]]; then
+        local -a c_cmds=('status' 'reset' 'skip')
+        _describe -t confirm 'confirm action' c_cmds
+      else
+        _describe -t extensions 'extension id' ext_ids
+      fi
+      ;;
     env)
       local -a env_cmds env_vars
       env_cmds=('list:list managed env vars' 'edit:edit via default vs file explorer prompt' 'set:set env var path' 'reset:reset env var(s) to defaults')
@@ -258,7 +290,7 @@ _agentic_context_comp() {
       if [[ "$prev" == "--home" ]]; then
         _files -/; return
       fi
-      flags=('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook' '-y:use default env locations' '--yes:use default env locations' '--defaults:use default env locations' '--reconfigure-env:re-prompt all managed env vars' '--quiet-notes:suppress release notes' '-h:show help' '--help:show help')
+      flags=('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook' '-y:use default env locations' '--yes:use default env locations' '--defaults:use default env locations' '--deps-approved:skip first-install dep prompt' '--extensions:comma-separated extension IDs' '--all-extensions:install all optional extensions' '--select-extensions:open interactive extension picker' '--reconfigure-env:re-prompt all managed env vars' '--quiet-notes:suppress release notes' '-h:show help' '--help:show help')
       _describe -t flags 'install flag' flags
       ;;
     uninstall)

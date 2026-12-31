@@ -294,20 +294,20 @@ def check_clean_install_parity():
         assert cs.get("hooks", {}).get("PreToolUse") and cs.get("hooks", {}).get("PostToolUse")
 
         cj = json.loads((home / ".claude.json").read_text())
-        assert "agensi" in cj.get("mcpServers", {}) and "user-claude" in cj.get("mcpServers", {}) and cj.get("other") == 1
+        assert "agensi" not in cj.get("mcpServers", {}) and "user-claude" in cj.get("mcpServers", {}) and cj.get("other") == 1
 
         gm = json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())
-        assert gm.get("mcpServers", {}).get("agensi", {}).get("serverUrl")
+        assert "agensi" not in gm.get("mcpServers", {})
         assert "user-local" in gm.get("mcpServers", {}) and gm.get("extraKey") is True
 
         gh = json.loads((home / ".gemini" / "config" / "hooks.json").read_text())
         assert gh.get("rulesync", {}).get("PreToolUse") and gh.get("rulesync", {}).get("PostToolUse")
         assert "user-custom" in gh
 
-        for skill in ("check-repo", "find-repo", "memory-archive"):
+        for skill in ("feature-workflow", "testing-workflow", "memory-archive"):
             for root in (home / ".claude" / "skills", home / ".gemini" / "config" / "skills", home / ".gemini" / "antigravity-cli" / "skills"):
                 assert (root / skill / "SKILL.md").is_file(), f"missing {root / skill / 'SKILL.md'}"
-        for rel in ("check-repo/scripts/health.py", "find-repo/scripts/search.py", "memory-archive/references/INDEX.md"):
+        for rel in ("feature-workflow/SKILL.md", "testing-workflow/SKILL.md", "memory-archive/references/INDEX.md"):
             b0 = (home / ".claude" / "skills" / rel).read_bytes()
             assert (home / ".gemini" / "config" / "skills" / rel).read_bytes() == b0
             assert (home / ".gemini" / "antigravity-cli" / "skills" / rel).read_bytes() == b0
@@ -352,9 +352,9 @@ def check_link_commands():
         bin_dir = Path(d)
         inst.link_commands(bin_dir)
         ext = ".cmd" if os.name == "nt" else ""
-        for cmd in ("security-scan", "agent-memory", "ai-text-detect", "typescript-language-server", "pyright-langserver"):
+        for cmd in ("security-scan", "agent-memory", "agentic-context", "agentic-doctor", "typescript-language-server", "pyright-langserver"):
             assert (bin_dir / f"{cmd}{ext}").is_file(), f"missing launcher {cmd}"
-        for cmd in ("agent-memory", "security-scan", "ai-text-detect"):
+        for cmd in ("agent-memory", "security-scan", "agentic-context"):
             r = subprocess.run([str(bin_dir / f"{cmd}{ext}"), "--help"], capture_output=True, text=True)
             assert r.returncode == 0, f"{cmd} --help failed: {r.stderr}"
 

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from agentic import REPO
 from agentic.cli_env import _env_edit_interactive, _env_list_rows, _env_reload_hint, cmd_env
+from agentic.cli_extensions import cmd_extensions
 from agentic.cli_update import (
     _fetch_repo_state,
     _git_run,
@@ -55,6 +56,7 @@ __all__ = [
     "cmd_budget",
     "cmd_completion",
     "cmd_env",
+    "cmd_extensions",
     "cmd_harden_repo",
     "cmd_impact",
     "cmd_lint_os",

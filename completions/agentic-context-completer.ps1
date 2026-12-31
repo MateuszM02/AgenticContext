@@ -44,7 +44,7 @@ Register-ArgumentCompleter -Native -CommandName @(
         'forget'      = @('--store')
         'reindex'     = @('--store')
     }
-    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'tools', 'env', 'memory', 'scan', 'lint-os', 'impact', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
+    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'tools', 'extensions', 'ext', 'env', 'memory', 'scan', 'lint-os', 'impact', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
 
     $memSub = if ($exeName -eq 'agent-memory' -and $tokens.Count -ge 2) { $tokens[1] } elseif ($tokens.Count -ge 3 -and $tokens[1] -eq 'memory') { $tokens[2] } else { '' }
     $candidates = @()
@@ -64,6 +64,8 @@ Register-ArgumentCompleter -Native -CommandName @(
         $candidates = @('text', 'markdown', 'json')
     } elseif ($prev -eq '--lang') {
         $candidates = @('auto', 'en', 'pl')
+    } elseif ($prev -eq '--profile') {
+        $candidates = @('small', 'balanced', 'best')
     } elseif ($exeName -eq 'agentic-doctor') {
         $candidates = @('--fix', '--home', '--json', '-h', '--help')
     } elseif ($exeName -eq 'security-scan') {
@@ -106,6 +108,17 @@ Register-ArgumentCompleter -Native -CommandName @(
                         $candidates = @('--agent', '--home', '--json', '-h', '--help')
                     }
                 }
+                { $_ -in @('extensions', 'ext') } {
+                    if ($argIdx -le 2) {
+                        $candidates = @('list', 'select', 'install', 'remove', 'info', 'confirm', '-h', '--help')
+                    } elseif ($wordToComplete -like '-*') {
+                        $candidates = @('-y', '--yes', '--ask', '--purge', '--profile', '--no-network', '--home', '--json', '-h', '--help')
+                    } elseif ($tokens.Count -ge 3 -and $tokens[2] -eq 'confirm') {
+                        $candidates = @('status', 'reset', 'skip')
+                    } else {
+                        $candidates = @('repos', 'skills-hub', 'web-browser', 'stealth-browser', 'ml-repo-search', 'mcp-bridge', 'agensi', 'cross-os-ci', 'code-analysis', 'data-and-llms', 'writing-prose')
+                    }
+                }
                 'env'          {
                     if ($argIdx -le 2) {
                         $candidates = @('list', 'edit', 'set', 'reset', '--home', '--json', '-h', '--help')
@@ -120,7 +133,7 @@ Register-ArgumentCompleter -Native -CommandName @(
                 'impact'       { $candidates = @('--json', '-h', '--help') }
                 'sync-prefs'   { $candidates = @('--check', '--write', '--global-md', '--out', '-h', '--help') }
                 'build-plugin' { $candidates = @('--out', '--no-mcp', '--validate', '-h', '--help') }
-                'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook', '-y', '--yes', '--defaults', '--reconfigure-env', '--quiet-notes', '-h', '--help') }
+                'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook', '-y', '--yes', '--defaults', '--deps-approved', '--extensions', '--all-extensions', '--select-extensions', '--reconfigure-env', '--quiet-notes', '-h', '--help') }
                 'uninstall'    { $candidates = @('-y', '--yes', '--keep-tools', '--keep-node-modules', '--keep-system-deps', '--home', '-h', '--help') }
                 'completion'   { $candidates = @('zsh', 'bash', 'pwsh') }
                 'memory'       {

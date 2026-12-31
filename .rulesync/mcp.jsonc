@@ -1,6 +1,4 @@
-// MCP servers for every target. Each agent asks for an Agensi sign-in once.
+// Core ships zero mandatory remote MCP servers. Install `agensi` via `agentic-context ext install agensi`.
 {
-  "mcpServers": {
-    "agensi": { "type": "http", "url": "https://mcp.agensi.io/mcp/auth" }
-  }
+  "mcpServers": {}
 }

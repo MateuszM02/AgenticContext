@@ -34,12 +34,21 @@ while [ $# -gt 0 ]; do
       INSTALL_ARGS+=("$1")
       shift
       ;;
+    --extensions)
+      [ $# -ge 2 ] || { echo "--extensions requires a comma-separated list" >&2; exit 2; }
+      INSTALL_ARGS+=("$1" "$2")
+      shift 2
+      ;;
+    --extensions=*)
+      INSTALL_ARGS+=("$1")
+      shift
+      ;;
     -y|--yes|--defaults)
       AUTO_YES=1
       INSTALL_ARGS+=("$1")
       shift
       ;;
-    --reconfigure-env|--antigravity-plugin|--with-git-hook|--deps-approved|-*)
+    --reconfigure-env|--antigravity-plugin|--with-git-hook|--deps-approved|--all-extensions|--select-extensions|-*)
       INSTALL_ARGS+=("$1")
       shift
       ;;

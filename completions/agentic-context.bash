@@ -56,7 +56,7 @@ _agentic_context_complete() {
   prev=""
   if [ "$COMP_CWORD" -ge 1 ]; then prev="${COMP_WORDS[COMP_CWORD-1]:-}"; fi
   cmd="${COMP_WORDS[1]:-}"
-  local cmds="help version update status doctor budget usage harden-repo tools env memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
+  local cmds="help version update status doctor budget usage harden-repo tools extensions ext env memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
     _ac_comp_words "$cmds -h --help --version" "$cur"
@@ -90,6 +90,21 @@ _agentic_context_complete() {
         _ac_comp_words "--agent --home --json -h --help" "$cur"
       fi
       ;;
+    extensions|ext)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        _ac_comp_words "list select install remove info confirm -h --help" "$cur"
+      elif [ "$prev" = "--home" ]; then
+        _ac_comp_files d "$cur"
+      elif [ "$prev" = "--profile" ]; then
+        _ac_comp_words "small balanced best" "$cur"
+      elif [[ "$cur" == -* ]]; then
+        _ac_comp_words "-y --yes --ask --purge --profile --no-network --home --json -h --help" "$cur"
+      elif [ "${COMP_WORDS[2]:-}" = "confirm" ]; then
+        _ac_comp_words "status reset skip" "$cur"
+      else
+        _ac_comp_words "repos skills-hub web-browser stealth-browser ml-repo-search mcp-bridge agensi cross-os-ci code-analysis data-and-llms writing-prose" "$cur"
+      fi
+      ;;
     env)
       if [ "$COMP_CWORD" -eq 2 ]; then
         _ac_comp_words "list edit set reset --home --json -h --help" "$cur"
@@ -117,7 +132,7 @@ _agentic_context_complete() {
       if [ "$prev" = "--out" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--out --no-mcp --validate -h --help" "$cur"; fi
       ;;
     install)
-      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --antigravity-plugin --with-git-hook -y --yes --defaults --reconfigure-env --quiet-notes -h --help" "$cur"; fi
+      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --antigravity-plugin --with-git-hook -y --yes --defaults --deps-approved --extensions --all-extensions --select-extensions --reconfigure-env --quiet-notes -h --help" "$cur"; fi
       ;;
     uninstall)
       if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "-y --yes --keep-tools --keep-node-modules --keep-system-deps --home -h --help" "$cur"; fi

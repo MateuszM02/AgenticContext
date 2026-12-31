@@ -231,7 +231,7 @@ def test_wave_regressions_and_features() -> None:
         if shutil.which("zsh"):
             assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
         assert subprocess.run([bash_bin, "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
-        assert subprocess.run([sys.executable, "-B", "-I", str(REPO / ".rulesync" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)], capture_output=True, text=True, timeout=10).returncode == 0
+        assert subprocess.run([sys.executable, "-B", "-I", str(REPO / "extensions" / "cross-os-ci" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)], capture_output=True, text=True, timeout=10).returncode == 0
 
         cx_skill = home / ".agents" / "skills" / "demo-skill" / "SKILL.md"
         cx_skill.parent.mkdir(parents=True)

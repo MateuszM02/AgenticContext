@@ -245,6 +245,13 @@ def clean_rules_and_skills(home: Path) -> None:
 
     clean_retired_customizations(home)
     _clean_deployed_agents_and_skills(home)
+    from agentic.extensions.manager import remove_extension_customizations
+    from agentic.extensions.registry import EXTENSIONS
+
+    for spec in EXTENSIONS:
+        remove_extension_customizations(spec.id, home)
+    shutil.rmtree(home / ".local" / "share" / "agentic-context" / "extensions", ignore_errors=True)
+    shutil.rmtree(home / ".local" / "share" / "agentic-context" / "node", ignore_errors=True)
 
     codex_rules = home / ".codex" / "rules" / "rulesync.rules"
     if codex_rules.is_file() or codex_rules.is_symlink():
@@ -425,6 +432,9 @@ def run_uninstall(home: Path, custom_home: bool, keep_node_modules: bool, keep_t
     clean_hooks_file(home / ".copilot" / "hooks" / "copilot-ide-hooks.json")
     clean_hooks_file(home / ".cursor" / "hooks.json")
     clean_rules_and_skills(home)
+    from agentic.common import strip_managed_block
+
+    strip_managed_block(home / ".codex" / "config.toml", start="# >>> AgenticContext Ext MCP >>>", end="# <<< AgenticContext Ext MCP <<<")
     clean_git_hook(home)
     if os.name != "nt" or not custom_home:
         clean_env(home, manifest)

@@ -67,7 +67,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
     ),
     (
         "ai_text",
-        (".rulesync/subagents/",),
+        (".rulesync/subagents/", "extensions/writing-prose/subagents/"),
         frozenset({
             "agentic/ai_text.py",
             "agentic/ai_text_patterns.py",
@@ -97,6 +97,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/safe_hook_edit.py",
             "scripts/test_safe_hook_edit.py",
             "scripts/test_memory_audit.py",
+            "scripts/test_memory_hardening.py",
             "scripts/test_env_config.py",
             "scripts/test_coverage_gaps.py",
             "scripts/update_deps.py",
@@ -104,12 +105,13 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
     ),
     (
         "ecosystem",
-        (".rulesync/", "agentic/installer/", "agentic/plugin/", "memory-engine/store/"),
+        (".rulesync/", "extensions/", "agentic/extensions/", "agentic/installer/", "agentic/plugin/", "memory-engine/store/"),
         frozenset({
             "agentic/rules_gen.py",
             "agentic/tools_mgr.py",
             "agentic/budget.py",
             "agentic/doctor_checks.py",
+            "agentic/cli_extensions.py",
             "install.py",
             "uninstall.py",
             "scripts/build_plugin.py",
@@ -121,6 +123,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/update_deps.py",
             "scripts/web_research.py",
             "scripts/test_ecosystem.py",
+            "scripts/test_extensions.py",
             "scripts/_test_ecosystem_roundtrip.py",
             "scripts/verify_parity.py",
             "scripts/verify_improvements.py",
@@ -134,6 +137,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         frozenset({
             "agentic/cli_commands.py",
             "agentic/cli_env.py",
+            "agentic/cli_extensions.py",
             "agentic/cli_update.py",
             "agentic/installer/env_picker.py",
             "install.sh",
@@ -142,6 +146,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "uninstall.ps1",
             "install.py",
             "uninstall.py",
+            "scripts/test_first_install_gate.py",
             "scripts/test_installers_and_completions.py",
             "scripts/test_installer_and_deps.py",
             "deps.json",
@@ -151,7 +156,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
     ),
     (
         "docs",
-        (".rulesync/skills/readme-craft/", ".rulesync/skills/cross-os-cli-kit/", "chat/", "local/"),
+        (".rulesync/skills/readme-craft/", "extensions/cross-os-ci/skills/cross-os-cli-kit/", "chat/", "local/"),
         frozenset({
             "README.md",
             "LICENSE.md",
@@ -303,7 +308,7 @@ def _run_ecosystem() -> list[tuple[str, bool]]:
 
 def _run_installers() -> list[tuple[str, bool]]:
     results: list[tuple[str, bool]] = []
-    parity = ".rulesync/skills/cross-os-cli-kit/scripts/check_cli_parity.py"
+    parity = "extensions/cross-os-ci/skills/cross-os-cli-kit/scripts/check_cli_parity.py"
     results.append(("check_cli_parity", _run(_py(parity, ".", no_bytecode=True), "installers:parity")))
 
     bash_exe = find_bash()
@@ -365,7 +370,7 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
         ),
         "docs": (
             _py(".rulesync/skills/readme-craft/scripts/audit_readme.py", "README.md", no_bytecode=True),
-            _py(".rulesync/skills/cross-os-cli-kit/scripts/check_cli_parity.py", ".", no_bytecode=True),
+            _py("extensions/cross-os-ci/skills/cross-os-cli-kit/scripts/check_cli_parity.py", ".", no_bytecode=True),
             _py("scripts/agentic_cli.py", "lint-os", "."),
         ),
     }

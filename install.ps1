@@ -9,6 +9,9 @@ param(
     [Alias('Defaults')][switch]$Yes,
     [switch]$ReconfigureEnv,
     [switch]$DepsApproved,
+    [string]$Extensions = '',
+    [switch]$AllExtensions,
+    [switch]$SelectExtensions,
     [Alias('Home')][string]$TargetHome,
     [switch]$Help
 )
@@ -180,6 +183,9 @@ if ($WithGitHook) { $pyArgs += '--with-git-hook' }
 if ($Yes) { $pyArgs += '--defaults' }
 if ($ReconfigureEnv) { $pyArgs += '--reconfigure-env' }
 if ($DepsApproved) { $pyArgs += '--deps-approved' }
+if ($Extensions) { $pyArgs += @('--extensions', $Extensions) }
+if ($AllExtensions) { $pyArgs += '--all-extensions' }
+if ($SelectExtensions) { $pyArgs += '--select-extensions' }
 if ($TargetHome) { $pyArgs += @('--home', $TargetHome) }
 & python @pyArgs
 if ($LASTEXITCODE -ne 0) { throw "install.py failed with exit code $LASTEXITCODE" }

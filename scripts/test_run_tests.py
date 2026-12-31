@@ -50,7 +50,7 @@ class TestPlanFromFiles(unittest.TestCase):
         self.assertIn("installers", cc["buckets"])
         self.assertEqual(run_tests.plan_from_files(["scripts/test_installers_and_completions.py"])["matrix_buckets"], ["installers"])
         self.assertEqual(run_tests.plan_from_files(["scripts/test_coverage_gaps.py"])["matrix_buckets"], ["modular"])
-        sub = run_tests.plan_from_files([".rulesync/subagents/ai-detector.md"])
+        sub = run_tests.plan_from_files(["extensions/writing-prose/subagents/ai-detector.md"])
         self.assertIn("ai_text", sub["buckets"])
         self.assertIn("ecosystem", sub["buckets"])
 

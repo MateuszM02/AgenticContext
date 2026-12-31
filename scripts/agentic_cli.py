@@ -17,6 +17,7 @@ from agentic.cli_commands import (  # noqa: E402
     cmd_budget,
     cmd_completion,
     cmd_env,
+    cmd_extensions,
     cmd_harden_repo,
     cmd_impact,
     cmd_lint_os,
@@ -44,6 +45,8 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   usage [--refresh] [--json]     show cached subscription quota remaining (agy/claude/codex/cursor)
   harden-repo [REPO|--all]       protect default branch, lock Actions token, and enable secret scanning
   tools [list|enable|disable]    inspect or toggle optional plugins and MCP servers
+  extensions|ext [list|select|install|remove|info|confirm]
+                                 manage use-case extension bundles
   env [list|edit|set|reset]      view or edit managed env var paths (default vs file explorer)
   memory <args...>               manage shared memory store (delegates to agent-memory)
   scan [PATH] [--all]            run offline Trivy + Opengrep scan (delegates to security-scan)
@@ -76,7 +79,7 @@ _PASS_THROUGH = {
 }
 _HELP_TOPICS = {
     "memory", "scan", "lint-os", "impact", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
-    "version", "update", "status", "budget", "usage", "harden-repo", "tools", "env", "completion",
+    "version", "update", "status", "budget", "usage", "harden-repo", "tools", "extensions", "ext", "env", "completion",
 }
 _CMD_HANDLERS = {
     "version": cmd_version,
@@ -87,6 +90,8 @@ _CMD_HANDLERS = {
     "lint-os": cmd_lint_os,
     "impact": cmd_impact,
     "tools": cmd_tools,
+    "extensions": cmd_extensions,
+    "ext": cmd_extensions,
     "env": cmd_env,
     "completion": cmd_completion,
 }
@@ -155,6 +160,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tl.add_argument("--agent", choices=("all", "agy", "claude", "codex", "copilot", "cursor"), default="all")
     p_tl.add_argument("--home", type=Path, help="manage configs under this folder instead of HOME")
     p_tl.add_argument("--json", action="store_true")
+
+    p_ex = sub.add_parser("extensions", aliases=["ext"])
+    p_ex.add_argument("action", nargs="?", choices=("list", "select", "install", "remove", "info", "confirm"), default="list")
+    p_ex.add_argument("ids", nargs="*", help="extension id(s) or confirm sub-action (status|reset|skip)")
+    p_ex.add_argument("-y", "--yes", action="store_true", help="approve extension changes without prompting")
+    p_ex.add_argument("--ask", action="store_true", help="always ask for confirmation even if skip_extension_confirm is set")
+    p_ex.add_argument("--purge", action="store_true", help="also delete extension caches and sidecar data on remove")
+    p_ex.add_argument("--profile", choices=("small", "balanced", "best"), help="model profile for ml-repo-search")
+    p_ex.add_argument("--no-network", action="store_true", help="skip network/package-manager steps")
+    p_ex.add_argument("--home", type=Path, help="manage extensions under this folder instead of HOME")
+    p_ex.add_argument("--json", action="store_true")
 
     p_lo = sub.add_parser("lint-os")
     p_lo.add_argument("paths", nargs="*", help="files or directories to scan (default: cwd)")
