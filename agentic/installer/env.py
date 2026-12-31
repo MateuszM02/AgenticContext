@@ -23,6 +23,7 @@ def update_shell_profile(home: Path, env_vars: dict[str, str]) -> Path:
     lines = [
         *(f'export {k}="{_sh_double_quote_escape(v)}"' for k, v in env_vars.items()),
         'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac',
+        '[ -d "$HOME/.local/share/agentic-context/node/bin" ] && case ":$PATH:" in *":$HOME/.local/share/agentic-context/node/bin:"*) ;; *) export PATH="$HOME/.local/share/agentic-context/node/bin:$PATH" ;; esac',
     ]
     if profile.name == ".zshrc":
         lines.extend([

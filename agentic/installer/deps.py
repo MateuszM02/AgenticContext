@@ -341,7 +341,14 @@ def _install_tool_posix(name: str, tool: dict, bin_dir: Path) -> str | None:
             if sha256(path) != digest.split(":", 1)[1]:
                 sys.exit(f"{name}: checksum mismatch for {path.name}")
         else:
-            print(f"warning: {name} {tool['tag']} ({asset}) has no GitHub sha256 digest; skipped digest check")
+            backup_map = tool.get("posix_backup") if isinstance(tool.get("posix_backup"), dict) else {}
+            bk = backup_map.get(asset)
+            pin_sha = str(bk.get("sha256") or "") if isinstance(bk, dict) else ""
+            if pin_sha:
+                if sha256(path) != pin_sha:
+                    sys.exit(f"{name}: checksum mismatch against deps.json pin for {path.name}")
+            else:
+                print(f"warning: {name} {tool['tag']} ({asset}) has no GitHub sha256 digest; skipped digest check")
         target = bin_dir / name
         if asset.endswith(".tar.gz"):
             extract_tar_binary(path, name, target)
@@ -355,9 +362,12 @@ def _install_tool_posix(name: str, tool: dict, bin_dir: Path) -> str | None:
 def ensure_tool(name: str, bin_dir: Path) -> str | None:
     """Installs a pinned tool binary from deps.json (Windows, macOS, or Linux) from its GitHub release."""
     tool = load_deps()["tools"][name]
-    if shutil.which(name):
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    local_exe = bin_dir / (f"{name}.exe" if os.name == "nt" else name)
+    cand = str(local_exe) if local_exe.is_file() else shutil.which(name)
+    if cand:
         try:
-            if tool["tag"].lstrip("v") in out_cmd(name, "--version"):
+            if tool["tag"].lstrip("v") in out_cmd(cand, "--version"):
                 return None
         except (subprocess.SubprocessError, OSError):
             pass
@@ -372,11 +382,12 @@ def extract_rules(zip_path: Path, dest: Path, dirs: list[str] | tuple[str, ...])
     dest_root = dest.resolve()
     with zipfile.ZipFile(zip_path) as z:
         for name in z.namelist():
-            parts = [p for p in name.split("/") if p and p != "."]
-            if not parts or name.startswith("/") or ".." in parts:
+            norm = name.replace("\\", "/")
+            parts = [p for p in norm.split("/") if p and p != "."]
+            if not parts or norm.startswith("/") or ".." in parts:
                 continue
             parts = parts[1:] if len(parts) > 1 and parts[0] not in dirs else parts
-            if parts[0] in dirs and name.endswith((".yaml", ".yml")) and ".test." not in name:
+            if parts[0] in dirs and norm.endswith((".yaml", ".yml")) and ".test." not in norm:
                 target = (dest_root / Path(*parts)).resolve()
                 if dest_root not in target.parents:
                     continue

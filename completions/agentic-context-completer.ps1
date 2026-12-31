@@ -49,7 +49,13 @@ Register-ArgumentCompleter -Native -CommandName @(
     $memSub = if ($exeName -eq 'agent-memory' -and $tokens.Count -ge 2) { $tokens[1] } elseif ($tokens.Count -ge 3 -and $tokens[1] -eq 'memory') { $tokens[2] } else { '' }
     $candidates = @()
     if ($prev -eq '--scope') {
-        $candidates = if ($memSub -eq 'write') { @('global', 'project') } else { @('all', 'global', 'project') }
+        if ($tokens.Count -ge 2 -and $tokens[1] -eq 'skills') {
+            $candidates = @('user', 'project')
+        } elseif ($memSub -eq 'write') {
+            $candidates = @('global', 'project')
+        } else {
+            $candidates = @('all', 'global', 'project')
+        }
     } elseif ($prev -eq '--kind') {
         $candidates = @('preference', 'lesson', 'decision', 'fact', 'pattern', 'pitfall')
     } elseif ($prev -eq '--pinned' -and $memSub -eq 'update') {
@@ -188,7 +194,10 @@ Register-ArgumentCompleter -Native -CommandName @(
 
     $isPathFallback = ($wordToComplete -notlike '-*') -and (
         $exeName -in @('security-scan', 'ai-text-detect') -or
-        ($exeName -eq 'agentic-context' -and $argIdx -ge 2 -and $tokens.Count -ge 2 -and $tokens[1] -eq 'scan')
+        ($exeName -eq 'agentic-context' -and $tokens.Count -ge 2 -and (
+            ($tokens[1] -in @('scan', 'lint-os', 'impact') -and $argIdx -ge 2) -or
+            ($tokens[1] -eq 'env' -and $argIdx -ge 4)
+        ))
     )
     if ($isPathFallback) {
         Get-ChildItem -Path "$wordToComplete*" -ErrorAction SilentlyContinue | ForEach-Object {

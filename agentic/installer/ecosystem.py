@@ -332,8 +332,10 @@ def strip_codex_mcp_block(codex_toml: Path, managed_names: tuple[str, ...] | lis
 def sync_cross_agent_mcps(home: Path, bin_dir: Path) -> None:
     """Configures default-on mcpls and context7 across agents; chrome-devtools is opt-in via tools enable."""
     mcpls_cfg = (home / ".config" / "mcpls" / "mcpls.toml").as_posix()
+    rootless_node_bin = home / ".local" / "share" / "agentic-context" / "node" / "bin"
+    extra_node = f":{rootless_node_bin.as_posix()}" if os.name != "nt" and rootless_node_bin.is_dir() else ""
     path_env = (
-        f"{bin_dir.as_posix()}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        f"{bin_dir.as_posix()}{extra_node}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         if os.name != "nt"
         else os.environ.get("PATH", "")
     )
@@ -342,7 +344,8 @@ def sync_cross_agent_mcps(home: Path, bin_dir: Path) -> None:
         "args": ["--config", mcpls_cfg],
         "env": {"PATH": path_env},
     }
-    context7_spec = {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]}
+    npx_cmd = str(rootless_node_bin / "npx") if (os.name != "nt" and (rootless_node_bin / "npx").is_file()) else "npx"
+    context7_spec = {"command": npx_cmd, "args": ["-y", "@upstash/context7-mcp"]}
 
     def _merge_json_mcp(path: Path, additions: dict[str, dict]) -> None:
         if not path.parent.is_dir() and not path.exists():

@@ -127,7 +127,7 @@ _agentic_context_comp() {
     return
   fi
 
-  local cmd="${words[2]}"
+  local cmd="${words[2]:-}"
   case "$cmd" in
     help)
       if (( CURRENT == 3 )); then
@@ -425,7 +425,7 @@ _agentic_memory_complete() {
     return
   fi
 
-  local sub="${words[$sub_pos]}"
+  local sub="${words[$sub_pos]:-}"
   case "$prev" in
     --store|--repo) _files -/; return ;;
     --scope)

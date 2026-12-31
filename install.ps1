@@ -22,7 +22,11 @@ if ($Dir -like '-*') {
     throw "Unknown option: $Dir (run with -Help for usage)"
 }
 if (-not $Dir) {
-    $Dir = if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $HOME 'AgenticContext' }
+    if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'install.py')) -and (Test-Path (Join-Path $PSScriptRoot '.git'))) {
+        $Dir = $PSScriptRoot
+    } else {
+        $Dir = Join-Path $HOME 'AgenticContext'
+    }
 }
 
 if ($Help) {
@@ -49,7 +53,14 @@ Options:
 }
 
 function Update-Path {
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    $sysPath = @([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) | Where-Object { $_ }
+    $curParts = @($env:Path -split ';' | Where-Object { $_ })
+    $merged = @()
+    foreach ($part in (@(($sysPath -join ';') -split ';') + $curParts)) {
+        $trim = $part.Trim()
+        if ($trim -and ($merged -notcontains $trim)) { $merged += $trim }
+    }
+    $env:Path = $merged -join ';'
 }
 
 function Test-Tool([string]$Cmd, [scriptblock]$Ok) {
@@ -138,7 +149,7 @@ if (-not $TargetHome) {
                 Write-Host ("  - {0,-42} ~{1} MB" -f $it.Label, $it.Mb)
             }
             Write-Host "Total estimated download: ~$totalMb MB"
-            $autoInstall = $Yes -or $DepsApproved -or ($env:AGENTIC_CONTEXT_AUTO_INSTALL -eq '1') -or [Console]::IsInputRedirected
+            $autoInstall = $Yes -or $DepsApproved -or ($env:AGENTIC_CONTEXT_AUTO_INSTALL -eq '1') -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive
             if (-not $autoInstall) {
                 $reply = Read-Host 'Proceed with installation? [y/N]'
                 if ($reply -notin @('y', 'Y', 'yes', 'YES')) {
@@ -162,9 +173,9 @@ if (-not $TargetHome) {
     Install-Tool node OpenJS.NodeJS.LTS { [version](node --version).TrimStart('v') -ge [version]'22.22.0' }
 
     Invoke-NativeQuiet { gh auth status }
-    if ($LASTEXITCODE -ne 0 -and -not $Yes -and ($env:AGENTIC_CONTEXT_AUTO_INSTALL -ne '1') -and -not [Console]::IsInputRedirected) {
+    if ($LASTEXITCODE -ne 0 -and -not $Yes -and ($env:AGENTIC_CONTEXT_AUTO_INSTALL -ne '1') -and -not [Console]::IsInputRedirected -and [Environment]::UserInteractive) {
         gh auth login -w -p https
-        if ($LASTEXITCODE -ne 0) { throw "gh auth login failed with exit code $LASTEXITCODE" }
+        if ($LASTEXITCODE -ne 0) { Write-Host 'note: continuing without gh login (some GitHub features require auth).' }
     }
 
     if (Test-Path (Join-Path $Dir '.git')) {

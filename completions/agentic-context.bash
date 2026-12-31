@@ -1,7 +1,7 @@
 # Bash completion for agentic-context, agent-memory, agentic-doctor, security-scan, ai-text-detect, and web-research
 _ac_comp_words() {
   local opts="$1" cur="$2"
-  local IFS=$'\n'
+  local IFS=$' \t\n'
   COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
 }
 
@@ -192,8 +192,9 @@ _agentic_context_complete() {
 _agentic_memory_standalone_complete() { _agentic_memory_complete 1; }
 
 _agentic_doctor_complete() {
-  local cur="${COMP_WORDS[COMP_CWORD]}"
-  local prev="${COMP_WORDS[COMP_CWORD-1]}"
+  local cur="${COMP_WORDS[COMP_CWORD]:-}"
+  local prev=""
+  if [ "$COMP_CWORD" -ge 1 ]; then prev="${COMP_WORDS[COMP_CWORD-1]:-}"; fi
   if [ "$prev" = "--home" ]; then
     _ac_comp_files d "$cur"
   else
@@ -202,7 +203,7 @@ _agentic_doctor_complete() {
 }
 
 _security_scan_complete() {
-  local cur="${COMP_WORDS[COMP_CWORD]}"
+  local cur="${COMP_WORDS[COMP_CWORD]:-}"
   if [[ "$cur" == -* ]]; then
     _ac_comp_words "--all -h --help" "$cur"
   else
@@ -211,8 +212,9 @@ _security_scan_complete() {
 }
 
 _ai_text_detect_complete() {
-  local cur="${COMP_WORDS[COMP_CWORD]}"
-  local prev="${COMP_WORDS[COMP_CWORD-1]}"
+  local cur="${COMP_WORDS[COMP_CWORD]:-}"
+  local prev=""
+  if [ "$COMP_CWORD" -ge 1 ]; then prev="${COMP_WORDS[COMP_CWORD-1]:-}"; fi
   if [ "$prev" = "--lang" ]; then
     _ac_comp_words "auto en pl" "$cur"
   elif [[ "$cur" == -* ]]; then
@@ -223,13 +225,14 @@ _ai_text_detect_complete() {
 }
 
 _web_research_complete() {
-  local cur="${COMP_WORDS[COMP_CWORD]}"
-  local prev="${COMP_WORDS[COMP_CWORD-1]}"
+  local cur="${COMP_WORDS[COMP_CWORD]:-}"
+  local prev=""
+  if [ "$COMP_CWORD" -ge 1 ]; then prev="${COMP_WORDS[COMP_CWORD-1]:-}"; fi
   if [ "$COMP_CWORD" -eq 1 ]; then
     _ac_comp_words "search fetch --version -h --help" "$cur"
     return 0
   fi
-  case "${COMP_WORDS[1]}" in
+  case "${COMP_WORDS[1]:-}" in
     search) _ac_comp_words "--max --region --json -h --help" "$cur" ;;
     fetch)
       if [ "$prev" = "--html-file" ]; then

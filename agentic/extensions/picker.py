@@ -114,6 +114,21 @@ def _parse_number_selection(raw: str, current: set[str]) -> set[str] | None:
     return toggled
 
 
+def _enable_win_vt() -> None:
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    except Exception:
+        pass
+
+
 def _read_key() -> str:
     if os.name == "nt":
         import msvcrt
@@ -122,7 +137,8 @@ def _read_key() -> str:
         if ch in ("\x00", "\xe0"):
             nxt = msvcrt.getwch()  # type: ignore[attr-defined]
             return {"H": "up", "P": "down"}.get(nxt, "")
-        return {"\r": "enter", "\n": "enter", " ": "space", "\x1b": "esc"}.get(ch, ch.lower())
+        return {"\r": "enter", "\n": "enter", " ": "space", "\x1b": "esc", "\x03": "esc"}.get(ch, ch.lower())
+    import select
     import termios
     import tty
 
@@ -132,14 +148,21 @@ def _read_key() -> str:
         tty.setraw(fd)
         ch = sys.stdin.read(1)
         if ch == "\x1b":
-            seq = sys.stdin.read(2)
-            return {"[A": "up", "[B": "down"}.get(seq, "esc")
+            if not select.select([fd], [], [], 0.05)[0]:
+                return "esc"
+            nxt = sys.stdin.read(1)
+            if nxt in ("[", "O") and select.select([fd], [], [], 0.05)[0]:
+                code = sys.stdin.read(1)
+                return {"A": "up", "B": "down"}.get(code, "esc")
+            return "esc"
         return {"\r": "enter", "\n": "enter", " ": "space", "\x03": "esc"}.get(ch, ch.lower())
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
 
 def _render_tui(header: str, selected: set[str], cursor: int, *, first_draw: bool) -> None:
+    if first_draw:
+        _enable_win_vt()
     lines = [
         header,
         "Controls: Up/Down move | Space toggle | a all/none | Enter confirm | q cancel",

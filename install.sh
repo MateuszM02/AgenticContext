@@ -167,7 +167,10 @@ print_missing_deps() {
 
 brew_pick_supported() {
   local py_bin="${BREW_PY:-$(command -v python3 || true)}"
-  [ -n "$py_bin" ] || { echo "$1"; return 0; }
+  if [ -z "$py_bin" ] || ! "$py_bin" -c 'import sys' >/dev/null 2>&1; then
+    echo "$1"
+    return 0
+  fi
   HOMEBREW_NO_ENV_HINTS=1 "$py_bin" - "$@" <<'PY'
 import json, subprocess, sys
 for cand in sys.argv[1:]:
@@ -188,7 +191,9 @@ PY
 record_system_pkg() {
   local pkg="$1"
   local py_bin="${BREW_PY:-$(command -v python3 || true)}"
-  [ -n "$py_bin" ] || return 0
+  if [ -z "$py_bin" ] || ! "$py_bin" -c 'import sys' >/dev/null 2>&1; then
+    return 0
+  fi
   mkdir -p "$(dirname "$MANIFEST_FILE")"
   "$py_bin" - "$MANIFEST_FILE" "$pkg" <<'PY'
 import json, sys
@@ -216,12 +221,14 @@ brew_ensure_pkg() {
   local pkg
   pkg="$(brew_pick_supported "$@")" || { echo "No non-deprecated Homebrew formula found among: $*" >&2; exit 1; }
   brew install "$pkg"
+  hash -r 2>/dev/null || true
   if [[ "$pkg" == *@* ]]; then
     local prefix
     prefix="$(brew --prefix "$pkg" 2>/dev/null || true)"
     for sub in bin libexec/bin; do
       [ -d "$prefix/$sub" ] && case ":$PATH:" in *":$prefix/$sub:"*) ;; *) export PATH="$prefix/$sub:$PATH" ;; esac
     done
+    hash -r 2>/dev/null || true
   fi
   BREW_PY="$(command -v python3 || true)"
   record_system_pkg "$pkg"
@@ -234,16 +241,21 @@ install_linux_pkg() {
     sudo_cmd="sudo"
   fi
   if command -v apt-get >/dev/null 2>&1; then
-    $sudo_cmd apt-get update -qq && $sudo_cmd apt-get install -y "$pkg"
+    if [ "$pkg" = "python3" ]; then
+      $sudo_cmd apt-get update -qq && $sudo_cmd apt-get install -y python3 python3-venv
+    else
+      $sudo_cmd apt-get update -qq && $sudo_cmd apt-get install -y "$pkg"
+    fi
   elif command -v dnf >/dev/null 2>&1; then
     $sudo_cmd dnf install -y "$pkg"
   elif command -v pacman >/dev/null 2>&1; then
-    $sudo_cmd pacman -Sy --noconfirm "$pkg"
+    $sudo_cmd pacman -S --needed --noconfirm "$pkg"
   elif command -v zypper >/dev/null 2>&1; then
     $sudo_cmd zypper --non-interactive install "$pkg"
   else
     return 1
   fi
+  hash -r 2>/dev/null || true
   record_system_pkg "$pkg"
 }
 
@@ -276,6 +288,7 @@ install_linux_gh_rootless() {
   install -m 0755 "$tmpdir/gh_${ver}_linux_${arch}/bin/gh" "$HOME/.local/bin/gh"
   rm -rf "$tmpdir"
   export PATH="$HOME/.local/bin:$PATH"
+  hash -r 2>/dev/null || true
 }
 
 install_linux_node_rootless() {
@@ -305,6 +318,7 @@ install_linux_node_rootless() {
   tar -xJf "$tmpdir/$asset" -C "$dest" --strip-components=1
   rm -rf "$tmpdir"
   export PATH="$dest/bin:$PATH"
+  hash -r 2>/dev/null || true
 }
 
 FIRST_INSTALL=0
