@@ -99,6 +99,7 @@ def record_manifest(home: Path, updates: dict) -> Path:
 
 def launcher(bin_dir: Path, command: str, program, script, flags: tuple[str, ...] = ()) -> None:
     """Writes ~/.local/bin/<command> that runs `program [flags...] script args...`."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         args = " ".join([f'"{program}"', *flags, f'"{script}"'])
         (bin_dir / f"{command}.cmd").write_bytes(f"@{args} %*\r\n".encode("utf-8"))

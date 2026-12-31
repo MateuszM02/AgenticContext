@@ -415,6 +415,10 @@ def is_real_user_home(home: Path) -> bool:
 
             real = pwd.getpwuid(os.getuid()).pw_dir
             return os.path.normcase(os.path.realpath(str(home))) == os.path.normcase(os.path.realpath(real))
-        return not str(home).lower().startswith(os.path.realpath(os.environ.get("TEMP") or "").lower() or "\0")
+        resolved = os.path.normcase(os.path.realpath(str(home)))
+        if is_temp_dir(resolved):
+            return False
+        real = os.environ.get("USERPROFILE") or str(Path.home())
+        return resolved == os.path.normcase(os.path.realpath(real))
     except Exception:
         return False
