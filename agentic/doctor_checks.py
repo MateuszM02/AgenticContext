@@ -206,11 +206,14 @@ def check_web_research_and_skills(home: Path, repo: Path = REPO, custom_home: bo
         except (OSError, subprocess.SubprocessError) as e:
             errors.append(f"web-research venv check failed: {e}")
 
-    skills_dir = repo / ".rulesync" / "skills"
-    if not custom_home and skills_dir.is_dir():
-        pycaches = [p for p in skills_dir.rglob("__pycache__") if p.is_dir()]
+    if not custom_home:
+        skill_roots = [repo / ".rulesync" / "skills"]
+        ext_root = repo / "extensions"
+        if ext_root.is_dir():
+            skill_roots.extend(p / "skills" for p in sorted(ext_root.iterdir()) if (p / "skills").is_dir())
+        pycaches = [c for sr in skill_roots if sr.is_dir() for c in sr.rglob("__pycache__") if c.is_dir()]
         if pycaches:
-            warns.append(f"{len(pycaches)} __pycache__ dir(s) under .rulesync/skills (run --fix to clean)")
+            warns.append(f"{len(pycaches)} __pycache__ dir(s) under skills (run --fix to clean)")
     if errors:
         return {"name": "web_research_and_skills", "status": "fail", "detail": "; ".join(errors)}
     if warns:
@@ -392,14 +395,18 @@ def auto_fix(home: Path, custom_home: bool, checks: list[dict]) -> list[str]:
         res = sync_store(store)
         fixed.append(f"reconciled {res['reconciled']} memory conflict(s) in {store}")
     if by_name.get("web_research_and_skills", {}).get("status") == "warn":
-        skills_dir = REPO / ".rulesync" / "skills"
+        skill_roots = [REPO / ".rulesync" / "skills"]
+        ext_root = REPO / "extensions"
+        if ext_root.is_dir():
+            skill_roots.extend(p / "skills" for p in sorted(ext_root.iterdir()) if (p / "skills").is_dir())
         cleaned = 0
-        if skills_dir.is_dir():
-            for cache in list(skills_dir.rglob("__pycache__")):
-                shutil.rmtree(cache, ignore_errors=True)
-                cleaned += 1
+        for skills_dir in skill_roots:
+            if skills_dir.is_dir():
+                for cache in list(skills_dir.rglob("__pycache__")):
+                    shutil.rmtree(cache, ignore_errors=True)
+                    cleaned += 1
         if cleaned:
-            fixed.append(f"removed {cleaned} __pycache__ dir(s) under .rulesync/skills")
+            fixed.append(f"removed {cleaned} __pycache__ dir(s) under skills")
     if by_name.get("json_configs", {}).get("status") != "ok":
         try:
             from agentic.installer import rulesync_generate

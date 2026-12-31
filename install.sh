@@ -20,7 +20,7 @@ HAS_HOME=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help)
-      echo "Usage: bash install.sh [DIR] [--antigravity-plugin] [--with-git-hook] [--defaults] [--reconfigure-env] [--home DIR]"
+      echo "Usage: bash install.sh [DIR] [--antigravity-plugin] [--with-git-hook] [--defaults] [--deps-approved] [--extensions LIST|--all-extensions|--select-extensions] [--reconfigure-env] [--home DIR]"
       exit 0
       ;;
     --home)
@@ -43,12 +43,12 @@ while [ $# -gt 0 ]; do
       INSTALL_ARGS+=("$1")
       shift
       ;;
-    -y|--yes|--defaults)
+    -y|--yes|--defaults|--deps-approved)
       AUTO_YES=1
       INSTALL_ARGS+=("$1")
       shift
       ;;
-    --reconfigure-env|--antigravity-plugin|--with-git-hook|--deps-approved|--all-extensions|--select-extensions|-*)
+    --reconfigure-env|--antigravity-plugin|--with-git-hook|--all-extensions|--select-extensions|-*)
       INSTALL_ARGS+=("$1")
       shift
       ;;

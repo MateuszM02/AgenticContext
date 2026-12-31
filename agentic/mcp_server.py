@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -290,11 +291,21 @@ def _browser_tools() -> list[tuple[dict[str, Any], ToolHandler]]:
 
         return _handler
 
+    def h_snapshot(args: dict[str, Any], home: Path) -> Any:
+        return _run_stealth_browser("snapshot", [str(args["tab"])], home)
+
+    def h_navigate(args: dict[str, Any], home: Path) -> Any:
+        return _run_stealth_browser("navigate", [str(args["tab"]), str(args["url"])], home)
+
+    def h_act(args: dict[str, Any], home: Path) -> Any:
+        payload = {k: args[k] for k in ("action", "ref", "value") if args.get(k) is not None}
+        return _run_stealth_browser("act", [str(args["tab"]), json.dumps(payload)], home)
+
     return [
         ({"name": "browser_open", "description": "Open a URL in stealth Camoufox browser (stealth-browser ext).", "inputSchema": _obj_schema({"url": {"type": "string"}}, ("url",))}, _wrap("open", ("url",))),
-        ({"name": "browser_snapshot", "description": "Capture accessibility snapshot of current browser tab.", "inputSchema": _obj_schema({"tab": {"type": "string"}})}, _wrap("snapshot", ("tab",))),
-        ({"name": "browser_act", "description": "Perform an action on an element ref in the stealth browser.", "inputSchema": _obj_schema({"action": {"type": "string"}, "ref": {"type": "string"}, "value": {"type": "string"}}, ("action",))}, _wrap("act", ("action", "ref", "value"))),
-        ({"name": "browser_navigate", "description": "Navigate current stealth browser tab to a URL.", "inputSchema": _obj_schema({"url": {"type": "string"}}, ("url",))}, _wrap("navigate", ("url",))),
+        ({"name": "browser_snapshot", "description": "Capture accessibility snapshot of a stealth browser tab.", "inputSchema": _obj_schema({"tab": {"type": "string"}}, ("tab",))}, h_snapshot),
+        ({"name": "browser_act", "description": "Perform an action on an element ref in a stealth browser tab.", "inputSchema": _obj_schema({"tab": {"type": "string"}, "action": {"type": "string"}, "ref": {"type": "string"}, "value": {"type": "string"}}, ("tab", "action"))}, h_act),
+        ({"name": "browser_navigate", "description": "Navigate a stealth browser tab to a URL or macro.", "inputSchema": _obj_schema({"tab": {"type": "string"}, "url": {"type": "string"}}, ("tab", "url"))}, h_navigate),
         ({"name": "browser_tabs", "description": "List open stealth browser tabs.", "inputSchema": _obj_schema({})}, _wrap("tabs", ())),
     ]
 
@@ -373,7 +384,7 @@ def handle_request(msg: dict[str, Any], *, home: Path, allow_all: bool = False) 
             res = handler(arguments or {}, home)
             text = res if isinstance(res, str) else json.dumps(res, indent=2, ensure_ascii=False)
             return _ok(msg_id, {"content": [{"type": "text", "text": text}], "isError": False})
-        except (SystemExit, ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+        except (SystemExit, ValueError, RuntimeError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
             return _ok(msg_id, {"content": [{"type": "text", "text": str(exc)}], "isError": True})
     if method == "resources/list":
         return _ok(msg_id, {
@@ -406,6 +417,8 @@ def _read_message(stream: Any) -> tuple[dict[str, Any] | None, bool]:
             continue
         if line.lower().startswith("content-length:"):
             length = int(line.split(":", 1)[1].strip())
+            if length < 0 or length > 32 * 1024 * 1024:
+                raise ValueError(f"invalid Content-Length: {length}")
             while True:
                 hdr = stream.readline()
                 if not hdr or hdr in (b"\r\n", b"\n"):

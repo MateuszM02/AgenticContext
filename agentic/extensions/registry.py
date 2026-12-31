@@ -32,7 +32,7 @@ EXTENSIONS: tuple[ExtensionSpec, ...] = (
         est_mb=1,
         summary="GitHub search, health, tree/read",
         skills=("find-repo", "check-repo"),
-        cli_commands=("repo", "harden-repo"),
+        cli_commands=("repo",),
         caches=("github.db",),
         license="Apache-2.0 / MIT (AppForge)",
     ),

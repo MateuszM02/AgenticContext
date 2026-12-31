@@ -315,7 +315,7 @@ def install_extensions(
             from agentic.tools_mgr import set_tool_state
 
             set_tool_state("agentic-mcp", True, home, bin_dir=eff_bin, agent="all")
-        if "ai-text-detect" in spec.launchers and run_network:
+        if "ai-text-detect" in spec.launchers:
             launcher(eff_bin, "ai-text-detect", sys.executable, repo / "scripts" / "ai_text_detect.py", flags=("-I",))
         if spec.sidecar:
             if run_network:

@@ -210,13 +210,71 @@ def test_ext_install_remove_mcp_bridge_wires_vscode() -> None:
         assert not mcp_json.exists()
 
 
+def test_browser_mcp_cli_argv_contract() -> None:
+    import io
+    from unittest import mock
+
+    from agentic.mcp_server import _read_message
+
+    with tempfile.TemporaryDirectory() as td:
+        home = Path(td)
+        set_installed_extensions(home, ["mcp-bridge", "stealth-browser"])
+        cli_js = home / ".local" / "share" / "agentic-context" / "extensions" / "stealth-browser" / "cli.mjs"
+        cli_js.parent.mkdir(parents=True)
+        cli_js.write_text("// stub\n", encoding="utf-8")
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            del kwargs
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"ok":true}', stderr="")
+
+        with mock.patch("agentic.mcp_server.shutil.which", return_value="/usr/bin/node"), mock.patch(
+            "agentic.mcp_server.subprocess.run", side_effect=fake_run
+        ):
+            r_snap = handle_request(
+                _rpc("tools/call", {"name": "browser_snapshot", "arguments": {"tab": "t1"}}, 1), home=home
+            )
+            r_nav = handle_request(
+                _rpc("tools/call", {"name": "browser_navigate", "arguments": {"tab": "t1", "url": "https://example.com"}}, 2),
+                home=home,
+            )
+            r_act = handle_request(
+                _rpc("tools/call", {"name": "browser_act", "arguments": {"tab": "t1", "action": "click", "ref": "e3", "value": "hi"}}, 3),
+                home=home,
+            )
+            r_miss = handle_request(
+                _rpc("tools/call", {"name": "browser_navigate", "arguments": {"url": "https://example.com"}}, 4),
+                home=home,
+            )
+
+        assert r_snap["result"]["isError"] is False
+        assert r_nav["result"]["isError"] is False
+        assert r_act["result"]["isError"] is False
+        assert r_miss["result"]["isError"] is True
+        assert calls[0][2:] == ["snapshot", "t1"]
+        assert calls[1][2:] == ["navigate", "t1", "https://example.com"]
+        assert calls[2][2] == "act" and calls[2][3] == "t1"
+        assert json.loads(calls[2][4]) == {"action": "click", "ref": "e3", "value": "hi"}
+
+        # Negative case: negative Content-Length is rejected
+        bad_stream = io.BytesIO(b"Content-Length: -5\r\n\r\n")
+        try:
+            _read_message(bad_stream)
+            raise AssertionError("expected ValueError for negative Content-Length")
+        except ValueError:
+            pass
+
+
 def main() -> None:
     test_stdio_subprocess_roundtrip()
     test_dynamic_extension_tool_gating()
     test_memory_tools_and_resources()
     test_vscode_mcp_json_lifecycle()
     test_ext_install_remove_mcp_bridge_wires_vscode()
-    print("OK: 5 Wave 7 mcp-bridge & VS Code mcp.json tests passed")
+    test_browser_mcp_cli_argv_contract()
+    print("OK: 6 Wave 7 mcp-bridge & VS Code mcp.json tests passed")
 
 
 if __name__ == "__main__":

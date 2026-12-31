@@ -39,6 +39,9 @@ Options:
   -Yes / -Defaults     accept defaults and Core dependency installs without prompting
   -ReconfigureEnv      re-prompt all managed env vars (default vs File Explorer)
   -DepsApproved        skip first-install dependency approval prompt
+  -Extensions LIST     comma-separated extension IDs to install
+  -AllExtensions       install all 11 optional extensions
+  -SelectExtensions    open interactive extension picker
   -Home PATH           pass --home PATH to install.py
   -Help                show this help message and exit
 '@
