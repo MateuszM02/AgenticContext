@@ -351,7 +351,7 @@ def _toggle_codex_mcp(name: str, enabled: bool, home: Path, eff_bin: Path) -> bo
     if servers:
         _upsert_codex_mcp_block(codex_toml, servers)
     else:
-        strip_codex_mcp_block(codex_toml)
+        strip_codex_mcp_block(codex_toml, managed_names=(name,))
     return True
 
 

@@ -30,7 +30,7 @@ class TestPlanFromFiles(unittest.TestCase):
         plan = run_tests.plan_from_files(["agentic/usage.py"])
         self.assertTrue(plan["run_matrix"])
         self.assertTrue(plan["needs_node"])
-        self.assertEqual(plan["matrix_buckets"], ["usage", "modular"])
+        self.assertEqual(plan["matrix_buckets"], ["hooks", "usage", "modular"])
         self.assertNotIn("ecosystem", plan["buckets"])
         pure_usage = run_tests.plan_from_files(["scripts/test_usage.py"])
         self.assertEqual(pure_usage["matrix_buckets"], ["usage"])
@@ -53,6 +53,13 @@ class TestPlanFromFiles(unittest.TestCase):
         sub = run_tests.plan_from_files(["extensions/writing-prose/subagents/ai-detector.md"])
         self.assertIn("ai_text", sub["buckets"])
         self.assertIn("ecosystem", sub["buckets"])
+        self.assertIn("installers", run_tests.plan_from_files(["agentic/installer/deps.py"])["buckets"])
+        self.assertIn("installers", run_tests.plan_from_files(["agentic/extensions/picker.py"])["buckets"])
+        self.assertIn("ecosystem", run_tests.plan_from_files(["agentic/cli_browser.py"])["buckets"])
+        self.assertIn("ecosystem", run_tests.plan_from_files(["agentic/cli_repo.py"])["buckets"])
+        up = run_tests.plan_from_files(["agentic/usage_providers.py"])
+        self.assertIn("hooks", up["buckets"])
+        self.assertIn("usage", up["buckets"])
 
     def test_changed_files_range_real_git_repo(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -83,6 +90,11 @@ class TestPlanFromFiles(unittest.TestCase):
         for os_name in ("ubuntu-latest", "windows-latest", "macos-latest"):
             self.assertIn(os_name, txt)
         self.assertIn("scripts/agentic_cli.py lint-os .", txt)
+        self.assertIn("Install actionlint", txt)
+        self.assertIn("sha256sum -c -", txt)
+        self.assertIn("needs_node", txt)
+        self.assertIsNone(run_tests.changed_files_range("0" * 40, "HEAD"))
+        self.assertTrue(run_tests.plan_from_files(None)["full"])
         # Ensure run: blocks do not interpolate raw ${{ github.event.* }} expressions directly
         in_run = False
         run_indent = 0
@@ -180,6 +192,21 @@ class TestPlanFromFiles(unittest.TestCase):
             if plan["full"] or not plan["buckets"]:
                 unmapped.append(rel)
         self.assertEqual(unmapped, [], f"test file(s) missing from BUCKET_RULES: {unmapped}")
+
+    def test_all_bucket_test_files_are_executed_by_run_bucket(self) -> None:
+        src = (REPO / "scripts" / "run_tests.py").read_text(encoding="utf-8")
+        test_files = [
+            *sorted((REPO / "scripts").glob("test_*.py")),
+            *sorted((REPO / "hooks").glob("test_*.py")),
+        ]
+        # Verify each test script appears inside run_bucket / _run_ecosystem / _run_installers body.
+        exec_section = src.split("def _run_ecosystem(", 1)[1].split("def _write_github_output(", 1)[0]
+        missing = [
+            tf.relative_to(REPO).as_posix()
+            for tf in test_files
+            if tf.relative_to(REPO).as_posix() not in exec_section
+        ]
+        self.assertEqual(missing, [], f"test file(s) not executed by run_bucket: {missing}")
 
 
 if __name__ == "__main__":

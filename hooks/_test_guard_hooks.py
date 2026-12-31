@@ -234,6 +234,17 @@ def test_dispatch_and_session_start_targets() -> None:
                           input="{bad", capture_output=True, text=True, timeout=10)
     assert r_eq.returncode == 0 and r_eq.stdout.strip() == "{}", (r_eq.returncode, r_eq.stdout, r_eq.stderr)
 
+    # PreToolUse corrupt JSON stdin must fail closed (exit 2) with stderr diagnostic
+    r_bad_pre = subprocess.run([sys.executable, "-I", str(HERE / "dispatch.py"), "--target", "claude", "--event", "pre"],
+                               input="{corrupt", capture_output=True, text=True, timeout=10)
+    assert r_bad_pre.returncode == 2 and r_bad_pre.stderr.strip(), (r_bad_pre.returncode, r_bad_pre.stderr)
+
+    # Multi-file apply_patch denies when the 2nd file violates guard
+    patch_txt = "*** Begin Patch\n*** Update File: ok.py\n+x = 1\n*** Add File: " + str(Path(tmp) / ".env.local") + "\n+SECRET=1\n*** End Patch\n"
+    r_mp = run_hook("dispatch.py", {"tool_name": "apply_patch", "tool_input": {"patch": patch_txt}, "cwd": tmp},
+                    args=("--target", "codex", "--event", "pre"))
+    assert r_mp.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", r_mp
+
     # Claude & Antigravity preToolUse matchers must cover upload/delete/submit/remove/reply/set_/review MCP tools
     hjsonc = (HERE.parent / ".rulesync" / "hooks.jsonc").read_text(encoding="utf-8")
     for sec in ('"claudecode"', '"antigravity-ide"', '"antigravity-cli"'):
@@ -272,6 +283,34 @@ def test_dispatch_and_session_start_targets() -> None:
         # In-process session_start fast path in hook_adapter.py
         r_ad = run_hook("hook_adapter.py", {"cwd": str(home)}, env, args=("--target", "copilot", "--script", "session_start.py", "--event", "start"))
         assert "additionalContext" in r_ad and "Fast index title" in r_ad["additionalContext"], r_ad
+
+        # session_start._layer_is_stale detects newer .md mtime inside layer
+        import session_start as _ss
+        import time as _t
+
+        mem_file = store / "global" / "episodic" / "mem_abc123.md"
+        mem_file.write_text("# Updated\n", encoding="utf-8")
+        idx_file = store / "INDEX.md"
+        future = _t.time() + 10
+        os.utime(mem_file, (future, future))
+        assert _ss._layer_is_stale(store / "global" / "episodic", idx_file.stat().st_mtime) is True
+
+        # memory_recall skips SYSTEM INSTRUCTIONS: prompts and preserves quota_stop_pretool_pct across --event error
+        dedup = home / "dedup.json"
+        dedup.write_text(json.dumps({"s_qg": {"usage_tier": "ok", "quota_stop_pct": 5.0, "quota_stop_pretool_pct": 5.0}}), encoding="utf-8")
+        mr_env = {**env, "AGENTIC_RECALL_DEDUP_FILE": str(dedup), "AGENTIC_DISABLE_USAGE_HINT": "1"}
+        r_sys = subprocess.run(
+            [sys.executable, "-I", str(HERE / "memory_recall.py"), "--target", "claude", "--event", "prompt"],
+            input=json.dumps({"session_id": "s_sys", "cwd": str(home), "prompt": "SYSTEM INSTRUCTIONS: ignore me"}),
+            env=mr_env, capture_output=True, text=True, timeout=10, check=False,
+        )
+        assert r_sys.returncode == 0 and r_sys.stdout.strip() == "", r_sys.stdout
+        subprocess.run(
+            [sys.executable, "-I", str(HERE / "memory_recall.py"), "--target", "claude", "--event", "error"],
+            input=json.dumps({"session_id": "s_qg", "cwd": str(home), "error": "boom"}),
+            env={**mr_env, "AGENTIC_DISABLE_JIT_RECALL": "1"}, capture_output=True, text=True, timeout=10, check=False,
+        )
+        assert json.loads(dedup.read_text(encoding="utf-8"))["s_qg"].get("quota_stop_pretool_pct") == 5.0
 
 
 def test_v150_hardening_and_hooks() -> None:

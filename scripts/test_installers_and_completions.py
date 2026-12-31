@@ -36,9 +36,13 @@ class TestShellWrappers(unittest.TestCase):
         self.assertEqual(ins_help.returncode, 0, ins_help.stderr)
         self.assertIn("--defaults", ins_help.stdout)
         self.assertIn("--reconfigure-env", ins_help.stdout)
+        for flag in ("--deps-approved", "--extensions", "--all-extensions", "--select-extensions"):
+            self.assertIn(flag, ins_help.stdout)
 
         ins_missing = subprocess.run([bash, str(REPO / "install.sh"), "--home"], capture_output=True, text=True, check=False)
         self.assertEqual(ins_missing.returncode, 2)
+        ins_ext_missing = subprocess.run([bash, str(REPO / "install.sh"), "--extensions"], capture_output=True, text=True, check=False)
+        self.assertEqual(ins_ext_missing.returncode, 2)
 
         uni_help = subprocess.run([bash, str(REPO / "uninstall.sh"), "--help"], capture_output=True, text=True, check=False)
         self.assertEqual(uni_help.returncode, 0, uni_help.stderr)
@@ -101,6 +105,26 @@ check_case "--repo" agentic-context memory audit "--"
 check_case "--defaults" agentic-context update "--"
 check_case "--reconfigure-env" agentic-context install "--"
 check_case "" agentic-context nonexistent "--"
+COMP_WORDS=(agentic-context "")
+COMP_CWORD=1
+_agentic_context_complete
+if [ "${{#COMPREPLY[@]}}" -le 10 ]; then
+  echo "EXPECTED >10 ROOT COMPLETIONS, GOT ${{#COMPREPLY[@]}}: ${{COMPREPLY[*]}}" >&2
+  exit 1
+fi
+COMP_WORDS=(agentic-context do)
+COMP_CWORD=1
+_agentic_context_complete
+if [[ " ${{COMPREPLY[*]}} " != *" doctor "* ]]; then
+  echo "MISSING doctor for 'agentic-context do': ${{COMPREPLY[*]}}" >&2
+  exit 1
+fi
+for fn in _agentic_doctor_complete _ai_text_detect_complete _web_research_complete; do
+  COMPREPLY=()
+  COMP_WORDS=(tool)
+  COMP_CWORD=0
+  "$fn"
+done
 echo "OK_BASH_COMP"
 """
         res = subprocess.run([bash, "-c", script], capture_output=True, text=True, check=False)
@@ -189,6 +213,7 @@ class TestPowerShellWrappersAndCompletions(unittest.TestCase):
             ("agentic-context memory audit --s", ["--store"]),
             ("agentic-context update --d", ["--defaults"]),
             ("agentic-context install --r", ["--reconfigure-env"]),
+            ("agentic-context skills install --scope ", ["user", "project"]),
             ("agentic-context harden-repo --d", ["--dry-run"]),
             ("agentic-context usage --r", ["--refresh"]),
             ("agentic-context tools ", ["list", "enable", "disable"]),

@@ -33,6 +33,15 @@ def _make_tar_gz(entries: list[tuple[str, bytes, str]]) -> bytes:
                 ti.type = tarfile.SYMTYPE
                 ti.linkname = "/etc/passwd"
                 tf.addfile(ti)
+            elif kind == "hardlink":
+                ti.type = tarfile.LNKTYPE
+                ti.linkname = "top-1/a.txt"
+                tf.addfile(ti)
+            elif kind == "dev":
+                ti.type = tarfile.CHRTYPE
+                ti.devmajor = 1
+                ti.devminor = 3
+                tf.addfile(ti)
             else:
                 ti.size = len(data)
                 tf.addfile(ti, io.BytesIO(data))
@@ -72,7 +81,10 @@ def test_safe_extract_tar_gz_rejects_traversal_and_symlinks() -> None:
         for bad_entries in (
             [("top-1/../../evil.txt", b"x", "file")],
             [("top-1/link", b"", "symlink")],
+            [("top-1/hlink", b"", "hardlink")],
+            [("top-1/null", b"", "dev")],
             [("/abs/path.txt", b"x", "file")],
+            [("C:/evil.txt", b"x", "file")],
         ):
             bad_tar = _make_tar_gz(bad_entries)
             try:
@@ -82,31 +94,135 @@ def test_safe_extract_tar_gz_rejects_traversal_and_symlinks() -> None:
                 pass
 
 
+def test_install_sidecar_mocked_guards() -> None:
+    from unittest import mock
+
+    from agentic.extensions import sidecar as sc
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        home = tmp / "home"
+        repo = tmp / "repo"
+        ext_dir = repo / "extensions" / "stealth-browser"
+        ext_dir.mkdir(parents=True)
+        (ext_dir / "package.json").write_text('{"name":"demo"}', encoding="utf-8")
+        tar_bytes = _make_tar_gz([("camo-1/postinstall.js", b"process.exit(1)\n", "file")])
+        digest = hashlib.sha256(tar_bytes).hexdigest()
+        commit = "a" * 40
+
+        def write_manifest(sha: str) -> None:
+            (ext_dir / "upstream.json").write_text(
+                json.dumps({"repo": "jo-inc/camofox-browser", "commit": commit, "license": "MIT", "tarball_url": "https://codeload.github.com/o/r/tar.gz/x", "sha256": sha}),
+                encoding="utf-8",
+            )
+
+        class _Resp:
+            def __init__(self, data: bytes) -> None:
+                self._data = data
+
+            def read(self, _n: int = -1) -> bytes:
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        # 1. Empty sha256 fails before writing marker or extracting
+        write_manifest("")
+        with mock.patch.object(sc, "urlopen", return_value=_Resp(tar_bytes)):
+            try:
+                sc.install_sidecar("stealth-browser", home, repo=repo, emit=lambda _: None)
+                raise AssertionError("expected ValueError for empty sha256")
+            except ValueError:
+                pass
+        assert not (sc.sidecar_install_dir(home, "stealth-browser") / ".installed-commit").exists()
+
+        # 2. Oversized tarball rejected
+        write_manifest(digest)
+        with mock.patch.object(sc, "urlopen", return_value=_Resp(b"x" * 16)), mock.patch.object(sc, "MAX_SIDECAR_TARBALL_BYTES", 8):
+            try:
+                sc.install_sidecar("stealth-browser", home, repo=repo, emit=lambda _: None)
+                raise AssertionError("expected ValueError for oversized tarball")
+            except ValueError:
+                pass
+
+        # 3. Non-zero postinstall.js raises RuntimeError and does NOT write .installed-commit
+        def fake_run(cmd, **_kw):
+            rc = 1 if any("postinstall.js" in str(c) for c in cmd) else 0
+            return subprocess.CompletedProcess(cmd, rc, stdout="", stderr="boom" if rc else "")
+
+        with (
+            mock.patch.object(sc, "urlopen", return_value=_Resp(tar_bytes)),
+            mock.patch.object(sc.shutil, "which", return_value="/usr/bin/fake"),
+            mock.patch.object(sc.subprocess, "run", side_effect=fake_run),
+        ):
+            try:
+                sc.install_sidecar("stealth-browser", home, repo=repo, emit=lambda _: None)
+                raise AssertionError("expected RuntimeError on postinstall failure")
+            except RuntimeError:
+                pass
+        dest = sc.sidecar_install_dir(home, "stealth-browser")
+        assert not (dest / ".installed-commit").exists()
+
+        # 4. Cache hit skips urlopen when .installed-commit matches
+        (dest / ".installed-commit").write_text(commit + "\n", encoding="utf-8")
+        with (
+            mock.patch.object(sc, "urlopen", side_effect=AssertionError("should not download on cache hit")),
+            mock.patch.object(sc.shutil, "which", return_value="/usr/bin/fake"),
+            mock.patch.object(sc.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")),
+        ):
+            out = sc.install_sidecar("stealth-browser", home, repo=repo, emit=lambda _: None)
+        assert out == dest
+
+
 def test_node_guards_and_models() -> None:
     node = shutil.which("node")
     if not node:
         return
     guards_js = (REPO / "extensions" / "stealth-browser" / "guards.mjs").as_uri()
+    manager_js = (REPO / "extensions" / "stealth-browser" / "manager.mjs").as_uri()
     models_js = (REPO / "extensions" / "ml-repo-search" / "models.mjs").as_uri()
-    script = f"""
+    with tempfile.TemporaryDirectory() as td:
+        mgr_dir = json.dumps(td)
+        script = f"""
 import assert from 'node:assert/strict';
 import {{ validateBrowserUrl, parseNetscapeCookies }} from {json.dumps(guards_js)};
+import {{ CamofoxManager }} from {json.dumps(manager_js)};
 import {{ resolveProfile }} from {json.dumps(models_js)};
 
 assert.equal(validateBrowserUrl('https://example.com/path'), 'https://example.com/path');
-for (const bad of ['file:///etc/passwd', 'http://169.254.169.254/', 'http://100.64.0.1/', 'http://metadata.google.internal./', 'http://[::ffff:169.254.169.254]/']) {{
+for (const bad of [
+  'file:///etc/passwd', 'http://169.254.169.254/', 'http://100.64.0.1/',
+  'http://metadata.google.internal./', 'http://[::ffff:169.254.169.254]/',
+  'http://localhost/', 'http://foo.localhost/', 'http://127.0.0.1/',
+  'http://0.0.0.0/', 'http://10.0.0.1/', 'http://172.16.0.1/',
+  'http://192.168.1.1/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/',
+]) {{
   assert.throws(() => validateBrowserUrl(bad), bad);
 }}
 const ck = parseNetscapeCookies('#HttpOnly_.example.com\\tTRUE\\t/\\tTRUE\\t999999\\tsid\\tabc\\nother.com\\tFALSE\\t/\\tFALSE\\t0\\tx\\ty\\n', 'example.com');
 assert.equal(ck.length, 1);
 assert.equal(ck[0].httpOnly, true);
 assert.equal(ck[0].name, 'sid');
-assert.equal(resolveProfile('best').rerankModel.id, 'zerank-2');
+const best = resolveProfile('best');
+assert.equal(best.rerankModel.id, 'zerank-2');
+assert.equal(typeof best.rerankWeight, 'number');
+assert.equal(typeof best.rerankModel.gguf, 'string');
 assert.equal(resolveProfile('small').poolSize, 500);
+const mgr = new CamofoxManager({mgr_dir});
+assert.equal(mgr._loadState(), null);
+mgr._saveState(43210, 999);
+const st = mgr._loadState();
+assert.equal(st.port, 43210);
+assert.equal(st.pid, 999);
+mgr._clearState();
+assert.equal(mgr._loadState(), null);
 console.log('NODE_GUARDS_OK');
 """
-    r = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
-    assert r.returncode == 0 and "NODE_GUARDS_OK" in r.stdout, r.stdout + r.stderr
+        r = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
+        assert r.returncode == 0 and "NODE_GUARDS_OK" in r.stdout, r.stdout + r.stderr
 
 
 def test_uninstalled_extension_cli_guards() -> None:
@@ -127,9 +243,10 @@ def test_uninstalled_extension_cli_guards() -> None:
 def main() -> None:
     test_upstream_manifests_and_sha_guard()
     test_safe_extract_tar_gz_rejects_traversal_and_symlinks()
+    test_install_sidecar_mocked_guards()
     test_node_guards_and_models()
     test_uninstalled_extension_cli_guards()
-    print("OK: 4 Wave 6 sidecar extension tests passed")
+    print("OK: 5 Wave 6 sidecar extension tests passed")
 
 
 if __name__ == "__main__":

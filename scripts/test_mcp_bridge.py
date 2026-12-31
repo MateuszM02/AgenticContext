@@ -69,6 +69,25 @@ def test_stdio_subprocess_roundtrip() -> None:
         )
         assert r_block.returncode == 2 and "ext install mcp-bridge" in r_block.stderr
 
+        # Content-Length framed stdio roundtrip + malformed JSON line recovery + --no-ext-check
+        body_init = json.dumps(_rpc("ping", None, 10)).encode("utf-8")
+        body_ok = json.dumps(_rpc("ping", None, 11)).encode("utf-8")
+        framed_in = (
+            f"Content-Length: {len(body_init)}\r\n\r\n".encode("ascii") + body_init
+            + b"{bad json\n"
+            + f"Content-Length: {len(body_ok)}\r\n\r\n".encode("ascii") + body_ok
+        )
+        r_framed = subprocess.run(
+            [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py"), "mcp", "serve", "--home", str(other), "--no-ext-check"],
+            input=framed_in,
+            capture_output=True,
+            env=env,
+            check=False,
+        )
+        assert r_framed.returncode == 0, r_framed.stderr
+        assert b"Content-Length:" in r_framed.stdout and b'"id": 10' in r_framed.stdout and b'"id": 11' in r_framed.stdout
+        assert b"-32600" in r_framed.stdout and b"parse error" in r_framed.stderr
+
 
 def test_dynamic_extension_tool_gating() -> None:
     with tempfile.TemporaryDirectory() as td:
@@ -137,6 +156,31 @@ def test_memory_tools_and_resources() -> None:
             assert "Memory File Format" in r_fmt["result"]["contents"][0]["text"]
             r_unk = handle_request(_rpc("resources/read", {"uri": "agentic://unknown"}, 8), home=home)
             assert r_unk["error"]["code"] == -32602
+
+            # Remaining Core memory CRUD tools
+            eid = data_w["id"]
+            r_rd = handle_request(_rpc("tools/call", {"name": "memory_read", "arguments": {"id": eid}}, 9), home=home)
+            assert json.loads(r_rd["result"]["content"][0]["text"])["id"] == eid
+            r_up = handle_request(_rpc("tools/call", {"name": "memory_update", "arguments": {"id": eid, "title": "Atomic writes v2"}}, 10), home=home)
+            assert r_up["result"]["isError"] is False
+            r_fb = handle_request(_rpc("tools/call", {"name": "memory_feedback", "arguments": {"id": eid, "helpful": True}}, 11), home=home)
+            assert json.loads(r_fb["result"]["content"][0]["text"])["helpful"] is True
+            r_ls = handle_request(_rpc("tools/call", {"name": "memory_list", "arguments": {}}, 12), home=home)
+            assert json.loads(r_ls["result"]["content"][0]["text"])[0]["title"] == "Atomic writes v2"
+            r_co = handle_request(_rpc("tools/call", {"name": "memory_consolidate", "arguments": {}}, 13), home=home)
+            assert r_co["result"]["isError"] is False
+            r_fg = handle_request(_rpc("tools/call", {"name": "memory_forget", "arguments": {"id": eid}}, 14), home=home)
+            assert json.loads(r_fg["result"]["content"][0]["text"])["forgotten"] is True
+
+            # Mocked skill_search & repo_tree handlers
+            from unittest import mock
+
+            set_installed_extensions(home, ["mcp-bridge", "repos", "skills-hub"])
+            r_sk = handle_request(_rpc("tools/call", {"name": "skill_search", "arguments": {"query": "demo"}}, 15), home=home)
+            assert r_sk["result"]["isError"] is False and json.loads(r_sk["result"]["content"][0]["text"]) == []
+            with mock.patch("agentic.repo_inspect.repo_tree", return_value={"entries": [{"path": "README.md"}]}):
+                r_tr = handle_request(_rpc("tools/call", {"name": "repo_tree", "arguments": {"repo": "o/r"}}, 16), home=home)
+            assert json.loads(r_tr["result"]["content"][0]["text"])["entries"][0]["path"] == "README.md"
         finally:
             if old is None:
                 os.environ.pop("APPFORGE_MEMORY_DIR", None)

@@ -42,7 +42,11 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
     (
         "hooks",
         ("hooks/", "agentic/guard/", "agentic/memory/"),
-        frozenset({"claude/settings.json"}),
+        frozenset({
+            "claude/settings.json",
+            "agentic/usage.py",
+            "agentic/usage_providers.py",
+        }),
     ),
     (
         "usage",
@@ -103,8 +107,6 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/test_github_and_repo.py",
             "scripts/test_skills_catalog.py",
             "scripts/test_mcp_bridge.py",
-            "agentic/mcp_server.py",
-            "agentic/cli_mcp.py",
             "scripts/update_deps.py",
         }),
     ),
@@ -117,6 +119,8 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "agentic/budget.py",
             "agentic/doctor_checks.py",
             "agentic/cli_extensions.py",
+            "agentic/cli_browser.py",
+            "agentic/cli_repo.py",
             "install.py",
             "uninstall.py",
             "scripts/build_plugin.py",
@@ -139,13 +143,13 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
     ),
     (
         "installers",
-        ("completions/",),
+        ("completions/", "agentic/installer/", "agentic/extensions/"),
         frozenset({
             "agentic/cli_commands.py",
             "agentic/cli_env.py",
             "agentic/cli_extensions.py",
             "agentic/cli_update.py",
-            "agentic/installer/env_picker.py",
+            "extensions/cross-os-ci/skills/cross-os-cli-kit/scripts/check_cli_parity.py",
             "install.sh",
             "install.ps1",
             "uninstall.sh",

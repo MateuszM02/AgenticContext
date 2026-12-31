@@ -2,13 +2,13 @@
 _ac_comp_words() {
   local opts="$1" cur="$2"
   local IFS=$' \t\n'
-  COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
+  COMPREPLY=( $(compgen -W "$opts" -- "$cur" || true) )
 }
 
 _ac_comp_files() {
   local kind="$1" cur="$2"
   local IFS=$'\n'
-  COMPREPLY=( $(compgen "-$kind" -- "$cur") )
+  COMPREPLY=( $(compgen "-$kind" -- "$cur" || true) )
 }
 
 _agentic_memory_complete() {

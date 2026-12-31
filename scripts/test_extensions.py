@@ -144,6 +144,60 @@ def test_ext_cli_commands() -> None:
         )
         assert r_bad.returncode == 2
 
+        # ext info, confirm status/skip/reset, remove --yes
+        r_info = subprocess.run(
+            [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py"), "ext", "info", "repos", "--home", str(home)],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        assert r_info.returncode == 0 and "repos" in r_info.stdout
+        for act in ("skip", "status", "reset"):
+            r_cf = subprocess.run(
+                [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py"), "ext", "confirm", act, "--home", str(home)],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            assert r_cf.returncode == 0, r_cf.stderr
+        r_rm = subprocess.run(
+            [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py"), "ext", "remove", "agensi", "--yes", "--home", str(home)],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        assert r_rm.returncode == 0 and get_installed_extensions(home) == []
+
+
+def test_mcp_bridge_codex_preserve_purge_and_picker_parse() -> None:
+    from agentic.extensions.picker import _parse_number_selection
+
+    with tempfile.TemporaryDirectory() as td:
+        home = Path(td)
+        codex_toml = home / ".codex" / "config.toml"
+        codex_toml.parent.mkdir(parents=True)
+        codex_toml.write_text(
+            '[mcp_servers.mcpls]\ncommand = "mcpls"\n\n[mcp_servers.context7]\nurl = "https://mcp.context7.com/mcp"\n',
+            encoding="utf-8",
+        )
+        install_extensions(["mcp-bridge"], home, run_network=False)
+        assert "[mcp_servers.agentic-mcp]" in codex_toml.read_text(encoding="utf-8")
+        remove_extensions(["mcp-bridge"], home, purge=False, run_system=False)
+        after = codex_toml.read_text(encoding="utf-8")
+        assert "[mcp_servers.agentic-mcp]" not in after
+        assert "[mcp_servers.mcpls]" in after and "[mcp_servers.context7]" in after
+
+        # purge=False must NOT uninstall optional_clis even with run_system=True
+        with patch("agentic.extensions.manager._remove_optional_cli") as m_rm:
+            remove_extensions(["web-browser"], home, purge=False, run_system=True)
+            m_rm.assert_not_called()
+
+    # _parse_number_selection edge cases
+    assert _parse_number_selection("1,2", set()) == {EXTENSIONS[0].id, EXTENSIONS[1].id}
+    assert _parse_number_selection("1,1", set()) == set()
+    assert _parse_number_selection("all", set()) == {s.id for s in EXTENSIONS}
+    assert _parse_number_selection("none", {"repos"}) == set()
+    assert _parse_number_selection("q", {"repos"}) is None
+    try:
+        _parse_number_selection("not-an-ext", set())
+        raise AssertionError("expected ValueError for invalid token")
+    except ValueError:
+        pass
+
 
 def main() -> None:
     test_registry_one_line_widths_and_sizes()
@@ -151,7 +205,8 @@ def main() -> None:
     test_interactive_picker_loops_back_on_no()
     test_five_agent_extension_install_and_remove_roundtrip()
     test_ext_cli_commands()
-    print("OK: 5 Wave 3 extension tests passed")
+    test_mcp_bridge_codex_preserve_purge_and_picker_parse()
+    print("OK: 6 Wave 3 extension tests passed")
 
 
 if __name__ == "__main__":

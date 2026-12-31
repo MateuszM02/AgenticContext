@@ -399,6 +399,30 @@ def test_quota_guard_config_thresholds_and_hooks() -> None:
         r_dis = subprocess.run([*cli, "usage", "guard", "disable", "--home", str(tmp), "--json"], env=cli_env, capture_output=True, text=True, check=True)
         assert json.loads(r_dis.stdout)["enabled"] is False
 
+        # 10. Env overrides and invalid save_quota_guard_config inputs
+        env_ov = {
+            **base_env,
+            "AGENTIC_QUOTA_STOP": "1",
+            "AGENTIC_QUOTA_STOP_WEEKLY": "12",
+            "AGENTIC_QUOTA_STOP_SESSION": "20",
+            "AGENTIC_QUOTA_STOP_MODE": "ask",
+        }
+        with mock.patch.dict(os.environ, env_ov, clear=True):
+            cfg_ov = usage.load_quota_guard_config(home=tmp)
+            assert cfg_ov == {"enabled": True, "weekly_pct": 12.0, "session_pct": 20.0, "mode": "ask"}, cfg_ov
+        with mock.patch.dict(os.environ, base_env, clear=True):
+            for kwargs in (
+                {"weekly_pct": True},
+                {"weekly_pct": float("nan")},
+                {"session_pct": 99.0},
+                {"mode": "block"},
+            ):
+                try:
+                    usage.save_quota_guard_config(**kwargs, home=tmp)
+                    raise AssertionError(f"expected ValueError for {kwargs}")
+                except ValueError:
+                    pass
+
 
 def main() -> None:
     test_parse_ts_normalizes_ms()
