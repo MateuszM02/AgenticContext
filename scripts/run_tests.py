@@ -59,6 +59,8 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "scripts/test_usage.py",
             "scripts/statusline.py",
             "hooks/session_start.py",
+            "hooks/dispatch.py",
+            "hooks/memory_recall.py",
             "agentic/cli_commands.py",
         }),
     ),
@@ -77,6 +79,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         frozenset({
             "agentic/ai_text.py",
             "agentic/ai_text_patterns.py",
+            "agentic/yaml_frontmatter.py",
             "scripts/ai_text_detect.py",
             "scripts/test_ai_text.py",
         }),
@@ -123,6 +126,9 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "agentic/cli_extensions.py",
             "agentic/cli_browser.py",
             "agentic/cli_repo.py",
+            "agentic/yaml_frontmatter.py",
+            "claude/settings.json",
+            "scripts/agentic_cli.py",
             "install.py",
             "uninstall.py",
             "scripts/build_plugin.py",
@@ -152,6 +158,8 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
             "agentic/cli_extensions.py",
             "agentic/cli_update.py",
             "extensions/cross-os-ci/skills/cross-os-cli-kit/scripts/check_cli_parity.py",
+            "claude/settings.json",
+            "scripts/agentic_cli.py",
             "install.sh",
             "install.ps1",
             "uninstall.sh",
@@ -172,6 +180,8 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         frozenset({
             "README.md",
             "LICENSE.md",
+            "THIRD_PARTY_NOTICES.md",
+            ".gitattributes",
             "CHANGELOG.md",
             "VERSION",
             "AGENTS.md",
@@ -313,6 +323,15 @@ def _run_ecosystem() -> list[tuple[str, bool]]:
         "scripts/verify_10_15.py",
     )
     results = [(s, _run(_py(s), f"ecosystem:{s}")) for s in scripts]
+    node = shutil.which("node")
+    mjs_files = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "extensions").glob("*/*.mjs"))
+    if mjs_files:
+        if node:
+            for mf in mjs_files:
+                results.append((f"node --check {mf}", _run([node, "--check", mf], f"ecosystem:node-check:{mf}")))
+        elif os.environ.get("GITHUB_ACTIONS") == "true":
+            print("==> [ecosystem:node-check] FAIL: node missing on CI", flush=True)
+            results.append(("node --check extensions/*/*.mjs", False))
     with tempfile.TemporaryDirectory(prefix="ac-plug-") as tmp:
         out_dir = str(Path(tmp) / "ac-plug")
         ok = _run(_py("scripts/build_plugin.py", "--out", out_dir, "--validate"), "ecosystem:build_plugin")
@@ -403,7 +422,13 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
             print("==> [docs:lint-os] skipped duplicate (already gated in detect job)", flush=True)
         res = [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in docs_cmds]
         if shutil.which("actionlint"):
-            res.append(("actionlint", _run(["actionlint", ".github/workflows/ci.yml"], "docs:actionlint")))
+            wf_dir = REPO / ".github" / "workflows"
+            wf_files = sorted(
+                p.relative_to(REPO).as_posix()
+                for p in (*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml"))
+            )
+            if wf_files:
+                res.append(("actionlint", _run(["actionlint", *wf_files], "docs:actionlint")))
         return res
     if name in simple:
         return [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in simple[name]]

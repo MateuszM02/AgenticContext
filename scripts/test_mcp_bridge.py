@@ -88,6 +88,19 @@ def test_stdio_subprocess_roundtrip() -> None:
         assert b"Content-Length:" in r_framed.stdout and b'"id": 10' in r_framed.stdout and b'"id": 11' in r_framed.stdout
         assert b"-32700" in r_framed.stdout and b"parse error" in r_framed.stderr
 
+        # Framed malformed JSON must return a framed Content-Length -32700 response
+        bad_body = b"{not-json"
+        framed_bad = f"Content-Length: {len(bad_body)}\r\n\r\n".encode("ascii") + bad_body
+        r_fbad = subprocess.run(
+            [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py"), "mcp", "serve", "--home", str(other), "--no-ext-check"],
+            input=framed_bad,
+            capture_output=True,
+            env=env,
+            check=False,
+        )
+        assert r_fbad.returncode == 0
+        assert r_fbad.stdout.startswith(b"Content-Length:") and b"-32700" in r_fbad.stdout
+
 
 def test_dynamic_extension_tool_gating() -> None:
     with tempfile.TemporaryDirectory() as td:
@@ -167,6 +180,8 @@ def test_memory_tools_and_resources() -> None:
             assert json.loads(r_fb["result"]["content"][0]["text"])["helpful"] is True
             r_ls = handle_request(_rpc("tools/call", {"name": "memory_list", "arguments": {}}, 12), home=home)
             assert json.loads(r_ls["result"]["content"][0]["text"])[0]["title"] == "Atomic writes v2"
+            r_ls_neg = handle_request(_rpc("tools/call", {"name": "memory_list", "arguments": {"limit": -1}}, 120), home=home)
+            assert json.loads(r_ls_neg["result"]["content"][0]["text"]) == []
             r_co = handle_request(_rpc("tools/call", {"name": "memory_consolidate", "arguments": {}}, 13), home=home)
             assert r_co["result"]["isError"] is False
             r_fg = handle_request(_rpc("tools/call", {"name": "memory_forget", "arguments": {"id": eid}}, 14), home=home)

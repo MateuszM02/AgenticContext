@@ -341,7 +341,7 @@ if [ "$HAS_HOME" -eq 0 ]; then
         if [ -t 0 ]; then
           printf "Proceed with installation? [y/N]: "
           read -r REPLY || REPLY=""
-        elif [ -r /dev/tty ]; then
+        elif ( : </dev/tty ) 2>/dev/null; then
           printf "Proceed with installation? [y/N]: " >/dev/tty
           read -r REPLY </dev/tty || REPLY=""
         else

@@ -176,6 +176,60 @@ def test_web_research_ssrf_hardening() -> None:
         assert err is not None, f"expected SSRF block for {bad_url}"
 
 
+def test_recall_flush_lock_token_and_conflict_safety() -> None:
+    from unittest import mock
+
+    from agentic.memory import paths as mpaths, recall as mrecall, sync as msync
+
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        store = tmp / "store"
+        eid, _ = write_entry(store, "lesson", "Lock safety", "body", scope="global")
+        hf = tmp / "pending-recall-hits.json"
+        mrecall.record_recall_hits(store, [eid], state_file=hf)
+
+        # Simulate concurrent hit added while flush is in progress
+        orig_write_index = mrecall.write_index
+
+        def inject_hit(s: Path) -> None:
+            mrecall.record_recall_hits(s, ["global:mem_concurrent"], state_file=hf)
+            orig_write_index(s)
+
+        with mock.patch.object(mrecall, "write_index", side_effect=inject_hit):
+            assert mrecall.flush_recall_hits(store, state_file=hf) == 1
+        rem = json.loads(hf.read_text(encoding="utf-8"))[store.resolve().as_posix()]
+        assert "global:mem_concurrent" in rem and eid not in rem, rem
+
+        # Token verification: exiting lock must not unlink a successor lock with a different token
+        lock = store / LOCK_NAME
+        with with_memory_lock(store, timeout_s=2.0):
+            lock.write_text("999999:other-token\n1000\n", encoding="utf-8")
+        assert lock.is_file(), "released lock deleted successor lock with different token"
+        lock.unlink()
+
+        # merge_project_conflict preserves conflict file when write_lf fails
+        base = tmp / "PROJECT.json"
+        conf = tmp / "PROJECT.json.conflict1"
+        base.write_text('{"name":"a"}\n', encoding="utf-8")
+        conf.write_text('{"remote":"r"}\n', encoding="utf-8")
+        with mock.patch.object(msync, "write_lf", side_effect=OSError("disk full")):
+            assert msync.merge_project_conflict(base, conf) == "error"
+        assert conf.is_file(), "conflict file deleted after write failure"
+
+        # _reconcile_conflict drops synced lockfile conflicts instead of promoting them
+        lk_conf = store / f"{LOCK_NAME}.conflict1"
+        lk_conf.write_text("123:abc\n", encoding="utf-8")
+        counts = {"reconciled": 0, "promoted": 0, "invalidated_dbs": 0}
+        msync._reconcile_conflict(store, lk_conf, counts)
+        assert not lk_conf.exists() and not (store / LOCK_NAME).exists()
+
+        # invalidate_db swallows PermissionError on locked hippo.db
+        hdb = store / "global" / "hippo.db"
+        hdb.write_bytes(b"db")
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+            mpaths.invalidate_db(store / "global")
+
+
 def main() -> None:
     test_atomic_write_lf()
     test_is_safe_path_inside()
@@ -184,7 +238,8 @@ def main() -> None:
     test_resolve_project_remotes_and_worktree()
     test_format_md_archive_stats_and_auto_project()
     test_web_research_ssrf_hardening()
-    print("OK: 7 Wave 1 memory hardening & SSRF tests passed")
+    test_recall_flush_lock_token_and_conflict_safety()
+    print("OK: 8 Wave 1 memory hardening & SSRF tests passed")
 
 
 if __name__ == "__main__":

@@ -180,6 +180,8 @@ def test_install_sidecar_mocked_guards() -> None:
 def test_node_guards_and_models() -> None:
     node = shutil.which("node")
     if not node:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise AssertionError("node is required on CI for sidecar extension tests")
         return
     guards_js = (REPO / "extensions" / "stealth-browser" / "guards.mjs").as_uri()
     manager_js = (REPO / "extensions" / "stealth-browser" / "manager.mjs").as_uri()
@@ -188,7 +190,7 @@ def test_node_guards_and_models() -> None:
         mgr_dir = json.dumps(td)
         script = f"""
 import assert from 'node:assert/strict';
-import {{ validateBrowserUrl, parseNetscapeCookies }} from {json.dumps(guards_js)};
+import {{ validateBrowserUrl, validateBrowserUrlAsync, parseNetscapeCookies }} from {json.dumps(guards_js)};
 import {{ CamofoxManager }} from {json.dumps(manager_js)};
 import {{ resolveProfile }} from {json.dumps(models_js)};
 
@@ -199,9 +201,12 @@ for (const bad of [
   'http://localhost/', 'http://foo.localhost/', 'http://127.0.0.1/',
   'http://0.0.0.0/', 'http://10.0.0.1/', 'http://172.16.0.1/',
   'http://192.168.1.1/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/',
+  'http://[::7f00:1]/', 'http://[64:ff9b::127.0.0.1]/', 'http://[2002:7f00:1::]/',
 ]) {{
   assert.throws(() => validateBrowserUrl(bad), bad);
 }}
+await assert.rejects(() => validateBrowserUrlAsync('http://rebind.test/', async () => [{{ address: '127.0.0.1' }}]));
+assert.equal(await validateBrowserUrlAsync('https://pub.test/', async () => [{{ address: '93.184.216.34' }}]), 'https://pub.test/');
 const ck = parseNetscapeCookies('#HttpOnly_.example.com\\tTRUE\\t/\\tTRUE\\t999999\\tsid\\tabc\\nother.com\\tFALSE\\t/\\tFALSE\\t0\\tx\\ty\\n', 'example.com');
 assert.equal(ck.length, 1);
 assert.equal(ck[0].httpOnly, true);
@@ -219,10 +224,34 @@ assert.equal(st.port, 43210);
 assert.equal(st.pid, 999);
 mgr._clearState();
 assert.equal(mgr._loadState(), null);
+// stop() must still SIGTERM saved PID when /health times out / refuses
+mgr._saveState(1, 54321);
+const killed = [];
+const origKill = process.kill;
+process.kill = (pid, sig) => {{ killed.push([pid, sig]); }};
+try {{
+  await mgr.stop();
+}} finally {{
+  process.kill = origKill;
+}}
+assert.deepEqual(killed, [[54321, 'SIGTERM']]);
+assert.equal(mgr._loadState(), null);
 console.log('NODE_GUARDS_OK');
 """
         r = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
         assert r.returncode == 0 and "NODE_GUARDS_OK" in r.stdout, r.stdout + r.stderr
+
+    # Verify CLI --help and unknown action exit codes for both sidecar CLIs
+    for rel in ("extensions/stealth-browser/cli.mjs", "extensions/ml-repo-search/cli.mjs"):
+        cli_p = str(REPO / rel)
+        r_help = subprocess.run([node, cli_p, "--help"], capture_output=True, text=True, check=False)
+        assert r_help.returncode == 0 and "Usage:" in r_help.stdout, (rel, r_help.stdout, r_help.stderr)
+        r_bad = subprocess.run([node, cli_p, "bogus-action"], capture_output=True, text=True, check=False)
+        assert r_bad.returncode == 1, (rel, r_bad.returncode, r_bad.stderr)
+    # Verify ml-repo-search cli.mjs forwards required SearchSettings fields
+    cli_src = (REPO / "extensions" / "ml-repo-search" / "cli.mjs").read_text(encoding="utf-8")
+    for field in ("minSimilarity", "minRerankScore", "finalists", "modelIdleMinutes", "cacheDir", "rerankScale"):
+        assert field in cli_src, f"ml-repo-search/cli.mjs missing {field}"
 
 
 def test_uninstalled_extension_cli_guards() -> None:
@@ -238,6 +267,25 @@ def test_uninstalled_extension_cli_guards() -> None:
             env=env, capture_output=True, text=True, check=False,
         )
         assert r2.returncode == 2 and "ext install ml-repo-search" in r2.stderr
+
+        # Installed extension without sidecar cli.mjs returns 2; mocked happy-path forwards argv
+        import argparse
+        from unittest import mock
+
+        from agentic import cli_browser
+        from agentic.extensions.manager import set_installed_extensions
+
+        set_installed_extensions(Path(td), ["stealth-browser"])
+        ns_br = argparse.Namespace(action="tabs", args=[])
+        assert cli_browser.cmd_browser(ns_br, home=Path(td)) == 2
+        cli_js = Path(td) / ".local" / "share" / "agentic-context" / "extensions" / "stealth-browser" / "cli.mjs"
+        cli_js.parent.mkdir(parents=True, exist_ok=True)
+        cli_js.write_text("// stub\n", encoding="utf-8")
+        with mock.patch.object(cli_browser.shutil, "which", return_value="/usr/bin/node"), mock.patch.object(
+            cli_browser.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+        ) as m_run:
+            assert cli_browser.cmd_browser(ns_br, home=Path(td)) == 0
+        assert m_run.call_args[0][0][2:] == ["tabs"]
 
 
 def main() -> None:

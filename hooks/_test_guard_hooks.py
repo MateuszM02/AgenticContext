@@ -284,8 +284,29 @@ def test_dispatch_and_session_start_targets() -> None:
         r_ad = run_hook("hook_adapter.py", {"cwd": str(home)}, env, args=("--target", "copilot", "--script", "session_start.py", "--event", "start"))
         assert "additionalContext" in r_ad and "Fast index title" in r_ad["additionalContext"], r_ad
 
-        # session_start._layer_is_stale detects newer .md mtime inside layer
+        # hook_adapter.py --event pre must fail closed (exit 2) on malformed JSON
+        r_ad_bad = subprocess.run(
+            [sys.executable, "-I", str(HERE / "hook_adapter.py"), "--target", "codex", "--script", "pretool.py", "--event", "pre"],
+            input="{bad json", capture_output=True, text=True, timeout=10, check=False,
+        )
+        assert r_ad_bad.returncode == 2 and r_ad_bad.stderr.strip(), (r_ad_bad.returncode, r_ad_bad.stderr)
+
+        # session_start._parse_index_line preserves titles containing " | "
         import session_start as _ss
+
+        parsed_pipe = _ss._parse_index_line("- [pitfall] Foo | Bar | global:mem_pipe1 | 1.0 | global/episodic/mem_pipe1.md", "global")
+        assert parsed_pipe is not None and parsed_pipe["title"] == "Foo | Bar" and parsed_pipe["id"] == "global:mem_pipe1", parsed_pipe
+        parsed_pin = _ss._parse_index_line("- [fact] A | B | global:mem_pin1 | 1.0 | pinned | global/episodic/mem_pin1.md", "global")
+        assert parsed_pin is not None and parsed_pin["title"] == "A | B" and parsed_pin["pinned"] is True, parsed_pin
+
+        # quiet.py writes into user-scoped 0o700 dir and preserves exit code
+        r_q = subprocess.run([sys.executable, "-I", str(HERE / "quiet.py"), "echo hi && exit 0"], capture_output=True, text=True, timeout=10, check=False)
+        assert r_q.returncode == 0 and "hi" in r_q.stdout, r_q.stdout
+        if os.name == "posix":
+            qdir = Path(tempfile.gettempdir()) / f"claude-logs-{os.getuid()}"
+            assert qdir.is_dir() and (qdir.stat().st_mode & 0o777) == 0o700
+
+        # session_start._layer_is_stale detects newer .md mtime inside layer
         import time as _t
 
         mem_file = store / "global" / "episodic" / "mem_abc123.md"

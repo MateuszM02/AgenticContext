@@ -60,6 +60,16 @@ class TestPlanFromFiles(unittest.TestCase):
         up = run_tests.plan_from_files(["agentic/usage_providers.py"])
         self.assertIn("hooks", up["buckets"])
         self.assertIn("usage", up["buckets"])
+        self.assertIn("docs", run_tests.plan_from_files(["THIRD_PARTY_NOTICES.md"])["buckets"])
+        self.assertIn("docs", run_tests.plan_from_files([".gitattributes"])["buckets"])
+        cl = run_tests.plan_from_files(["claude/settings.json"])
+        self.assertTrue({"hooks", "ecosystem", "installers"}.issubset(cl["buckets"]))
+        self.assertIn("usage", run_tests.plan_from_files(["hooks/dispatch.py"])["buckets"])
+        self.assertIn("usage", run_tests.plan_from_files(["hooks/memory_recall.py"])["buckets"])
+        ac = run_tests.plan_from_files(["scripts/agentic_cli.py"])
+        self.assertTrue({"modular", "ecosystem", "installers"}.issubset(ac["buckets"]))
+        yf = run_tests.plan_from_files(["agentic/yaml_frontmatter.py"])
+        self.assertTrue({"modular", "ai_text", "ecosystem"}.issubset(yf["buckets"]))
 
     def test_changed_files_range_real_git_repo(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -178,11 +188,65 @@ class TestPlanFromFiles(unittest.TestCase):
             self.assertEqual(kv["full"], "true")
             self.assertEqual(kv["buckets"], ",".join(run_tests.ALL_BUCKETS))
 
+    def test_detect_job_bash_script_modes(self) -> None:
+        import os
+        import shutil
+
+        if os.name == "nt":
+            self.skipTest("ci.yml detect job runs on ubuntu-latest")
+        bash = shutil.which("bash")
+        if not bash or not shutil.which("python3"):
+            self.skipTest("no bash/python3 available")
+        ci_txt = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        marker = "        run: |\n"
+        plan_idx = ci_txt.index("- id: plan")
+        script_start = ci_txt.index(marker, plan_idx) + len(marker)
+        script_end = ci_txt.index("\n  test:", script_start)
+        bash_script = "\n".join(ln[10:] for ln in ci_txt[script_start:script_end].splitlines())
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+            (repo / "scripts").mkdir()
+            shutil.copy2(REPO / "scripts" / "run_tests.py", repo / "scripts" / "run_tests.py")
+            (repo / "agentic").mkdir()
+            shutil.copy2(REPO / "agentic" / "common.py", repo / "agentic" / "common.py")
+            (repo / "agentic" / "__init__.py").write_text("", encoding="utf-8")
+            (repo / "README.md").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c1"], check=True)
+            sha1 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            (repo / "README.md").write_text("v2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c2"], check=True)
+            sha2 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+            def run_detect(extra_env: dict[str, str]) -> dict[str, str]:
+                gh_out = repo / f"out-{len(os.listdir(repo))}.txt"
+                env = {**os.environ, "GITHUB_OUTPUT": str(gh_out), "GITHUB_REF": "refs/heads/main", **extra_env}
+                res = subprocess.run([bash, "-euo", "pipefail", "-c", bash_script], cwd=str(repo), env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                return dict(ln.split("=", 1) for ln in gh_out.read_text(encoding="utf-8").splitlines() if "=" in ln)
+
+            pr = run_detect({"EVENT_NAME": "pull_request", "PR_BASE": sha1, "PR_HEAD": sha2, "PUSH_BEFORE": "", "PUSH_SHA": "", "INPUT_FULL": "false"})
+            self.assertEqual((pr["run_matrix"], pr["run_docs"], pr["full"]), ("false", "true", "false"))
+            zs = run_detect({"EVENT_NAME": "push", "PR_BASE": "", "PR_HEAD": "", "PUSH_BEFORE": "0" * 40, "PUSH_SHA": sha2, "INPUT_FULL": "false"})
+            self.assertEqual((zs["run_matrix"], zs["run_docs"], zs["full"]), ("true", "true", "true"))
+            wf = run_detect({"EVENT_NAME": "workflow_dispatch", "PR_BASE": "", "PR_HEAD": "", "PUSH_BEFORE": "", "PUSH_SHA": "", "INPUT_FULL": "true"})
+            self.assertEqual(wf["full"], "true")
+            dm = run_detect({"EVENT_NAME": "workflow_dispatch", "PR_BASE": "", "PR_HEAD": "", "PUSH_BEFORE": "", "PUSH_SHA": "", "INPUT_FULL": "false"})
+            self.assertEqual((dm["run_matrix"], dm["run_docs"]), ("false", "true"))
+
     def test_all_test_files_mapped_and_node_buckets(self) -> None:
         self.assertTrue({"modular", "ecosystem", "installers"}.issubset(run_tests.NODE_BUCKETS))
         test_files = [
             *sorted((REPO / "scripts").glob("test_*.py")),
+            *sorted((REPO / "scripts").glob("_test_*.py")),
+            *sorted((REPO / "scripts").glob("verify_*.py")),
             *sorted((REPO / "hooks").glob("test_*.py")),
+            *sorted((REPO / "hooks").glob("_test_*.py")),
         ]
         self.assertGreater(len(test_files), 10)
         unmapped: list[str] = []

@@ -234,6 +234,84 @@ class TestWebResearchAndStatusline(unittest.TestCase):
                         web_research.main()
                 self.assertIn("exceeds", str(cm.exception))
 
+        # 6to4 IPv6 blocked + unknown charset LookupError fallback + cmd_search JSON
+        self.assertTrue(web_research._is_disallowed_ip("2002:7f00:1::"))
+        class _BadCharsetResp:
+            headers = types.SimpleNamespace(get_content_charset=lambda: "nonexistent-charset-xyz")
+            def read(self, _n=-1):
+                return b"<html><body>hello</body></html>"
+            def __enter__(self):
+                return self
+            def __exit__(self, *_a):
+                return False
+        fake_opener = types.SimpleNamespace(open=lambda *_a, **_k: _BadCharsetResp())
+        with (
+            unittest.mock.patch.object(web_research, "_resolve_public_ip", return_value=("93.184.216.34", None)),
+            unittest.mock.patch.object(web_research, "_pinned_opener", return_value=fake_opener),
+        ):
+            html_out, err_out = web_research._fetch_html_safe("http://example.com/", timeout=5)
+        self.assertIsNone(err_out)
+        self.assertIn("hello", html_out or "")
+
+        class _FakeDDGS:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_a):
+                return False
+            def text(self, _q, **_kw):
+                return [{"title": "Demo", "href": "https://example.com", "body": "Snippet"}]
+        buf_s = io.StringIO()
+        with (
+            unittest.mock.patch.object(web_research, "_require_ddgs", return_value=_FakeDDGS),
+            unittest.mock.patch.object(sys, "argv", ["web-research", "search", "demo", "--json"]),
+            unittest.mock.patch("sys.stdout", buf_s),
+        ):
+            self.assertEqual(web_research.main(), 0)
+        self.assertEqual(json.loads(buf_s.getvalue())["results"][0]["title"], "Demo")
+
+    def test_v220_settings_uninstall_manifest_and_usage_home(self) -> None:
+        from agentic.extensions.picker import save_user_settings
+        from agentic.installer.env import record_manifest
+        from agentic.installer.uninstall import run_uninstall
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            # save_user_settings backs up corrupt settings.json before replacing
+            cfg = home / ".config" / "agentic-context" / "settings.json"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text("{corrupt", encoding="utf-8")
+            with unittest.mock.patch.dict(os.environ, {"AGENTIC_SETTINGS_FILE": str(cfg)}):
+                save_user_settings({"skip_extension_confirm": True}, home=home)
+            self.assertTrue(list(cfg.parent.glob("settings.json.corrupt.*")))
+            self.assertTrue(json.loads(cfg.read_text(encoding="utf-8"))["skip_extension_confirm"])
+
+            # record_manifest handles null list fields
+            write_json(home / MANIFEST_REL, {"bin_files": None, "version": "2.2.0"})
+            record_manifest(home, {"bin_files": ["agentic-context"]})
+            self.assertEqual(json.loads((home / MANIFEST_REL).read_text(encoding="utf-8"))["bin_files"], ["agentic-context"])
+
+            # run_uninstall survives corrupt .claude/settings.json and cleans VS Code mcp.json
+            (home / ".claude").mkdir(parents=True)
+            (home / ".claude" / "settings.json").write_text("{broken", encoding="utf-8")
+            if os.name == "nt":
+                code_dir = home / "AppData" / "Roaming" / "Code" / "User"
+            elif sys.platform == "darwin":
+                code_dir = home / "Library" / "Application Support" / "Code" / "User"
+            else:
+                code_dir = home / ".config" / "Code" / "User"
+            code_dir.mkdir(parents=True)
+            vscode_mcp = code_dir / "mcp.json"
+            write_json(vscode_mcp, {"servers": {"agentic-mcp": {"type": "stdio", "command": "py"}}})
+            run_uninstall(home, custom_home=True, keep_node_modules=True, keep_tools=True, keep_manifest=False)
+            self.assertFalse(vscode_mcp.exists())
+
+            # cmd_usage honors --home
+            ns_u = argparse.Namespace(action=None, provider="codex", refresh=False, home=str(home), json=True)
+            buf_u = io.StringIO()
+            with unittest.mock.patch("agentic.usage.get_provider_usage", return_value=None) as m_gu, unittest.mock.patch("sys.stdout", buf_u):
+                self.assertEqual(cli_commands.cmd_usage(ns_u, home=None), 0)
+            self.assertEqual(m_gu.call_args.kwargs["home"], home.resolve())
+
     def test_statusline_edge_inputs_and_git_branch_sanitization(self) -> None:
         sl = str(REPO / "scripts" / "statusline.py")
         for payload, want in (

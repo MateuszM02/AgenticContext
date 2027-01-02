@@ -42,6 +42,17 @@ def test_catalog_fts5_and_sources() -> None:
         assert cat.search("pdf") == []
         cat.close()
 
+        # Corrupt skills.db closes handle before quarantine and recovers cleanly
+        from agentic.common import is_sqlite_corruption_error
+
+        assert is_sqlite_corruption_error(RuntimeError("malformed inverted index"))
+        bad_db = Path(td) / "corrupt.db"
+        bad_db.write_bytes(b"not a sqlite db at all")
+        cat_bad = SkillCatalog(bad_db)
+        assert cat_bad.search("anything") == []
+        cat_bad.close()
+        assert list(Path(td).glob("corrupt.db.corrupt.*"))
+
 
 def test_index_tree_and_marketplace_sync() -> None:
     tree = [
@@ -82,6 +93,12 @@ def test_index_tree_and_marketplace_sync() -> None:
         assert len(cat.search("demo-skill")) == 1
         assert cat.get("mp:plugin/ext-sub")["location"]["path"] == "pkg/a"
         cat.close()
+
+    # Dotfile prefix preservation in _resolve_plugin_entry
+    from agentic.skills_catalog.sync import _resolve_plugin_entry
+
+    loc, _ = _resolve_plugin_entry({"source": "./.claude-plugin/foo"}, "o", "r", "a" * 40)
+    assert loc is not None and loc["path"] == ".claude-plugin/foo", loc
 
 
 def test_lint_risk_gate_rollback_and_targets() -> None:

@@ -43,6 +43,24 @@ class TestShellWrappers(unittest.TestCase):
         self.assertEqual(ins_missing.returncode, 2)
         ins_ext_missing = subprocess.run([bash, str(REPO / "install.sh"), "--extensions"], capture_output=True, text=True, check=False)
         self.assertEqual(ins_ext_missing.returncode, 2)
+        ins_bogus = subprocess.run([bash, str(REPO / "install.sh"), "--bogus-flag"], capture_output=True, text=True, check=False)
+        self.assertEqual(ins_bogus.returncode, 2)
+        self.assertIn("Unknown option", ins_bogus.stderr)
+        if os.name != "nt":
+            with tempfile.TemporaryDirectory() as empty_td:
+                no_tty_env = {"HOME": empty_td, "PATH": f"{Path(bash).parent}:/usr/bin:/bin"}
+                r_nt = subprocess.run(
+                    [bash, str(REPO / "install.sh")],
+                    env=no_tty_env,
+                    stdin=subprocess.DEVNULL,
+                    start_new_session=True,
+                    timeout=15,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(r_nt.returncode, 1, r_nt.stderr + r_nt.stdout)
+                self.assertIn("Non-interactive", r_nt.stderr + r_nt.stdout)
 
         uni_help = subprocess.run([bash, str(REPO / "uninstall.sh"), "--help"], capture_output=True, text=True, check=False)
         self.assertEqual(uni_help.returncode, 0, uni_help.stderr)
@@ -104,6 +122,9 @@ check_case "--json" agentic-context impact "--"
 check_case "--repo" agentic-context memory audit "--"
 check_case "--defaults" agentic-context update "--"
 check_case "--reconfigure-env" agentic-context install "--"
+check_case "list" agentic-context skills sources ""
+check_case "balanced" agentic-context repo setup-models ""
+check_case "repos" agentic-context install --extensions ""
 check_case "" agentic-context nonexistent "--"
 COMP_WORDS=(agentic-context "")
 COMP_CWORD=1
@@ -214,6 +235,10 @@ class TestPowerShellWrappersAndCompletions(unittest.TestCase):
             ("agentic-context update --d", ["--defaults"]),
             ("agentic-context install --r", ["--reconfigure-env"]),
             ("agentic-context skills install --scope ", ["user", "project"]),
+            ("agentic-context skills sources ", ["list", "add", "enable", "disable", "remove"]),
+            ("agentic-context repo setup-models ", ["small", "balanced", "best"]),
+            ("agentic-context install --extensions ", ["repos", "skills-hub"]),
+            ("& 'agentic-context.cmd' scan --", ["--all", "--help"]),
             ("agentic-context harden-repo --d", ["--dry-run"]),
             ("agentic-context usage --r", ["--refresh"]),
             ("agentic-context tools ", ["list", "enable", "disable"]),
