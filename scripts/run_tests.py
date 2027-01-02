@@ -65,7 +65,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         "scripts/test_env_config.py", "scripts/test_coverage_gaps.py",
         "scripts/test_github_and_repo.py", "scripts/test_skills_catalog.py",
         "scripts/test_mcp_bridge.py", "scripts/test_network_and_catalog.py",
-        "scripts/update_deps.py",
+        "scripts/test_cli_subcommands.py", "scripts/update_deps.py",
     })),
     ("ecosystem", (".rulesync/", "extensions/", "agentic/extensions/", "agentic/installer/", "agentic/plugin/", "memory-engine/store/"), frozenset({
         "agentic/rules_gen.py", "agentic/tools_mgr.py", "agentic/budget.py", "agentic/doctor_checks.py",
@@ -308,6 +308,7 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
             _py("scripts/test_skills_catalog.py"),
             _py("scripts/test_mcp_bridge.py"),
             _py("scripts/test_network_and_catalog.py"),
+            _py("scripts/test_cli_subcommands.py"),
         ),
         "docs": (
             _py(".rulesync/skills/readme-craft/scripts/audit_readme.py", "README.md", no_bytecode=True),
