@@ -220,12 +220,15 @@ def _walk_calls(
 
 
 def lint_python_source(src: str, rel_path: str = "<mem>") -> list[dict[str, object]]:
-    """Checks Python source text for COS001-COS004 cross-OS defects."""
-    try:
-        tree = ast.parse(src, filename=rel_path)
-    except SyntaxError:
-        return []
+    """Checks Python source text for COS001-COS008 cross-OS and Py3.9 syntax defects."""
     lines = src.splitlines()
+    try:
+        tree = ast.parse(src, filename=rel_path, feature_version=(3, 9))
+    except SyntaxError as exc:
+        lineno = exc.lineno or 1
+        if _suppressed(lines, lineno):
+            return []
+        return [_issue(rel_path, lineno, "COS008", f"Python 3.9 syntax incompatible: {exc.msg}")]
     findings: list[dict[str, object]] = []
     _walk_module_scope_home(tree.body, rel_path, lines, findings)
     _walk_calls(tree, rel_path, lines, findings)

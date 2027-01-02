@@ -28,6 +28,21 @@ ALL_BUCKETS: tuple[str, ...] = (
     "docs",
 )
 NODE_BUCKETS: frozenset[str] = frozenset({"modular", "ecosystem", "installers"})
+TIER_CHOICES: tuple[str, ...] = ("system", "all")
+UNIT_ONLY_SCRIPTS: frozenset[str] = frozenset({
+    "scripts/test_impact.py",
+    "scripts/test_helpers_and_mutation.py",
+    "scripts/test_safe_hook_edit.py",
+    "scripts/test_memory_audit.py",
+    "scripts/test_coverage_gaps.py",
+    "scripts/test_network_and_catalog.py",
+    "scripts/test_cli_subcommands.py",
+    "scripts/test_core_libraries.py",
+    "scripts/test_maintainer_and_auditors.py",
+    "scripts/test_wave7_edges.py",
+    "scripts/test_installer_and_deps.py",
+    "scripts/test_installer_lifecycle.py",
+})
 FULL_TRIGGERS: frozenset[str] = frozenset({
     "agentic/common.py",
     "agentic/security.py",
@@ -66,7 +81,12 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         "scripts/test_github_and_repo.py", "scripts/test_skills_catalog.py",
         "scripts/test_mcp_bridge.py", "scripts/test_network_and_catalog.py",
         "scripts/test_cli_subcommands.py", "scripts/test_core_libraries.py",
-        "scripts/test_maintainer_and_auditors.py", "scripts/update_deps.py",
+        "scripts/test_maintainer_and_auditors.py", "scripts/test_wave7_edges.py",
+        ".rulesync/skills/repo-architect/scripts/audit_layout.py",
+        ".rulesync/skills/upgrade-loop/scripts/repo_metrics.py",
+        ".rulesync/skills/readme-craft/scripts/audit_readme.py",
+        "extensions/cross-os-ci/skills/cross-os-cli-kit/scripts/check_cli_parity.py",
+        "scripts/update_deps.py",
     })),
     ("ecosystem", (".rulesync/", "extensions/", "agentic/extensions/", "agentic/installer/", "agentic/plugin/", "memory-engine/store/"), frozenset({
         "agentic/rules_gen.py", "agentic/tools_mgr.py", "agentic/budget.py", "agentic/doctor_checks.py",
@@ -240,7 +260,7 @@ def _run_ecosystem() -> list[tuple[str, bool]]:
     return results
 
 
-def _run_installers() -> list[tuple[str, bool]]:
+def _run_installers(tier: str = "all") -> list[tuple[str, bool]]:
     results: list[tuple[str, bool]] = []
     parity = "extensions/cross-os-ci/skills/cross-os-cli-kit/scripts/check_cli_parity.py"
     results.append(("check_cli_parity", _run(_py(parity, ".", no_bytecode=True), "installers:parity")))
@@ -268,32 +288,29 @@ def _run_installers() -> list[tuple[str, bool]]:
         ok = _run([shell, "-NoProfile", "-Command", _PS_CHECK_SCRIPT], f"installers:{shell}")
         results.append((f"{shell} AST+TabExpansion2", ok))
 
-    results.append((
-        "scripts/test_installers_and_completions.py",
-        _run(_py("scripts/test_installers_and_completions.py"), "installers:runtime-tests"),
-    ))
-    results.append((
-        "scripts/test_installer_and_deps.py",
-        _run(_py("scripts/test_installer_and_deps.py"), "installers:deps-and-parity"),
-    ))
-    results.append((
-        "scripts/test_first_install_gate.py",
-        _run(_py("scripts/test_first_install_gate.py"), "installers:first-install-gate"),
-    ))
-    results.append((
-        "scripts/test_installer_lifecycle.py",
-        _run(_py("scripts/test_installer_lifecycle.py"), "installers:lifecycle"),
-    ))
+    for script, label in (
+        ("scripts/test_installers_and_completions.py", "installers:runtime-tests"),
+        ("scripts/test_installer_and_deps.py", "installers:deps-and-parity"),
+        ("scripts/test_first_install_gate.py", "installers:first-install-gate"),
+        ("scripts/test_installer_lifecycle.py", "installers:lifecycle"),
+    ):
+        if tier == "system" and script in UNIT_ONLY_SCRIPTS:
+            continue
+        results.append((script, _run(_py(script), label)))
 
     with tempfile.TemporaryDirectory(prefix="ac-home-") as tmp:
         ins_ok = _run(_py("install.py", "--home", tmp), "installers:install-smoke")
         results.append(("install.py --home", ins_ok))
+        if ins_ok:
+            results.append(("doctor.py --home", _run(_py("scripts/doctor.py", "--home", tmp, "--json"), "installers:doctor-smoke")))
+            results.append(("ext install repos", _run(_py("scripts/agentic_cli.py", "ext", "install", "repos", "--home", tmp, "--yes", "--no-network"), "installers:ext-install-smoke")))
+            results.append(("ext remove repos", _run(_py("scripts/agentic_cli.py", "ext", "remove", "repos", "--home", tmp, "--yes", "--no-network"), "installers:ext-remove-smoke")))
         uni_ok = _run(_py("uninstall.py", "--home", tmp), "installers:uninstall-smoke")
         results.append(("uninstall.py --home", uni_ok))
     return results
 
 
-def run_bucket(name: str) -> list[tuple[str, bool]]:
+def run_bucket(name: str, *, tier: str = "all") -> list[tuple[str, bool]]:
     simple: dict[str, tuple[list[str], ...]] = {
         "hooks": (_py("hooks/test_hooks.py"), _py("hooks/test_new_hooks.py")),
         "usage": (_py("scripts/test_usage.py"),),
@@ -317,6 +334,7 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
             _py("scripts/test_cli_subcommands.py"),
             _py("scripts/test_core_libraries.py"),
             _py("scripts/test_maintainer_and_auditors.py"),
+            _py("scripts/test_wave7_edges.py"),
         ),
         "docs": (
             _py(".rulesync/skills/readme-craft/scripts/audit_readme.py", "README.md", no_bytecode=True),
@@ -340,11 +358,12 @@ def run_bucket(name: str) -> list[tuple[str, bool]]:
                 res.append(("actionlint", _run(["actionlint", *wf_files], "docs:actionlint")))
         return res
     if name in simple:
-        return [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in simple[name]]
+        cmds = [c for c in simple[name] if not (tier == "system" and name == "modular" and c[-1] in UNIT_ONLY_SCRIPTS)]
+        return [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in cmds]
     if name == "ecosystem":
         return _run_ecosystem()
     if name == "installers":
-        return _run_installers()
+        return _run_installers(tier=tier)
     raise ValueError(f"unknown bucket: {name}")
 
 
@@ -369,13 +388,13 @@ def _parse_buckets(raw: str) -> list[str]:
     return names
 
 
-def _execute_buckets(buckets: list[str]) -> int:
+def _execute_buckets(buckets: list[str], *, tier: str = "all") -> int:
     if not buckets:
         print("No test buckets selected.")
         return 0
     results: list[tuple[str, bool]] = []
     for bucket in buckets:
-        results.extend(run_bucket(bucket))
+        results.extend(run_bucket(bucket, tier=tier))
     passed = sum(1 for _, ok in results if ok)
     failed = [(label, ok) for label, ok in results if not ok]
     print(f"\nSummary: {passed} PASS, {len(failed)} FAIL (buckets: {', '.join(buckets)})")
@@ -394,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", help="base git ref/sha for --plan")
     ap.add_argument("--head", default="HEAD", help="head git ref/sha for --plan")
     ap.add_argument("--full", action="store_true", help="force full bucket plan")
+    ap.add_argument("--tier", choices=TIER_CHOICES, default="all", help="test tier: 'system' (module/system tests for CI) or 'all' (includes unit tests)")
     ap.add_argument("--github-output", type=Path, help="append GitHub Actions outputs to file")
     args = ap.parse_args(argv)
 
@@ -405,13 +425,13 @@ def main(argv: list[str] | None = None) -> int:
             _write_github_output(args.github_output, plan)
         return 0
     if args.all:
-        return _execute_buckets(list(ALL_BUCKETS))
+        return _execute_buckets(list(ALL_BUCKETS), tier=args.tier)
     if args.buckets is not None:
-        return _execute_buckets(_parse_buckets(args.buckets))
+        return _execute_buckets(_parse_buckets(args.buckets), tier=args.tier)
 
     plan = plan_from_files(changed_files_local(args.changed))
     print(f"Plan: {json.dumps(plan)}")
-    return _execute_buckets(plan["buckets"])  # type: ignore[arg-type]
+    return _execute_buckets(plan["buckets"], tier=args.tier)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

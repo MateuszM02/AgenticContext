@@ -103,6 +103,8 @@ class TestPlanFromFiles(unittest.TestCase):
         self.assertIn("Install actionlint", txt)
         self.assertIn("sha256sum -c -", txt)
         self.assertIn("needs_node", txt)
+        self.assertIn("tier: ${{ steps.plan.outputs.tier }}", txt)
+        self.assertIn("--tier", txt)
         self.assertIsNone(run_tests.changed_files_range("0" * 40, "HEAD"))
         self.assertTrue(run_tests.plan_from_files(None)["full"])
         # Ensure run: blocks do not interpolate raw ${{ github.event.* }} expressions directly
@@ -231,13 +233,13 @@ class TestPlanFromFiles(unittest.TestCase):
                 return dict(ln.split("=", 1) for ln in gh_out.read_text(encoding="utf-8").splitlines() if "=" in ln)
 
             pr = run_detect({"EVENT_NAME": "pull_request", "PR_BASE": sha1, "PR_HEAD": sha2, "PUSH_BEFORE": "", "PUSH_SHA": "", "INPUT_FULL": "false"})
-            self.assertEqual((pr["run_matrix"], pr["run_docs"], pr["full"]), ("false", "true", "false"))
+            self.assertEqual((pr["run_matrix"], pr["run_docs"], pr["full"], pr["tier"]), ("false", "true", "false", "system"))
             zs = run_detect({"EVENT_NAME": "push", "PR_BASE": "", "PR_HEAD": "", "PUSH_BEFORE": "0" * 40, "PUSH_SHA": sha2, "INPUT_FULL": "false"})
-            self.assertEqual((zs["run_matrix"], zs["run_docs"], zs["full"]), ("true", "true", "true"))
+            self.assertEqual((zs["run_matrix"], zs["run_docs"], zs["full"], zs["tier"]), ("true", "true", "true", "system"))
             wf = run_detect({"EVENT_NAME": "workflow_dispatch", "PR_BASE": "", "PR_HEAD": "", "PUSH_BEFORE": "", "PUSH_SHA": "", "INPUT_FULL": "true"})
-            self.assertEqual(wf["full"], "true")
+            self.assertEqual((wf["full"], wf["tier"]), ("true", "all"))
             dm = run_detect({"EVENT_NAME": "workflow_dispatch", "PR_BASE": "", "PR_HEAD": "", "PUSH_BEFORE": "", "PUSH_SHA": "", "INPUT_FULL": "false"})
-            self.assertEqual((dm["run_matrix"], dm["run_docs"]), ("false", "true"))
+            self.assertEqual((dm["run_matrix"], dm["run_docs"], dm["tier"]), ("false", "true", "system"))
 
     def test_all_test_files_mapped_and_node_buckets(self) -> None:
         self.assertTrue({"modular", "ecosystem", "installers"}.issubset(run_tests.NODE_BUCKETS))
@@ -271,6 +273,44 @@ class TestPlanFromFiles(unittest.TestCase):
             if tf.relative_to(REPO).as_posix() not in exec_section
         ]
         self.assertEqual(missing, [], f"test file(s) not executed by run_bucket: {missing}")
+
+    def test_two_tier_filtering(self) -> None:
+        from unittest import mock
+
+        for rel in (
+            ".rulesync/skills/repo-architect/scripts/audit_layout.py",
+            ".rulesync/skills/upgrade-loop/scripts/repo_metrics.py",
+            ".rulesync/skills/readme-craft/scripts/audit_readme.py",
+            "extensions/cross-os-ci/skills/cross-os-cli-kit/scripts/check_cli_parity.py",
+        ):
+            self.assertIn("modular", run_tests.plan_from_files([rel])["buckets"], rel)
+
+        recorded: list[str] = []
+        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, _lbl: recorded.append(cmd[-1]) or True):
+            run_tests.run_bucket("modular", tier="system")
+        self.assertIn("scripts/test_modular.py", recorded)
+        self.assertFalse(set(recorded) & run_tests.UNIT_ONLY_SCRIPTS)
+
+        recorded.clear()
+        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, _lbl: recorded.append(cmd[-1]) or True):
+            run_tests.run_bucket("modular", tier="all")
+        self.assertIn("scripts/test_wave7_edges.py", recorded)
+        self.assertIn("scripts/test_maintainer_and_auditors.py", recorded)
+
+        inst_rec: list[str] = []
+        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, lbl: inst_rec.append(lbl) or True):
+            run_tests.run_bucket("installers", tier="system")
+        self.assertIn("installers:doctor-smoke", inst_rec)
+        self.assertIn("installers:ext-install-smoke", inst_rec)
+        self.assertIn("installers:ext-remove-smoke", inst_rec)
+        self.assertNotIn("installers:lifecycle", inst_rec)
+        self.assertNotIn("installers:deps-and-parity", inst_rec)
+
+        inst_rec.clear()
+        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, lbl: inst_rec.append(lbl) or True):
+            run_tests.run_bucket("installers", tier="all")
+        self.assertIn("installers:lifecycle", inst_rec)
+        self.assertIn("installers:deps-and-parity", inst_rec)
 
 
 if __name__ == "__main__":

@@ -129,6 +129,14 @@ class TestCrossOsLint(unittest.TestCase):
             self.assertEqual([i["rule"] for i in payload], ["COS001"])
             self.assertEqual(len(lint_paths([root / "clean_none.py"], root=root)), 0)
 
+    def test_cos008_py39_syntax_gate(self) -> None:
+        bad = "def f(x):\n    match x:\n        case 1:\n            return 1\n"
+        hits = lint_python_source(bad, "py310.py")
+        self.assertEqual([h["rule"] for h in hits], ["COS008"])
+        suppressed = "def f(x):\n    match x:  # cross-os-ok\n        case 1:\n            return 1\n"
+        self.assertEqual(lint_python_source(suppressed, "py310.py"), [])
+        self.assertEqual(lint_python_source("def f(x):\n    return x\n", "ok.py"), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -199,6 +199,50 @@ def test_mcp_bridge_codex_preserve_purge_and_picker_parse() -> None:
         pass
 
 
+def test_repos_skill_scripts_offline() -> None:
+    import importlib.util
+
+    health_p = REPO / "extensions" / "repos" / "skills" / "check-repo" / "scripts" / "health.py"
+    search_p = REPO / "extensions" / "repos" / "skills" / "find-repo" / "scripts" / "search.py"
+    for p in (health_p, search_p):
+        r = subprocess.run([sys.executable, "-I", str(p), "--help"], capture_output=True, text=True, check=False)
+        assert r.returncode == 0, (p, r.stderr)
+
+    def _load(name: str, path: Path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    health = _load("_ac_ext_health", health_p)
+    search = _load("_ac_ext_search", search_p)
+    assert health.repo_names(["https://github.com/o/r.git"]) == ["o/r"]
+    try:
+        health.repo_names(["bad"])
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+    flags = health.risk_flags(
+        {
+            "isArchived": True,
+            "isFork": False,
+            "pushedAt": None,
+            "mentionableUsers": {"totalCount": 1},
+            "openIssues": {"totalCount": 0},
+            "closedIssues": {"totalCount": 0},
+            "releases": {"totalCount": 0, "nodes": []},
+        },
+        "GPL-3.0",
+        0,
+    )
+    joined = " ".join(flags)
+    assert "ARCHIVED" in joined and "GPL-3.0" in joined
+    assert search.singular("kubernetes") == "kubernetes"
+    assert search.singular("tools") == "tool"
+
+
 def main() -> None:
     test_registry_one_line_widths_and_sizes()
     test_three_choice_confirmation_and_persistence()
@@ -206,7 +250,8 @@ def main() -> None:
     test_five_agent_extension_install_and_remove_roundtrip()
     test_ext_cli_commands()
     test_mcp_bridge_codex_preserve_purge_and_picker_parse()
-    print("OK: 6 Wave 3 extension tests passed")
+    test_repos_skill_scripts_offline()
+    print("OK: 7 Wave 3 extension tests passed")
 
 
 if __name__ == "__main__":
