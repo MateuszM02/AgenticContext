@@ -84,6 +84,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         "claude/settings.json", "scripts/agentic_cli.py", "install.sh", "install.ps1", "uninstall.sh",
         "uninstall.ps1", "install.py", "uninstall.py", "scripts/test_first_install_gate.py",
         "scripts/test_installers_and_completions.py", "scripts/test_installer_and_deps.py",
+        "scripts/test_installer_lifecycle.py",
         "deps.json", "VERSION", "CHANGELOG.md",
     })),
     ("docs", (".rulesync/skills/readme-craft/", "extensions/cross-os-ci/skills/cross-os-cli-kit/", "chat/", "local/"), frozenset({
@@ -278,6 +279,10 @@ def _run_installers() -> list[tuple[str, bool]]:
     results.append((
         "scripts/test_first_install_gate.py",
         _run(_py("scripts/test_first_install_gate.py"), "installers:first-install-gate"),
+    ))
+    results.append((
+        "scripts/test_installer_lifecycle.py",
+        _run(_py("scripts/test_installer_lifecycle.py"), "installers:lifecycle"),
     ))
 
     with tempfile.TemporaryDirectory(prefix="ac-home-") as tmp:
