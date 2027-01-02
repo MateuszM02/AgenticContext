@@ -238,17 +238,17 @@ class TestPowerShellWrappersAndCompletions(unittest.TestCase):
             ("agentic-context skills sources ", ["list", "add", "enable", "disable", "remove"]),
             ("agentic-context repo setup-models ", ["small", "balanced", "best"]),
             ("agentic-context install --extensions ", ["repos", "skills-hub"]),
-            ("& 'agentic-context.cmd' scan --", ["--all", "--help"]),
             ("agentic-context harden-repo --d", ["--dry-run"]),
             ("agentic-context usage --r", ["--refresh"]),
             ("agentic-context tools ", ["list", "enable", "disable"]),
             ("web-research fetch --f", ["--format"]),
         ]
-        # PowerShell 7+ also triggers native completers on bare single '-'
+        # PowerShell 7+ also triggers native completers on bare single '-' and `& 'cmd'` calls
         cases_pwsh7_extra = [
             ("agentic-context scan -", ["--all"]),
             ("agentic-context lint-os -", ["--json"]),
             ("agentic-context memory audit -", ["--repo", "--threshold", "--json", "--store"]),
+            ("& 'agentic-context.cmd' scan --", ["--all", "--help"]),
         ]
         for ps in shells:
             cases = cases_common + (cases_pwsh7_extra if Path(ps).stem.lower() == "pwsh" else [])
