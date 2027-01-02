@@ -110,136 +110,147 @@ def test_uninstaller_cli_and_flags() -> None:
         assert r3.returncode == 0 and "Uninstalling AgenticContext" in r3.stdout
 
 
-def test_wave_regressions_and_features() -> None:
-    sys.path.insert(0, str(REPO))
-    from agentic import budget, common, tools_mgr
+def _test_wave_config_and_uninstall(tmp: Path, home: Path) -> None:
+    from agentic import common
     from agentic.installer import config as inst_config, deps as inst_deps, ecosystem as inst_eco, uninstall as inst_un
     import scripts.doctor as doctor_mod
     import scripts.update_deps as ud_mod
+
+    bom_file = tmp / "bom.json"
+    bom_file.write_bytes(b'\xef\xbb\xbf{"ok": true}\n')
+    assert common.read_json(bom_file) == {"ok": True}
+
+    codex_toml = tmp / "config.toml"
+    codex_toml.write_text('model = "gpt-5"\n\n[user_custom]\nflag = true\n\n[mcp_servers.user_srv]\ncommand = "echo"\n', encoding="utf-8")
+    snap = inst_config._snapshot_codex_user_mcps(codex_toml)
+    assert 'model = "gpt-5"' in snap and "[user_custom]" in snap and "[mcp_servers.user_srv]" in snap
+    inst_eco._upsert_codex_mcp_block(codex_toml, {"mcpls": {"command": r"C:\Users\me\mcpls.exe", "args": ["--config", r"C:\cfg\mcpls.toml"], "env": {"PATH": r"C:\Windows\System32"}}})
+    cx_txt = codex_toml.read_text(encoding="utf-8")
+    assert doctor_mod._validate_toml_text(cx_txt) is None and r"C:\\Users\\me\\mcpls.exe" in cx_txt
+
+    bin_dir, wr_venv, comp_dir = home / ".local" / "bin", home / ".local" / "share" / "agentic-context" / "web-research-venv", home / ".local" / "share" / "agentic-context" / "completions"
+    for p in (bin_dir, wr_venv, comp_dir):
+        p.mkdir(parents=True)
+    (bin_dir / "web-research").write_text("#!/bin/sh\n", encoding="utf-8")
+    (bin_dir / "agentic-context").write_text("#!/bin/sh\n", encoding="utf-8")
+    (wr_venv / "marker").write_text("ok", encoding="utf-8")
+    inst_un.clean_completions(home)
+    inst_un.clean_bins_and_caches(home, {"bin_files": ["web-research", "agentic-context"]}, keep_tools=True)
+    assert (wr_venv / "marker").is_file() and (bin_dir / "web-research").is_file() and not comp_dir.exists() and not (bin_dir / "agentic-context").exists()
+
+    assert set(ud_mod.TOOLS.keys()) == {"rtk", "trivy", "opengrep", "mcpls", "codebase-memory-mcp"}
+    assert inst_deps.linux_asset("mcpls", "v0.11.0", "x86_64") == "mcpls-x86_64-unknown-linux-gnu.tar.gz"
+    assert inst_deps.linux_asset("codebase-memory-mcp", "v0.13.0", "aarch64") == "codebase-memory-mcp-linux-arm64.tar.gz"
+    assert inst_deps.linux_asset("opengrep", "v1.33.1", "x86_64") == "opengrep_manylinux_x86"
+    assert inst_deps.linux_asset("opengrep", "v2.0.0", "aarch64") == "opengrep_linux_aarch64"
+
+
+def _test_wave_tools_budget_and_scan(tmp: Path, home: Path) -> None:
+    from agentic import budget, tools_mgr
+    import scripts.doctor as doctor_mod
+
+    pdir = home / ".gemini" / "config" / "plugins" / "cbm"
+    pdir.mkdir(parents=True)
+    (pdir / "plugin.json").write_text('{"name":"cbm","disabled":true}\n', encoding="utf-8")
+    (home / ".gemini" / "config" / "mcp_config.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
+    assert tools_mgr.set_tool_state("cbm", True, home)["enabled"] is True
+    assert tools_mgr.set_tool_state("cbm", False, home)["enabled"] is False
+    tools_mgr.set_tool_state("mcpls", True, home, agent="agy")
+    assert "mcpls" in json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
+    tools_mgr.set_tool_state("mcpls", False, home, agent="agy")
+    assert "mcpls" not in json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
+    (home / ".claude.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
+    tools_mgr.set_tool_state("chrome-devtools", True, home, agent="claude")
+    assert "chrome-devtools" in json.loads((home / ".claude.json").read_text())["mcpServers"]
+    tools_mgr.set_tool_state("chrome-devtools", False, home, agent="claude")
+    assert "chrome-devtools" not in json.loads((home / ".claude.json").read_text())["mcpServers"]
+
+    rep = budget.compute_budget(home, repo=REPO, run_bench=False)
+    assert set(rep["agents"].keys()) == {"claude", "antigravity", "codex", "copilot", "cursor"} and "AgenticContext startup token budget" in budget.format_budget(rep)
+    assert doctor_mod._validate_toml_text(r'command = "C:\Users\me\x.exe"') is not None and doctor_mod._validate_toml_text('[permissions.rulesync.filesystem.":workspace_roots"]\n') is None
+
+    mock_bin, fake_rules = tmp / "mockbin", tmp / "rules"
+    mock_bin.mkdir()
+    (fake_rules / "python").mkdir(parents=True)
+    for name, py_body in (
+        ("trivy", "import sys\nif '--skip-db-update' in sys.argv: sys.exit(0)\nsys.stderr.write('FATAL DB error: failed to download vulnerability DB: 403 Forbidden\\n')\nsys.exit(1)\n"),
+        ("opengrep", "import sys; sys.exit(0)\n"),
+    ):
+        if os.name == "nt":
+            py_file = mock_bin / f"{name}.py"
+            py_file.write_text(py_body, encoding="utf-8")
+            with (mock_bin / f"{name}.cmd").open("w", encoding="utf-8", newline="") as fh:
+                fh.write(f'@echo off\r\n"{sys.executable}" "{py_file}" %*\r\n')
+        else:
+            p = mock_bin / name
+            p.write_text("#!/usr/bin/env python3\n" + py_body, encoding="utf-8")
+            p.chmod(0o755)
+    rs = subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "scan.py"), str(tmp)], env={**os.environ, "PATH": f"{mock_bin}{os.pathsep}{os.environ['PATH']}", "OPENGREP_RULES_DIR": str(fake_rules)}, capture_output=True, text=True, timeout=10)
+    assert rs.returncode == 0 and "--skip-db-update" in rs.stdout
+
+
+def _test_wave_web_and_cli_parity(tmp: Path, home: Path) -> None:
+    import io
+    from urllib.error import HTTPError
+    from agentic import budget, tools_mgr
     import scripts.web_research as wr_mod
 
+    assert wr_mod._is_disallowed_ip("127.0.0.1") and wr_mod._is_disallowed_ip("169.254.169.254") and not wr_mod._is_disallowed_ip("93.184.216.34")
+    calls = []
+
+    class _StubTraf:
+        def extract(self, _html, **_kw):
+            calls.append(_kw.get("output_format"))
+            return json.dumps({"title": "T", "text": "Clean body text."})
+
+    rec = wr_mod._extract_html("<p>Clean body text.</p>", "https://example.com", "text", 1000, _StubTraf())
+    assert len(calls) == 1 and rec["text"] == "Clean body text.", (calls, rec)
+    orig_build_opener, orig_check_host = wr_mod.build_opener, wr_mod._check_public_host
+
+    class _StubOpener:
+        def open(self, req, timeout=15):
+            if req.full_url.startswith("http://example.com/start"):
+                raise HTTPError(req.full_url, 302, "Found", {"Location": "http://127.0.0.1/secret"}, io.BytesIO(b""))
+            raise AssertionError(f"unexpected fetch to {req.full_url}")
+
+    try:
+        wr_mod.build_opener = lambda *_a, **_k: _StubOpener()
+        wr_mod._check_public_host = lambda u: "refusing private" if "127.0.0.1" in u else None
+        html_out, err_out = wr_mod._fetch_html_safe("http://example.com/start", timeout=5, allow_private=False)
+        assert html_out is None and err_out and "refusing private" in err_out, (html_out, err_out)
+    finally:
+        wr_mod.build_opener, wr_mod._check_public_host = orig_build_opener, orig_check_host
+
+    bash_bin = find_bash() or "bash"
+    assert subprocess.run([bash_bin, "-n", str(REPO / "install.sh")]).returncode == 0
+    assert subprocess.run([bash_bin, "-n", str(REPO / "uninstall.sh")]).returncode == 0
+    r_ish = subprocess.run([bash_bin, str(REPO / "install.sh"), "--home", str(tmp), "--help"], capture_output=True, text=True, timeout=10)
+    assert r_ish.returncode == 0 and "Usage:" in r_ish.stdout, (r_ish.returncode, r_ish.stdout, r_ish.stderr)
+    for cf in ("_agentic-context", "agentic-context.bash", "agentic-context-completer.ps1"):
+        txt = (REPO / "completions" / cf).read_text(encoding="utf-8")
+        assert "gotcha" not in txt and "architecture" not in txt and "pitfall" in txt, cf
+    if shutil.which("zsh"):
+        assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
+    assert subprocess.run([bash_bin, "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
+    assert subprocess.run([sys.executable, "-B", "-I", str(REPO / "extensions" / "cross-os-ci" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)], capture_output=True, text=True, timeout=10).returncode == 0
+
+    cx_skill = home / ".agents" / "skills" / "demo-skill" / "SKILL.md"
+    cx_skill.parent.mkdir(parents=True)
+    cx_skill.write_text("---\nname: demo-skill\ndescription: Demo Codex skill.\n---\n", encoding="utf-8")
+    assert budget.compute_budget(home, repo=REPO, run_bench=False)["agents"]["codex"]["skills_count"] == 1
+    tool_names = {t["name"] for t in tools_mgr.list_tools(home)}
+    for cli_name in ("ruff", "sqlite-utils", "sg", "mcp2cli", "actionlint", "hurl", "agent-browser"):
+        assert cli_name in tool_names, f"missing CLI {cli_name} in tools_mgr"
+
+
+def test_wave_regressions_and_features() -> None:
+    sys.path.insert(0, str(REPO))
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
-        bom_file = tmp / "bom.json"
-        bom_file.write_bytes(b'\xef\xbb\xbf{"ok": true}\n')
-        assert common.read_json(bom_file) == {"ok": True}
-
-        codex_toml = tmp / "config.toml"
-        codex_toml.write_text('model = "gpt-5"\n\n[user_custom]\nflag = true\n\n[mcp_servers.user_srv]\ncommand = "echo"\n', encoding="utf-8")
-        snap = inst_config._snapshot_codex_user_mcps(codex_toml)
-        assert 'model = "gpt-5"' in snap and "[user_custom]" in snap and "[mcp_servers.user_srv]" in snap
-        inst_eco._upsert_codex_mcp_block(codex_toml, {"mcpls": {"command": r"C:\Users\me\mcpls.exe", "args": ["--config", r"C:\cfg\mcpls.toml"], "env": {"PATH": r"C:\Windows\System32"}}})
-        cx_txt = codex_toml.read_text(encoding="utf-8")
-        assert doctor_mod._validate_toml_text(cx_txt) is None and r"C:\\Users\\me\\mcpls.exe" in cx_txt
-
         home = tmp / "home"
-        bin_dir, wr_venv, comp_dir = home / ".local" / "bin", home / ".local" / "share" / "agentic-context" / "web-research-venv", home / ".local" / "share" / "agentic-context" / "completions"
-        for p in (bin_dir, wr_venv, comp_dir):
-            p.mkdir(parents=True)
-        (bin_dir / "web-research").write_text("#!/bin/sh\n", encoding="utf-8")
-        (bin_dir / "agentic-context").write_text("#!/bin/sh\n", encoding="utf-8")
-        (wr_venv / "marker").write_text("ok", encoding="utf-8")
-        inst_un.clean_completions(home)
-        inst_un.clean_bins_and_caches(home, {"bin_files": ["web-research", "agentic-context"]}, keep_tools=True)
-        assert (wr_venv / "marker").is_file() and (bin_dir / "web-research").is_file() and not comp_dir.exists() and not (bin_dir / "agentic-context").exists()
-
-        assert set(ud_mod.TOOLS.keys()) == {"rtk", "trivy", "opengrep", "mcpls", "codebase-memory-mcp"}
-        assert inst_deps.linux_asset("mcpls", "v0.11.0", "x86_64") == "mcpls-x86_64-unknown-linux-gnu.tar.gz"
-        assert inst_deps.linux_asset("codebase-memory-mcp", "v0.13.0", "aarch64") == "codebase-memory-mcp-linux-arm64.tar.gz"
-        assert inst_deps.linux_asset("opengrep", "v1.33.1", "x86_64") == "opengrep_manylinux_x86"
-        assert inst_deps.linux_asset("opengrep", "v2.0.0", "aarch64") == "opengrep_linux_aarch64"
-
-        pdir = home / ".gemini" / "config" / "plugins" / "cbm"
-        pdir.mkdir(parents=True)
-        (pdir / "plugin.json").write_text('{"name":"cbm","disabled":true}\n', encoding="utf-8")
-        (home / ".gemini" / "config" / "mcp_config.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
-        assert tools_mgr.set_tool_state("cbm", True, home)["enabled"] is True
-        assert tools_mgr.set_tool_state("cbm", False, home)["enabled"] is False
-        tools_mgr.set_tool_state("mcpls", True, home, agent="agy")
-        assert "mcpls" in json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
-        tools_mgr.set_tool_state("mcpls", False, home, agent="agy")
-        assert "mcpls" not in json.loads((home / ".gemini" / "config" / "mcp_config.json").read_text())["mcpServers"]
-        (home / ".claude.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
-        tools_mgr.set_tool_state("chrome-devtools", True, home, agent="claude")
-        assert "chrome-devtools" in json.loads((home / ".claude.json").read_text())["mcpServers"]
-        tools_mgr.set_tool_state("chrome-devtools", False, home, agent="claude")
-        assert "chrome-devtools" not in json.loads((home / ".claude.json").read_text())["mcpServers"]
-
-        rep = budget.compute_budget(home, repo=REPO, run_bench=False)
-        assert set(rep["agents"].keys()) == {"claude", "antigravity", "codex", "copilot", "cursor"} and "AgenticContext startup token budget" in budget.format_budget(rep)
-        assert doctor_mod._validate_toml_text(r'command = "C:\Users\me\x.exe"') is not None and doctor_mod._validate_toml_text('[permissions.rulesync.filesystem.":workspace_roots"]\n') is None
-
-        mock_bin, fake_rules = tmp / "mockbin", tmp / "rules"
-        mock_bin.mkdir()
-        (fake_rules / "python").mkdir(parents=True)
-        for name, py_body in (
-            ("trivy", "import sys\nif '--skip-db-update' in sys.argv: sys.exit(0)\nsys.stderr.write('FATAL DB error: failed to download vulnerability DB: 403 Forbidden\\n')\nsys.exit(1)\n"),
-            ("opengrep", "import sys; sys.exit(0)\n"),
-        ):
-            if os.name == "nt":
-                py_file = mock_bin / f"{name}.py"
-                py_file.write_text(py_body, encoding="utf-8")
-                with (mock_bin / f"{name}.cmd").open("w", encoding="utf-8", newline="") as fh:
-                    fh.write(f'@echo off\r\n"{sys.executable}" "{py_file}" %*\r\n')
-            else:
-                p = mock_bin / name
-                p.write_text("#!/usr/bin/env python3\n" + py_body, encoding="utf-8")
-                p.chmod(0o755)
-        rs = subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "scan.py"), str(tmp)], env={**os.environ, "PATH": f"{mock_bin}{os.pathsep}{os.environ['PATH']}", "OPENGREP_RULES_DIR": str(fake_rules)}, capture_output=True, text=True, timeout=10)
-        assert rs.returncode == 0 and "--skip-db-update" in rs.stdout
-
-        assert wr_mod._is_disallowed_ip("127.0.0.1") and wr_mod._is_disallowed_ip("169.254.169.254") and not wr_mod._is_disallowed_ip("93.184.216.34")
-        # _extract_html with fmt="text" must call trafilatura.extract exactly once
-        calls = []
-
-        class _StubTraf:
-            def extract(self, _html, **_kw):
-                calls.append(_kw.get("output_format"))
-                return json.dumps({"title": "T", "text": "Clean body text."})
-
-        rec = wr_mod._extract_html("<p>Clean body text.</p>", "https://example.com", "text", 1000, _StubTraf())
-        assert len(calls) == 1 and rec["text"] == "Clean body text.", (calls, rec)
-        # Redirect SSRF guard must block 302 to loopback without hitting network
-        from urllib.error import HTTPError
-        import io
-        orig_build_opener = wr_mod.build_opener
-        orig_check_host = wr_mod._check_public_host
-
-        class _StubOpener:
-            def open(self, req, timeout=15):
-                if req.full_url.startswith("http://example.com/start"):
-                    raise HTTPError(req.full_url, 302, "Found", {"Location": "http://127.0.0.1/secret"}, io.BytesIO(b""))
-                raise AssertionError(f"unexpected fetch to {req.full_url}")
-
-        try:
-            wr_mod.build_opener = lambda *_a, **_k: _StubOpener()
-            wr_mod._check_public_host = lambda u: "refusing private" if "127.0.0.1" in u else None
-            html_out, err_out = wr_mod._fetch_html_safe("http://example.com/start", timeout=5, allow_private=False)
-            assert html_out is None and err_out and "refusing private" in err_out, (html_out, err_out)
-        finally:
-            wr_mod.build_opener = orig_build_opener
-            wr_mod._check_public_host = orig_check_host
-
-        bash_bin = find_bash() or "bash"
-        assert subprocess.run([bash_bin, "-n", str(REPO / "install.sh")]).returncode == 0
-        assert subprocess.run([bash_bin, "-n", str(REPO / "uninstall.sh")]).returncode == 0
-        r_ish = subprocess.run([bash_bin, str(REPO / "install.sh"), "--home", str(tmp), "--help"], capture_output=True, text=True, timeout=10)
-        assert r_ish.returncode == 0 and "Usage:" in r_ish.stdout, (r_ish.returncode, r_ish.stdout, r_ish.stderr)
-        for cf in ("_agentic-context", "agentic-context.bash", "agentic-context-completer.ps1"):
-            txt = (REPO / "completions" / cf).read_text(encoding="utf-8")
-            assert "gotcha" not in txt and "architecture" not in txt and "pitfall" in txt, cf
-        if shutil.which("zsh"):
-            assert subprocess.run(["zsh", "-n", str(REPO / "completions" / "_agentic-context")]).returncode == 0
-        assert subprocess.run([bash_bin, "-n", str(REPO / "completions" / "agentic-context.bash")]).returncode == 0
-        assert subprocess.run([sys.executable, "-B", "-I", str(REPO / "extensions" / "cross-os-ci" / "skills" / "cross-os-cli-kit" / "scripts" / "check_cli_parity.py"), str(REPO)], capture_output=True, text=True, timeout=10).returncode == 0
-
-        cx_skill = home / ".agents" / "skills" / "demo-skill" / "SKILL.md"
-        cx_skill.parent.mkdir(parents=True)
-        cx_skill.write_text("---\nname: demo-skill\ndescription: Demo Codex skill.\n---\n", encoding="utf-8")
-        assert budget.compute_budget(home, repo=REPO, run_bench=False)["agents"]["codex"]["skills_count"] == 1
-        tool_names = {t["name"] for t in tools_mgr.list_tools(home)}
-        for cli_name in ("ruff", "sqlite-utils", "sg", "mcp2cli", "actionlint", "hurl", "agent-browser"):
-            assert cli_name in tool_names, f"missing CLI {cli_name} in tools_mgr"
+        _test_wave_config_and_uninstall(tmp, home)
+        _test_wave_tools_budget_and_scan(tmp, home)
+        _test_wave_web_and_cli_parity(tmp, home)
 
 
 if __name__ == "__main__":

@@ -206,7 +206,7 @@ def _record_and_print_release_notes(
             print(f"  - {item}")
 
 
-def main() -> None:
+def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--home", type=Path, help="write config into this folder instead of the real home (tests)")
     ap.add_argument("--antigravity-plugin", action="store_true",
@@ -227,7 +227,62 @@ def main() -> None:
                     help="open interactive extension multi-select picker")
     ap.add_argument("--quiet-notes", action="store_true",
                     help="suppress release-note output (used by agentic-context update)")
-    args = ap.parse_args()
+    return ap.parse_args()
+
+
+def _check_core_deps_gate(home: Path, args: argparse.Namespace, first_inst: bool, interactive: bool) -> None:
+    if args.home:
+        return
+    missing_core = plan_missing_core_deps(home, home / ".local" / "bin", repo=REPO)
+    if first_inst:
+        if not args.deps_approved and not confirm_first_install_deps(
+            missing_core,
+            interactive=interactive,
+            auto_approve=args.defaults,
+        ):
+            sys.exit(1)
+    elif missing_core:
+        notify_new_core_deps(missing_core)
+
+
+def _ensure_memory_archive(args: argparse.Namespace) -> None:
+    archive_index = REPO / ".rulesync" / "skills" / "memory-archive" / "references" / "INDEX.md"
+    if args.home and archive_index.is_file():
+        return
+    scripts_dir = str(REPO / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import build_archive  # type: ignore
+
+    build_archive.main()
+
+
+def _apply_extension_flags(args: argparse.Namespace, home: Path, first_inst: bool, interactive: bool) -> None:
+    eff_bin = home / ".local" / "bin"
+    run_net = not bool(args.home)
+    current_exts = set(get_installed_extensions(home))
+    if args.all_extensions:
+        install_extensions([s.id for s in EXTENSIONS], home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
+    elif args.extensions:
+        wanted = validate_extension_ids([x.strip() for x in args.extensions.split(",") if x.strip()])
+        to_add = [e for e in wanted if e not in current_exts]
+        if to_add and confirm_extension_changes(to_add, [], home=home, auto_yes=(args.defaults or not interactive)) != "no":
+            install_extensions(to_add, home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
+    elif interactive and (first_inst or args.select_extensions):
+        picked = select_extensions_interactive(current_exts, first_install=first_inst, home=home)
+        if picked is not None:
+            to_add = [s.id for s in EXTENSIONS if s.id in picked and s.id not in current_exts]
+            to_rm = [s.id for s in EXTENSIONS if s.id not in picked and s.id in current_exts]
+            if to_add:
+                install_extensions(to_add, home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
+            if to_rm:
+                remove_extensions(to_rm, home, bin_dir=eff_bin, run_system=run_net)
+    elif not first_inst and current_exts:
+        sync_installed_extensions(home, bin_dir=eff_bin, run_network=run_net)
+
+
+def main() -> None:
+    args = _parse_args()
     home = (args.home or Path.home()).resolve()
     first_inst = is_first_install(home)
     interactive = (
@@ -236,17 +291,7 @@ def main() -> None:
         and os.environ.get("AGENTIC_CONTEXT_AUTO_INSTALL") != "1"
         and not args.home
     )
-    if not args.home:
-        missing_core = plan_missing_core_deps(home, home / ".local" / "bin", repo=REPO)
-        if first_inst:
-            if not args.deps_approved and not confirm_first_install_deps(
-                missing_core,
-                interactive=interactive,
-                auto_approve=args.defaults,
-            ):
-                sys.exit(1)
-        elif missing_core:
-            notify_new_core_deps(missing_core)
+    _check_core_deps_gate(home, args, first_inst, interactive)
     resolved_env = resolve_install_env_vars(
         home,
         REPO,
@@ -257,14 +302,7 @@ def main() -> None:
     )
     memory_dir = Path(resolved_env["APPFORGE_MEMORY_DIR"])
 
-    archive_index = REPO / ".rulesync" / "skills" / "memory-archive" / "references" / "INDEX.md"
-    if not args.home or not archive_index.is_file():
-        scripts_dir = str(REPO / "scripts")
-        if scripts_dir not in sys.path:
-            sys.path.insert(0, scripts_dir)
-        import build_archive  # type: ignore
-
-        build_archive.main()
+    _ensure_memory_archive(args)
     ensure_node_modules()
     env_vars, installed_bins, installed_optional_clis, prof = (
         ({}, [], [], None) if args.home else _setup_local_env_and_tools(home, resolved_env)
@@ -282,28 +320,7 @@ def main() -> None:
             prof, agy_plugin_dir, git_hooks_dir, args.quiet_notes,
         )
 
-    eff_bin = home / ".local" / "bin"
-    run_net = not bool(args.home)
-    current_exts = set(get_installed_extensions(home))
-    if args.all_extensions:
-        wanted = [s.id for s in EXTENSIONS]
-        install_extensions(wanted, home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
-    elif args.extensions:
-        wanted = validate_extension_ids([x.strip() for x in args.extensions.split(",") if x.strip()])
-        to_add = [e for e in wanted if e not in current_exts]
-        if to_add and confirm_extension_changes(to_add, [], home=home, auto_yes=(args.defaults or not interactive)) != "no":
-            install_extensions(to_add, home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
-    elif (first_inst and interactive) or (args.select_extensions and interactive):
-        picked = select_extensions_interactive(current_exts, first_install=first_inst, home=home)
-        if picked is not None:
-            to_add = [s.id for s in EXTENSIONS if s.id in picked and s.id not in current_exts]
-            to_rm = [s.id for s in EXTENSIONS if s.id not in picked and s.id in current_exts]
-            if to_add:
-                install_extensions(to_add, home, bin_dir=eff_bin, run_network=run_net, repo=REPO)
-            if to_rm:
-                remove_extensions(to_rm, home, bin_dir=eff_bin, run_system=run_net)
-    elif not first_inst and current_exts:
-        sync_installed_extensions(home, bin_dir=eff_bin, run_network=run_net)
+    _apply_extension_flags(args, home, first_inst, interactive)
 
     # Re-stage Antigravity plugin if extensions ran rulesync generate and re-created loose files.
     if args.antigravity_plugin and get_installed_extensions(home):

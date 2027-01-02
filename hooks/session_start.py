@@ -21,17 +21,10 @@ from agentic.security import has_secret  # noqa: E402
 from agentic.yaml_frontmatter import parse_memory_md, split_frontmatter  # noqa: E402
 
 _OPTIONAL_CLIS = (
-    ("codebase-memory-mcp", "code graph"),
-    ("fast-anything", "profiler"),
-    ("skillspector", "skill audit"),
-    ("web-research", "clean web text"),
-    ("ruff", "Python lint"),
-    ("sqlite-utils", "SQLite CLI"),
-    ("actionlint", "GHA lint"),
-    ("sg", "AST search"),
-    ("hurl", "HTTP tests"),
-    ("agent-browser", "headless browser"),
-    ("mcp2cli", "MCP/OpenAPI CLI"),
+    ("codebase-memory-mcp", "code graph"), ("fast-anything", "profiler"), ("skillspector", "skill audit"),
+    ("web-research", "clean web text"), ("ruff", "Python lint"), ("sqlite-utils", "SQLite CLI"),
+    ("actionlint", "GHA lint"), ("sg", "AST search"), ("hurl", "HTTP tests"),
+    ("agent-browser", "headless browser"), ("mcp2cli", "MCP/OpenAPI CLI"),
 )
 
 
@@ -221,27 +214,29 @@ def _parse_codex_toml_agent(path: Path) -> tuple[str, str]:
     return (name, desc)
 
 
+def _resolve_home() -> Path:
+    return Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
+
+
+def _agy_plugin_dirs(home: Path, sub: str) -> list[Path]:
+    plugins_dir = home / ".gemini" / "config" / "plugins"
+    if not plugins_dir.is_dir():
+        return []
+    return [p for p in sorted(plugins_dir.glob(f"*/{sub}")) if p.is_dir() and not _is_plugin_disabled(p.parent / "plugin.json")]
+
+
 def _resolve_agent_dirs(eff: str) -> tuple[list[Path], str]:
     if "AGENTIC_AGENTS_DIR" in os.environ:
         raw_dir = os.environ["AGENTIC_AGENTS_DIR"].strip()
         return ([Path(raw_dir)] if raw_dir else []), "*.md"
-    home = Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
-    if eff == "codex":
-        return [home / ".codex" / "agents"], "*.toml"
-    if eff == "copilot":
-        return [home / ".copilot" / "agents"], "*.agent.md"
-    if eff == "cursor":
-        return [home / ".cursor" / "agents"], "*.md"
-    if eff != "agy":
-        return [home / ".claude" / "agents"], "*.md"
-    dirs = [home / ".gemini" / "config" / "agents"]
-    plugins_dir = home / ".gemini" / "config" / "plugins"
-    if plugins_dir.is_dir():
-        for p in sorted(plugins_dir.glob("*/agents")):
-            pj = p.parent / "plugin.json"
-            if p.is_dir() and not _is_plugin_disabled(pj):
-                dirs.append(p)
-    return dirs, "*.md"
+    home = _resolve_home()
+    table = {
+        "codex": ([home / ".codex" / "agents"], "*.toml"),
+        "copilot": ([home / ".copilot" / "agents"], "*.agent.md"),
+        "cursor": ([home / ".cursor" / "agents"], "*.md"),
+        "agy": ([home / ".gemini" / "config" / "agents", *_agy_plugin_dirs(home, "agents")], "*.md"),
+    }
+    return table.get(eff, ([home / ".claude" / "agents"], "*.md"))
 
 
 def _is_plugin_disabled(plugin_json: Path) -> bool:
@@ -313,22 +308,14 @@ def agents_context_block(is_agy: bool, target: str = "") -> str:
 
 
 def _resolve_skill_dirs(eff: str) -> list[Path]:
-    home = Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
-    if eff == "codex":
-        return [home / ".agents" / "skills", home / ".codex" / "skills"]
-    if eff == "copilot":
-        return [home / ".copilot" / "skills"]
-    if eff == "cursor":
-        return [home / ".cursor" / "skills"]
-    if eff != "agy":
-        return [home / ".claude" / "skills"]
-    dirs = [home / ".gemini" / "config" / "skills"]
-    plugins_dir = home / ".gemini" / "config" / "plugins"
-    if plugins_dir.is_dir():
-        for p in sorted(plugins_dir.glob("*/skills")):
-            if p.is_dir() and not _is_plugin_disabled(p.parent / "plugin.json"):
-                dirs.append(p)
-    return dirs
+    home = _resolve_home()
+    table = {
+        "codex": [home / ".agents" / "skills", home / ".codex" / "skills"],
+        "copilot": [home / ".copilot" / "skills"],
+        "cursor": [home / ".cursor" / "skills"],
+        "agy": [home / ".gemini" / "config" / "skills", *_agy_plugin_dirs(home, "skills")],
+    }
+    return table.get(eff, [home / ".claude" / "skills"])
 
 
 def discover_skills(is_agy: bool, target: str = "") -> list[str]:
@@ -375,7 +362,7 @@ def discover_optional_tools(is_agy: bool) -> tuple[list[tuple[str, str]], list[s
     """Finds installed on-demand CLIs and disabled Antigravity plugins (0 startup tokens)."""
     if os.environ.get("AGENTIC_DISABLE_TOOLS_HINT") == "1":
         return ([], [])
-    home = Path(os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home()))
+    home = _resolve_home()
     is_real_home = _is_real_user_home(home)
     local_bin = home / ".local" / "bin"
     clis: list[tuple[str, str]] = []
@@ -440,6 +427,33 @@ def usage_context_block(
     return ""
 
 
+def _resolve_cwd(ev: dict) -> str:
+    ws = ev.get("workspacePath")
+    if isinstance(ws, str) and ws:
+        return ws
+    ws_paths = ev.get("workspacePaths")
+    if isinstance(ws_paths, list) and ws_paths and isinstance(ws_paths[0], str) and ws_paths[0]:
+        return ws_paths[0]
+    cwd = ev.get("cwd")
+    return cwd if isinstance(cwd, str) and cwd else os.getcwd()
+
+
+def _safe_block(fn) -> str:
+    try:
+        return fn()
+    except Exception:
+        return ""
+
+
+def _read_stdin_event() -> dict:
+    try:
+        raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
+        ev = json.loads(raw) if raw else {}
+    except Exception:
+        return {}
+    return ev if isinstance(ev, dict) else {}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--format", choices=("auto", "claude", "agy"), default="auto")
@@ -448,14 +462,7 @@ def main() -> None:
     ap.add_argument("--no-skills-hint", action="store_true", help="omit skills directory line")
     args = ap.parse_args()
 
-    try:
-        raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
-        ev = json.loads(raw) if raw else {}
-    except Exception:
-        ev = {}
-    if not isinstance(ev, dict):
-        ev = {}
-
+    ev = _read_stdin_event()
     is_agy = args.target == "agy" or args.format == "agy" or (
         args.target == "auto" and args.format == "auto" and any(k in ev for k in ("conversationId", "workspacePath", "agentId"))
     )
@@ -464,40 +471,20 @@ def main() -> None:
             print("{}")
         return
     eff_target = args.target if args.target != "auto" else ("agy" if is_agy else "claude")
-    cwd = ev.get("workspacePath") or (ev.get("workspacePaths") or [""])[0] or ev.get("cwd") or os.getcwd()
-
-    try:
-        mem_block = memory_context_block(cwd)
-    except Exception:
-        mem_block = ""
-    if args.no_agents_hint:
-        agents_block = ""
-    else:
-        try:
-            agents_block = agents_context_block(is_agy, eff_target)
-        except Exception:
-            agents_block = ""
-    if args.no_skills_hint or eff_target in ("claude", "agy"):
-        skills_block = ""
-    else:
-        try:
-            skills_block = skills_context_block(is_agy, eff_target)
-        except Exception:
-            skills_block = ""
-    try:
-        tools_block = optional_tools_block(is_agy)
-    except Exception:
-        tools_block = ""
-    try:
-        usage_block = usage_context_block(eff_target, ev, cwd=cwd)
-    except Exception:
-        usage_block = ""
-    parts = [p for p in (read_handoff(cwd), mem_block, agents_block, skills_block, tools_block, usage_block) if p]
+    cwd = _resolve_cwd(ev)
+    parts = [
+        p for p in (
+            read_handoff(cwd),
+            _safe_block(lambda: memory_context_block(cwd)),
+            "" if args.no_agents_hint else _safe_block(lambda: agents_context_block(is_agy, eff_target)),
+            "" if (args.no_skills_hint or eff_target in ("claude", "agy")) else _safe_block(lambda: skills_context_block(is_agy, eff_target)),
+            _safe_block(lambda: optional_tools_block(is_agy)),
+            _safe_block(lambda: usage_context_block(eff_target, ev, cwd=cwd)),
+        ) if p
+    ]
     msg = "\n\n".join(parts)
-
     if is_agy:
-        out = {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]} if msg else {}
-        print(json.dumps(out))
+        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": msg}}]} if msg else {}))
     elif msg:
         print(msg)
 

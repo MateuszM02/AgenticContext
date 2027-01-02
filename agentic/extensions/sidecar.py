@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import tarfile
@@ -77,6 +78,79 @@ def verify_sha256(data: bytes, expected_hex: str) -> None:
         raise ValueError(f"sidecar SHA-256 mismatch: expected {want}, got {got}")
 
 
+def _extract_upstream_atomic(ext_id: str, meta: dict, upstream_dir: Path, commit: str, emit) -> None:
+    url = str(meta["tarball_url"])
+    emit(f"downloading {ext_id} upstream ({meta['repo']}@{commit[:7]})...")
+    req = Request(url, headers={"User-Agent": UA})
+    with urlopen(req, timeout=120) as resp:
+        raw = resp.read(MAX_SIDECAR_TARBALL_BYTES + 1)
+    if len(raw) > MAX_SIDECAR_TARBALL_BYTES:
+        raise ValueError(f"{ext_id} tarball exceeds {MAX_SIDECAR_TARBALL_BYTES} bytes")
+    verify_sha256(raw, str(meta.get("sha256") or ""))
+
+    dest = upstream_dir.parent
+    dest.mkdir(parents=True, exist_ok=True)
+    suffix = f"{os.getpid()}-{secrets.token_hex(4)}"
+    tmp_dir = dest / f".upstream.tmp-{suffix}"
+    bak_dir = dest / f".upstream.bak-{suffix}"
+    moved_old = False
+    try:
+        safe_extract_tar_gz(raw, tmp_dir, strip_top=True)
+        if upstream_dir.exists():
+            upstream_dir.rename(bak_dir)
+            moved_old = True
+        tmp_dir.rename(upstream_dir)
+        if moved_old:
+            shutil.rmtree(bak_dir, ignore_errors=True)
+    except Exception:
+        if moved_old and not upstream_dir.exists() and bak_dir.exists():
+            try:
+                bak_dir.rename(upstream_dir)
+            except OSError:
+                pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+
+
+def _sync_sidecar_overlay(ext_src: Path, dest: Path) -> None:
+    pkg_src = ext_src / "package.json"
+    if pkg_src.is_file():
+        shutil.copy2(pkg_src, dest / "package.json")
+    for item in ext_src.iterdir():
+        if item.name in ("upstream.json", "package.json"):
+            continue
+        dst_item = dest / item.name
+        if item.is_dir():
+            shutil.copytree(item, dst_item, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, dst_item)
+
+
+def _run_sidecar_build_steps(ext_id: str, dest: Path, upstream_dir: Path, profile: str | None) -> None:
+    npm = shutil.which("npm")
+    node = shutil.which("node")
+    need_models = ext_id == "ml-repo-search" and bool(profile) and (dest / "cli.mjs").is_file()
+    need_postinstall = ext_id == "stealth-browser" and (upstream_dir / "postinstall.js").is_file()
+    if (dest / "package.json").is_file() and not npm:
+        raise RuntimeError(f"npm is required to install sidecar extension '{ext_id}'")
+    if ((dest / "build.mjs").is_file() or need_postinstall or need_models) and not node:
+        raise RuntimeError(f"node is required to build sidecar extension '{ext_id}'")
+    if npm and (dest / "package.json").is_file():
+        env = {**os.environ, "CAMOFOX_SKIP_DOWNLOAD": "1"}
+        subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=str(dest), env=env, check=True)
+    if node and (dest / "build.mjs").is_file():
+        subprocess.run([node, str(dest / "build.mjs")], cwd=str(dest), check=True)
+    if node and need_postinstall:
+        env = {**os.environ, "CAMOFOX_SKIP_DOWNLOAD": ""}
+        r_pi = subprocess.run([node, str(upstream_dir / "postinstall.js")], cwd=str(upstream_dir), env=env, capture_output=True, text=True, check=False)
+        if r_pi.returncode != 0:
+            raise RuntimeError(f"stealth-browser postinstall.js failed ({r_pi.returncode}): {(r_pi.stderr or r_pi.stdout).strip()[:400]}")
+    if node and need_models and profile:
+        r_sm = subprocess.run([node, str(dest / "cli.mjs"), "setup-models", profile], cwd=str(dest), capture_output=True, text=True, check=False)
+        if r_sm.returncode != 0:
+            raise RuntimeError(f"ml-repo-search setup-models failed ({r_sm.returncode}): {(r_sm.stderr or r_sm.stdout).strip()[:400]}")
+
+
 def install_sidecar(
     ext_id: str,
     home: Path,
@@ -92,51 +166,15 @@ def install_sidecar(
     marker = dest / ".installed-commit"
     commit = str(meta["commit"])
 
-    need_extract = not marker.is_file() or marker.read_text(encoding="utf-8").strip() != commit
+    need_extract = (
+        not marker.is_file()
+        or marker.read_text(encoding="utf-8").strip() != commit
+        or not upstream_dir.is_dir()
+    )
     if need_extract:
-        url = str(meta["tarball_url"])
-        emit(f"downloading {ext_id} upstream ({meta['repo']}@{commit[:7]})...")
-        req = Request(url, headers={"User-Agent": UA})
-        with urlopen(req, timeout=120) as resp:
-            raw = resp.read(MAX_SIDECAR_TARBALL_BYTES + 1)
-        if len(raw) > MAX_SIDECAR_TARBALL_BYTES:
-            raise ValueError(f"{ext_id} tarball exceeds {MAX_SIDECAR_TARBALL_BYTES} bytes")
-        verify_sha256(raw, str(meta.get("sha256") or ""))
-        shutil.rmtree(upstream_dir, ignore_errors=True)
-        safe_extract_tar_gz(raw, upstream_dir, strip_top=True)
+        _extract_upstream_atomic(ext_id, meta, upstream_dir, commit, emit)
 
-    ext_src = repo / "extensions" / ext_id
-    pkg_src = ext_src / "package.json"
-    if pkg_src.is_file():
-        shutil.copy2(pkg_src, dest / "package.json")
-    for item in ext_src.iterdir():
-        if item.name in ("upstream.json", "package.json"):
-            continue
-        dst_item = dest / item.name
-        if item.is_dir():
-            shutil.copytree(item, dst_item, dirs_exist_ok=True)
-        else:
-            shutil.copy2(item, dst_item)
-
-    npm = shutil.which("npm")
-    node = shutil.which("node")
-    if (dest / "package.json").is_file() and not npm:
-        raise RuntimeError(f"npm is required to install sidecar extension '{ext_id}'")
-    if ((dest / "build.mjs").is_file() or (upstream_dir / "postinstall.js").is_file()) and not node:
-        raise RuntimeError(f"node is required to build sidecar extension '{ext_id}'")
-    if npm and (dest / "package.json").is_file():
-        env = {**os.environ, "CAMOFOX_SKIP_DOWNLOAD": "1"}
-        subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=str(dest), env=env, check=True)
-    if node and (dest / "build.mjs").is_file():
-        subprocess.run([node, str(dest / "build.mjs")], cwd=str(dest), check=True)
-    if node and ext_id == "stealth-browser" and (upstream_dir / "postinstall.js").is_file():
-        env = {**os.environ, "CAMOFOX_SKIP_DOWNLOAD": ""}
-        r_pi = subprocess.run([node, str(upstream_dir / "postinstall.js")], cwd=str(upstream_dir), env=env, capture_output=True, text=True, check=False)
-        if r_pi.returncode != 0:
-            raise RuntimeError(f"stealth-browser postinstall.js failed ({r_pi.returncode}): {(r_pi.stderr or r_pi.stdout).strip()[:400]}")
-    if node and ext_id == "ml-repo-search" and profile and (dest / "cli.mjs").is_file():
-        r_sm = subprocess.run([node, str(dest / "cli.mjs"), "setup-models", profile], cwd=str(dest), capture_output=True, text=True, check=False)
-        if r_sm.returncode != 0:
-            raise RuntimeError(f"ml-repo-search setup-models failed ({r_sm.returncode}): {(r_sm.stderr or r_sm.stdout).strip()[:400]}")
+    _sync_sidecar_overlay(repo / "extensions" / ext_id, dest)
+    _run_sidecar_build_steps(ext_id, dest, upstream_dir, profile)
     marker.write_text(commit + "\n", encoding="utf-8")
     return dest

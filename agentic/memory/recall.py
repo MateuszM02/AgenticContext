@@ -343,27 +343,58 @@ def record_recall_hits(store: Path, entry_ids: list[str] | tuple[str, ...], stat
         return 0
 
 
+def _read_pending_hits(hf: Path, hits_lock: Path, store_key: str) -> dict:
+    from agentic.memory.lock import with_file_lock
+
+    try:
+        with with_file_lock(hits_lock, timeout_s=5.0):
+            if not hf.is_file():
+                return {}
+            data = json.loads(hf.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return {}
+            raw_pending = data.get(store_key)
+            return dict(raw_pending) if isinstance(raw_pending, dict) else {}
+    except Exception:
+        return {}
+
+
+def _clear_flushed_hits(hf: Path, hits_lock: Path, store_key: str, pending: dict) -> None:
+    from agentic.memory.lock import with_file_lock
+
+    try:
+        with with_file_lock(hits_lock, timeout_s=5.0):
+            if not hf.is_file():
+                return
+            cur = json.loads(hf.read_text(encoding="utf-8"))
+            if not isinstance(cur, dict):
+                return
+            cur_bucket = cur.get(store_key)
+            if not isinstance(cur_bucket, dict):
+                return
+            for eid, ts in pending.items():
+                if cur_bucket.get(eid) == ts:
+                    cur_bucket.pop(eid, None)
+            if cur_bucket:
+                cur[store_key] = cur_bucket
+            else:
+                cur.pop(store_key, None)
+            _atomic_write_json(hf, cur, prefix=".rh-")
+    except Exception:
+        pass
+
+
 def flush_recall_hits(store: Path, state_file: Path | None = None) -> int:
     """Flushes debounced retrieval hits for `store`, updating retrieval_count, last_retrieved, strength, and INDEX.md."""
     if not store.is_dir():
         return 0
-    from agentic.memory.lock import with_file_lock, with_memory_lock
+    from agentic.memory.lock import with_memory_lock
 
     hf = _hits_file(state_file)
     hits_lock = hf.with_suffix(".lock")
     store_key = store.resolve().as_posix()
-    try:
-        with with_file_lock(hits_lock, timeout_s=5.0):
-            if not hf.is_file():
-                return 0
-            data = json.loads(hf.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                return 0
-            raw_pending = data.get(store_key)
-            if not isinstance(raw_pending, dict) or not raw_pending:
-                return 0
-            pending = dict(raw_pending)
-    except Exception:
+    pending = _read_pending_hits(hf, hits_lock, store_key)
+    if not pending:
         return 0
 
     updated = 0
@@ -393,23 +424,5 @@ def flush_recall_hits(store: Path, state_file: Path | None = None) -> int:
                 invalidate_db(root)
             write_index(store)
 
-    try:
-        with with_file_lock(hits_lock, timeout_s=5.0):
-            if not hf.is_file():
-                return updated
-            cur = json.loads(hf.read_text(encoding="utf-8"))
-            if not isinstance(cur, dict):
-                return updated
-            cur_bucket = cur.get(store_key)
-            if isinstance(cur_bucket, dict):
-                for eid, ts in pending.items():
-                    if cur_bucket.get(eid) == ts:
-                        cur_bucket.pop(eid, None)
-                if cur_bucket:
-                    cur[store_key] = cur_bucket
-                else:
-                    cur.pop(store_key, None)
-                _atomic_write_json(hf, cur, prefix=".rh-")
-    except Exception:
-        pass
+    _clear_flushed_hits(hf, hits_lock, store_key, pending)
     return updated

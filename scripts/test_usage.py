@@ -424,6 +424,28 @@ def test_quota_guard_config_thresholds_and_hooks() -> None:
                     pass
 
 
+def test_get_provider_usage_corrupt_updated_at() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        cache = tmp / "usage-cache.json"
+        now = time.time()
+        cache.write_text(
+            json.dumps({
+                "agy": {"provider": "agy", "updated_at": "bad", "buckets": []},
+                "codex": {"provider": "codex", "updated_at": "bad", "buckets": []},
+            }),
+            encoding="utf-8",
+        )
+        with mock.patch.object(usage, "refresh_agy_usage") as m_ref:
+            snap_agy = usage.get_provider_usage("agy", home=tmp, allow_bg_refresh=True, now=now, cache_file=cache)
+            assert snap_agy is not None
+            m_ref.assert_called_once()
+        fake_live = {"provider": "codex", "updated_at": now, "buckets": []}
+        with mock.patch.object(usage, "read_codex_rollout_usage", return_value=fake_live):
+            snap_cx = usage.get_provider_usage("codex", home=tmp, read_only=True, now=now, cache_file=cache)
+            assert snap_cx == fake_live
+
+
 def main() -> None:
     test_parse_ts_normalizes_ms()
     test_spawn_bg_agy_refresh_passes_cache_file()
@@ -435,7 +457,8 @@ def main() -> None:
     test_session_start_skips_usage_in_temp_dir()
     test_memory_recall_usage_when_jit_disabled_and_tier_reset()
     test_quota_guard_config_thresholds_and_hooks()
-    print("test_usage: ok (10 tests)")
+    test_get_provider_usage_corrupt_updated_at()
+    print("test_usage: ok (11 tests)")
 
 
 if __name__ == "__main__":

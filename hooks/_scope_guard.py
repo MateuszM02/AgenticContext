@@ -100,6 +100,26 @@ def _strip_dot_slash(path_s: str) -> str:
     return norm_s
 
 
+def _dp_match_segments(r_segs: list[str], p_segs: list[str], require_child: bool) -> bool:
+    dp = [False] * (len(r_segs) + 1)
+    dp[0] = True
+    for idx, ps in enumerate(p_segs):
+        if ps == "**" and require_child and idx == len(p_segs) - 1:
+            nxt = [False] * (len(r_segs) + 1)
+            for j in range(1, len(r_segs) + 1):
+                nxt[j] = dp[j - 1] or nxt[j - 1]
+            dp = nxt
+        elif ps == "**":
+            for j in range(1, len(r_segs) + 1):
+                dp[j] = dp[j] or dp[j - 1]
+        else:
+            nxt = [False] * (len(r_segs) + 1)
+            for j in range(1, len(r_segs) + 1):
+                nxt[j] = dp[j - 1] and fnmatch.fnmatchcase(r_segs[j - 1], ps)
+            dp = nxt
+    return dp[len(r_segs)]
+
+
 def _match_scope_glob(rel: str, pat: str, *, is_win: bool | None = None) -> bool:
     rel_raw, pat_raw = rel.replace("\\", "/"), pat.replace("\\", "/")
     if pat_raw in (".", "./"):
@@ -125,24 +145,7 @@ def _match_scope_glob(rel: str, pat: str, *, is_win: bool | None = None) -> bool
     if not p_segs:
         return False
     r_segs = [s for s in rel_n.split("/") if s]
-    require_child = len(p_segs) > 1 and p_segs[-1] == "**"
-    dp = [False] * (len(r_segs) + 1)
-    dp[0] = True
-    for idx, ps in enumerate(p_segs):
-        if ps == "**" and require_child and idx == len(p_segs) - 1:
-            nxt = [False] * (len(r_segs) + 1)
-            for j in range(1, len(r_segs) + 1):
-                nxt[j] = dp[j - 1] or nxt[j - 1]
-            dp = nxt
-        elif ps == "**":
-            for j in range(1, len(r_segs) + 1):
-                dp[j] = dp[j] or dp[j - 1]
-        else:
-            nxt = [False] * (len(r_segs) + 1)
-            for j in range(1, len(r_segs) + 1):
-                nxt[j] = dp[j - 1] and fnmatch.fnmatchcase(r_segs[j - 1], ps)
-            dp = nxt
-    return dp[len(r_segs)]
+    return _dp_match_segments(r_segs, p_segs, len(p_segs) > 1 and p_segs[-1] == "**")
 
 
 def _resolve_abs_pattern(pat_n: str) -> str:

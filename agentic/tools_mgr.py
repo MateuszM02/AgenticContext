@@ -15,6 +15,7 @@ from agentic.common import (
     mcp_servers_of,
     read_json,
     safe_is_file as _safe_is_file,
+    strip_jsonc,
     write_json,
 )
 from agentic.installer.ecosystem import _bin_exe, _upsert_codex_mcp_block, strip_codex_mcp_block
@@ -64,69 +65,9 @@ def _vscode_mcp_files(home: Path) -> list[Path]:
     return out
 
 
-def _strip_jsonc(text: str) -> str:
-    """Strips // comments, /* */ comments, and trailing commas outside JSON strings."""
-    out: list[str] = []
-    i, n = 0, len(text)
-    in_str = False
-    while i < n:
-        ch = text[i]
-        if in_str:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_str = False
-            i += 1
-        elif ch == '"':
-            in_str = True
-            out.append(ch)
-            i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
-            while i < n and text[i] != "\n":
-                i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
-            i += 2
-            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
-                i += 1
-            i += 2
-        else:
-            out.append(ch)
-            i += 1
-    no_comments = "".join(out)
-    cleaned: list[str] = []
-    i, n = 0, len(no_comments)
-    in_str = False
-    while i < n:
-        ch = no_comments[i]
-        if in_str:
-            cleaned.append(ch)
-            if ch == "\\" and i + 1 < n:
-                cleaned.append(no_comments[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_str = False
-        elif ch == '"':
-            in_str = True
-            cleaned.append(ch)
-        elif ch == ",":
-            j = i + 1
-            while j < n and no_comments[j].isspace():
-                j += 1
-            if j >= n or no_comments[j] not in ("}", "]"):
-                cleaned.append(ch)
-        else:
-            cleaned.append(ch)
-        i += 1
-    return "".join(cleaned).strip()
-
-
 def _parse_jsonc(text: str) -> dict:
     """Parses VS Code JSONC text into a JSON object dict."""
-    cleaned = _strip_jsonc(text)
+    cleaned = strip_jsonc(text).strip()
     if not cleaned:
         return {}
     doc = json.loads(cleaned)

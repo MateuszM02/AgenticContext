@@ -246,6 +246,47 @@ def refresh_agy_usage(sync: bool = False, cache_file: Path | None = None, timeou
         return None
 
 
+def _safe_float(val: object, default: float = 0.0) -> float:
+    try:
+        num = float(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
+def _get_codex_usage(
+    home: Path | None,
+    ts: float,
+    cached: dict | None,
+    read_only: bool,
+    cache_file: Path | None,
+) -> dict | None:
+    live = read_codex_rollout_usage(home=home, now=ts)
+    if live and (not cached or _safe_float(live.get("updated_at")) >= _safe_float(cached.get("updated_at"))):
+        explicit_cache = cache_file is not None or bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
+        if not read_only and (explicit_cache or not (home is not None and _is_temp_dir(str(home)))):
+            _save_provider("codex", live, cache_file)
+        return live
+    return cached
+
+
+def _agy_refresh_ttl(cached: dict | None, ts: float, home: Path | None) -> float:
+    warn_pct = _env_float("AGENTIC_USAGE_WARN_PCT", DEFAULT_WARN_PCT, 1.0, 95.0)
+    active = _active_buckets(list(cached.get("buckets") or []), ts, updated_at=cached.get("updated_at")) if cached else []
+    is_low = any(b["remaining_pct"] <= warn_pct for b in active)
+    ttl = LOW_TTL_S if is_low else HEALTHY_TTL_S
+    guard_cfg = load_quota_guard_config(home=home)
+    if guard_cfg["enabled"] and active:
+        near_guard = any(
+            (b["window"] == "weekly" and b["remaining_pct"] <= guard_cfg["weekly_pct"] + 5.0)
+            or (b["window"] == "5h" and b["remaining_pct"] <= guard_cfg["session_pct"] + 5.0)
+            for b in active
+        )
+        if near_guard:
+            ttl = min(ttl, GUARD_NEAR_TTL_S)
+    return ttl
+
+
 def get_provider_usage(
     provider: str,
     *,
@@ -261,32 +302,11 @@ def get_provider_usage(
     cached = data.get(provider) if isinstance(data.get(provider), dict) else None
 
     if provider == "codex":
-        live = read_codex_rollout_usage(home=home, now=ts)
-        if live and (not cached or float(live.get("updated_at") or 0) >= float(cached.get("updated_at") or 0)):
-            explicit_cache = cache_file is not None or bool(os.environ.get("AGENTIC_USAGE_CACHE_FILE", "").strip())
-            if not read_only and (explicit_cache or not (home is not None and _is_temp_dir(str(home)))):
-                _save_provider("codex", live, cache_file)
-            return live
-        return cached
-    if provider == "agy":
-        if allow_bg_refresh and not read_only:
-            warn_pct = _env_float("AGENTIC_USAGE_WARN_PCT", DEFAULT_WARN_PCT, 1.0, 95.0)
-            age = ts - float(cached.get("updated_at") or 0) if cached else float("inf")
-            active = _active_buckets(list(cached.get("buckets") or []), ts, updated_at=cached.get("updated_at")) if cached else []
-            is_low = any(b["remaining_pct"] <= warn_pct for b in active)
-            ttl = LOW_TTL_S if is_low else HEALTHY_TTL_S
-            guard_cfg = load_quota_guard_config(home=home)
-            if guard_cfg["enabled"] and active:
-                near_guard = any(
-                    (b["window"] == "weekly" and b["remaining_pct"] <= guard_cfg["weekly_pct"] + 5.0)
-                    or (b["window"] == "5h" and b["remaining_pct"] <= guard_cfg["session_pct"] + 5.0)
-                    for b in active
-                )
-                if near_guard:
-                    ttl = min(ttl, GUARD_NEAR_TTL_S)
-            if not cached or age > ttl:
-                refresh_agy_usage(sync=False, cache_file=cache_file)
-        return cached
+        return _get_codex_usage(home, ts, cached, read_only, cache_file)
+    if provider == "agy" and allow_bg_refresh and not read_only:
+        age = ts - _safe_float(cached.get("updated_at")) if cached else float("inf")
+        if not cached or age > _agy_refresh_ttl(cached, ts, home):
+            refresh_agy_usage(sync=False, cache_file=cache_file)
     return cached
 
 

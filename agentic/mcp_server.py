@@ -351,6 +351,35 @@ def _read_memory_resource(uri: str, home: Path) -> dict[str, Any]:
     raise KeyError(uri)
 
 
+def _handle_tools_call(msg_id: Any, params: dict[str, Any], home: Path, allow_all: bool) -> dict[str, Any]:
+    name = params.get("name")
+    arguments = params.get("arguments")
+    if not isinstance(name, str) or (arguments is not None and not isinstance(arguments, dict)):
+        return _err(msg_id, JSONRPC_INVALID_PARAMS, "tools/call requires string 'name' and optional object 'arguments'")
+    _, handlers = build_tool_registry(home, allow_all=allow_all)
+    handler = handlers.get(name)
+    if handler is None:
+        return _err(msg_id, JSONRPC_INVALID_PARAMS, f"Unknown or disabled tool: {name!r}")
+    try:
+        res = handler(arguments or {}, home)
+        text = res if isinstance(res, str) else json.dumps(res, indent=2, ensure_ascii=False)
+        return _ok(msg_id, {"content": [{"type": "text", "text": text}], "isError": False})
+    except (SystemExit, ValueError, RuntimeError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
+        return _ok(msg_id, {"content": [{"type": "text", "text": str(exc)}], "isError": True})
+
+
+def _handle_resources_read(msg_id: Any, params: dict[str, Any], home: Path) -> dict[str, Any]:
+    uri = params.get("uri")
+    if not isinstance(uri, str):
+        return _err(msg_id, JSONRPC_INVALID_PARAMS, "resources/read requires string 'uri'")
+    try:
+        return _ok(msg_id, _read_memory_resource(uri, home))
+    except KeyError:
+        return _err(msg_id, JSONRPC_INVALID_PARAMS, f"Unknown resource URI: {uri!r}")
+    except OSError as exc:
+        return _err(msg_id, JSONRPC_INTERNAL_ERROR, str(exc))
+
+
 def handle_request(msg: dict[str, Any], *, home: Path, allow_all: bool = False) -> dict[str, Any] | None:
     """Processes one JSON-RPC 2.0 request/notification dict and returns response dict or None."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
@@ -375,20 +404,7 @@ def handle_request(msg: dict[str, Any], *, home: Path, allow_all: bool = False) 
         defs, _ = build_tool_registry(home, allow_all=allow_all)
         return _ok(msg_id, {"tools": defs})
     if method == "tools/call":
-        name = params.get("name")
-        arguments = params.get("arguments")
-        if not isinstance(name, str) or (arguments is not None and not isinstance(arguments, dict)):
-            return _err(msg_id, JSONRPC_INVALID_PARAMS, "tools/call requires string 'name' and optional object 'arguments'")
-        _, handlers = build_tool_registry(home, allow_all=allow_all)
-        handler = handlers.get(name)
-        if handler is None:
-            return _err(msg_id, JSONRPC_INVALID_PARAMS, f"Unknown or disabled tool: {name!r}")
-        try:
-            res = handler(arguments or {}, home)
-            text = res if isinstance(res, str) else json.dumps(res, indent=2, ensure_ascii=False)
-            return _ok(msg_id, {"content": [{"type": "text", "text": text}], "isError": False})
-        except (SystemExit, ValueError, RuntimeError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
-            return _ok(msg_id, {"content": [{"type": "text", "text": str(exc)}], "isError": True})
+        return _handle_tools_call(msg_id, params, home, allow_all)
     if method == "resources/list":
         return _ok(msg_id, {
             "resources": [
@@ -397,15 +413,7 @@ def handle_request(msg: dict[str, Any], *, home: Path, allow_all: bool = False) 
             ]
         })
     if method == "resources/read":
-        uri = params.get("uri")
-        if not isinstance(uri, str):
-            return _err(msg_id, JSONRPC_INVALID_PARAMS, "resources/read requires string 'uri'")
-        try:
-            return _ok(msg_id, _read_memory_resource(uri, home))
-        except KeyError:
-            return _err(msg_id, JSONRPC_INVALID_PARAMS, f"Unknown resource URI: {uri!r}")
-        except OSError as exc:
-            return _err(msg_id, JSONRPC_INTERNAL_ERROR, str(exc))
+        return _handle_resources_read(msg_id, params, home)
     return _err(msg_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method!r}")
 
 

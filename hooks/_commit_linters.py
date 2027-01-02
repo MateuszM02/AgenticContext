@@ -305,6 +305,24 @@ def _check_cross_os_staged(root: Path, staged: set[str], prefer_wt: set[str]) ->
     return "; ".join(hits[:3]) if hits else None
 
 
+def _check_frontmatter_hygiene(rel: str, txt: str) -> str | None:
+    if not (txt.startswith("---\n") or txt.startswith("---\r\n")):
+        return f"{rel}: missing YAML frontmatter."
+    end_i = txt.find("\n---", 3)
+    if end_i == -1:
+        return f"{rel}: unterminated YAML frontmatter."
+    fm = txt[4:end_i]
+    m_desc = re.search(r"(?m)^description:\s*(.+)$", fm)
+    if not re.search(r"(?m)^name:\s*\S", fm) or not m_desc:
+        return f"{rel}: YAML frontmatter requires name and description."
+    val = m_desc.group(1).strip()
+    is_block = val in (">-", "|", ">", "|-", ">+", "|+")
+    is_quoted = len(val) >= 2 and val[0] in ('"', "'") and val[-1] == val[0]
+    if not is_block and not is_quoted and ": " in val:
+        return f"{rel}: unquoted ': ' in YAML description."
+    return None
+
+
 def _check_skill_and_py39_hygiene(repo: Path, staged: set[str], prefer_wt: set[str]) -> str | None:
     import ast
 
@@ -329,17 +347,6 @@ def _check_skill_and_py39_hygiene(repo: Path, staged: set[str], prefer_wt: set[s
                 ast.parse(txt, filename=rel, feature_version=(3, 9))
             except SyntaxError as exc:
                 return f"{rel}: Python 3.9 syntax error (line {exc.lineno}: {exc.msg})."
-        if is_fm:
-            if not (txt.startswith("---\n") or txt.startswith("---\r\n")):
-                return f"{rel}: missing YAML frontmatter."
-            end_i = txt.find("\n---", 3)
-            if end_i == -1:
-                return f"{rel}: unterminated YAML frontmatter."
-            fm = txt[4:end_i]
-            m_desc = re.search(r"(?m)^description:\s*(.+)$", fm)
-            if not re.search(r"(?m)^name:\s*\S", fm) or not m_desc:
-                return f"{rel}: YAML frontmatter requires name and description."
-            val = m_desc.group(1).strip()
-            if val not in (">-", "|", ">", "|-") and not (val.startswith(('"', "'")) and val.endswith(('"', "'"))) and ": " in val:
-                return f"{rel}: unquoted ': ' in YAML description."
+        if is_fm and (fm_err := _check_frontmatter_hygiene(rel, txt)):
+            return fm_err
     return None

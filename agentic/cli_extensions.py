@@ -104,8 +104,82 @@ def _cmd_ext_confirm(args: argparse.Namespace, home: Path) -> int:
     return 2
 
 
+def _cmd_ext_select(
+    args: argparse.Namespace,
+    resolved_home: Path,
+    bin_dir: Path,
+    run_net: bool,
+    repo: Path,
+    installed: set[str],
+) -> int:
+    picked = select_extensions_interactive(
+        installed,
+        first_install=False,
+        home=resolved_home,
+        force_ask=bool(getattr(args, "ask", False)),
+    )
+    if picked is None:
+        print("Cancelled.")
+        return 0
+    to_install = [s.id for s in EXTENSIONS if s.id in picked and s.id not in installed]
+    to_remove = [s.id for s in EXTENSIONS if s.id not in picked and s.id in installed]
+    if to_install:
+        install_extensions(to_install, resolved_home, bin_dir=bin_dir, run_network=run_net, profile=args.profile, repo=repo)
+    if to_remove:
+        remove_extensions(to_remove, resolved_home, bin_dir=bin_dir, purge=args.purge, run_system=run_net)
+    print(f"Updated extensions ({len(picked)} installed).")
+    return 0
+
+
+def _cmd_ext_install(
+    args: argparse.Namespace,
+    resolved_home: Path,
+    bin_dir: Path,
+    run_net: bool,
+    repo: Path,
+    installed: set[str],
+    targets: list[str],
+) -> int:
+    to_install = [e for e in targets if e not in installed]
+    if not to_install:
+        print("All specified extensions are already installed.")
+        return 0
+    dec = confirm_extension_changes(
+        to_install, [], home=resolved_home, auto_yes=bool(args.yes), force_ask=bool(args.ask),
+    )
+    if dec == "no":
+        print("Cancelled.")
+        return 1
+    final = install_extensions(to_install, resolved_home, bin_dir=bin_dir, run_network=run_net, profile=args.profile, repo=repo)
+    print(f"Installed: {', '.join(to_install)} ({len(final)} total installed).")
+    return 0
+
+
+def _cmd_ext_remove(
+    args: argparse.Namespace,
+    resolved_home: Path,
+    bin_dir: Path,
+    run_net: bool,
+    installed: set[str],
+    targets: list[str],
+) -> int:
+    to_remove = [e for e in targets if e in installed]
+    if not to_remove:
+        print("None of the specified extensions are currently installed.")
+        return 0
+    dec = confirm_extension_changes(
+        [], to_remove, home=resolved_home, auto_yes=bool(args.yes), force_ask=bool(args.ask),
+    )
+    if dec == "no":
+        print("Cancelled.")
+        return 1
+    final = remove_extensions(to_remove, resolved_home, bin_dir=bin_dir, purge=args.purge, run_system=run_net)
+    print(f"Removed: {', '.join(to_remove)} ({len(final)} remaining).")
+    return 0
+
+
 def cmd_extensions(args: argparse.Namespace, repo: Path = REPO, home: Path | None = None) -> int:
-    resolved_home = (home or Path(args.home) if getattr(args, "home", None) else (home or Path.home())).resolve()
+    resolved_home = (home or (Path(args.home) if getattr(args, "home", None) else Path.home())).resolve()
     bin_dir = resolved_home / ".local" / "bin"
     action = args.action or "list"
     run_net = not bool(getattr(args, "no_network", False))
@@ -119,23 +193,7 @@ def cmd_extensions(args: argparse.Namespace, repo: Path = REPO, home: Path | Non
 
     installed = set(get_installed_extensions(resolved_home))
     if action == "select":
-        picked = select_extensions_interactive(
-            installed,
-            first_install=False,
-            home=resolved_home,
-            force_ask=bool(getattr(args, "ask", False)),
-        )
-        if picked is None:
-            print("Cancelled.")
-            return 0
-        to_install = [s.id for s in EXTENSIONS if s.id in picked and s.id not in installed]
-        to_remove = [s.id for s in EXTENSIONS if s.id not in picked and s.id in installed]
-        if to_install:
-            install_extensions(to_install, resolved_home, bin_dir=bin_dir, run_network=run_net, profile=args.profile, repo=repo)
-        if to_remove:
-            remove_extensions(to_remove, resolved_home, bin_dir=bin_dir, purge=args.purge, run_system=run_net)
-        print(f"Updated extensions ({len(picked)} installed).")
-        return 0
+        return _cmd_ext_select(args, resolved_home, bin_dir, run_net, repo, installed)
 
     try:
         targets = validate_extension_ids(list(args.ids or ()))
@@ -147,34 +205,9 @@ def cmd_extensions(args: argparse.Namespace, repo: Path = REPO, home: Path | Non
         return 2
 
     if action == "install":
-        to_install = [e for e in targets if e not in installed]
-        if not to_install:
-            print("All specified extensions are already installed.")
-            return 0
-        dec = confirm_extension_changes(
-            to_install, [], home=resolved_home, auto_yes=bool(args.yes), force_ask=bool(args.ask),
-        )
-        if dec == "no":
-            print("Cancelled.")
-            return 1
-        final = install_extensions(to_install, resolved_home, bin_dir=bin_dir, run_network=run_net, profile=args.profile, repo=repo)
-        print(f"Installed: {', '.join(to_install)} ({len(final)} total installed).")
-        return 0
-
+        return _cmd_ext_install(args, resolved_home, bin_dir, run_net, repo, installed, targets)
     if action == "remove":
-        to_remove = [e for e in targets if e in installed]
-        if not to_remove:
-            print("None of the specified extensions are currently installed.")
-            return 0
-        dec = confirm_extension_changes(
-            [], to_remove, home=resolved_home, auto_yes=bool(args.yes), force_ask=bool(args.ask),
-        )
-        if dec == "no":
-            print("Cancelled.")
-            return 1
-        final = remove_extensions(to_remove, resolved_home, bin_dir=bin_dir, purge=args.purge, run_system=run_net)
-        print(f"Removed: {', '.join(to_remove)} ({len(final)} remaining).")
-        return 0
+        return _cmd_ext_remove(args, resolved_home, bin_dir, run_net, installed, targets)
 
     print(f"Error: unknown extensions action {action!r}", file=sys.stderr)
     return 2

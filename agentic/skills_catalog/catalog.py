@@ -87,72 +87,86 @@ class SkillCatalog:
         except Exception:
             pass
 
-    def source_state(self, key: str) -> dict:
-        row = self.conn.execute("SELECT key, sha, synced_at, error FROM sources WHERE key = ?", (key,)).fetchone()
-        if not row:
-            return {"key": key, "sha": None, "syncedAt": None, "error": None}
-        return {"key": row["key"], "sha": row["sha"], "syncedAt": row["synced_at"], "error": row["error"]}
-
-    def set_source_error(self, key: str, error: str) -> None:
-        self.conn.execute(
-            "INSERT OR REPLACE INTO sources (key, sha, synced_at, error) VALUES (?, "
-            "(SELECT sha FROM sources WHERE key = ?), ?, ?)",
-            (key, key, time.time(), error),
-        )
-        self.conn.commit()
-
-    def replace_source_items(self, key: str, sha: str, items: list[dict]) -> None:
+    def _with_corrupt_retry(self, fn):
         for attempt in range(2):
             try:
-                with self.conn:
-                    self.conn.execute("DELETE FROM items_fts WHERE id IN (SELECT id FROM items WHERE source = ?)", (key,))
-                    self.conn.execute("DELETE FROM items WHERE source = ?", (key,))
-                    for it in items:
-                        self.conn.execute(
-                            "INSERT OR REPLACE INTO items "
-                            "(id, source, kind, name, description, plugin, license, homepage, location_json, extra_json) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (
-                                it["id"],
-                                key,
-                                it["kind"],
-                                it["name"],
-                                it.get("description") or "",
-                                it.get("plugin"),
-                                it.get("license"),
-                                it.get("homepage"),
-                                json.dumps(it.get("location")) if it.get("location") is not None else None,
-                                json.dumps(it.get("extra") or {}),
-                            ),
-                        )
-                        self.conn.execute("DELETE FROM items_fts WHERE id = ?", (it["id"],))
-                        self.conn.execute(
-                            "INSERT INTO items_fts (id, name, description, kind, source, plugin) VALUES (?, ?, ?, ?, ?, ?)",
-                            (
-                                it["id"],
-                                it["name"],
-                                it.get("description") or "",
-                                it["kind"],
-                                key,
-                                it.get("plugin") or "",
-                            ),
-                        )
-                    self.conn.execute(
-                        "INSERT OR REPLACE INTO sources (key, sha, synced_at, error) VALUES (?, ?, ?, NULL)",
-                        (key, sha, time.time()),
-                    )
-                return
+                return fn()
             except sqlite3.DatabaseError as exc:
                 if attempt == 0 and is_sqlite_corruption_error(exc):
                     self._reset_corrupt_db()
                     continue
                 raise
 
+    def source_state(self, key: str) -> dict:
+        def _op() -> dict:
+            row = self.conn.execute("SELECT key, sha, synced_at, error FROM sources WHERE key = ?", (key,)).fetchone()
+            if not row:
+                return {"key": key, "sha": None, "syncedAt": None, "error": None}
+            return {"key": row["key"], "sha": row["sha"], "syncedAt": row["synced_at"], "error": row["error"]}
+
+        return self._with_corrupt_retry(_op)
+
+    def set_source_error(self, key: str, error: str) -> None:
+        def _op() -> None:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO sources (key, sha, synced_at, error) VALUES (?, "
+                "(SELECT sha FROM sources WHERE key = ?), ?, ?)",
+                (key, key, time.time(), error),
+            )
+            self.conn.commit()
+
+        self._with_corrupt_retry(_op)
+
+    def replace_source_items(self, key: str, sha: str, items: list[dict]) -> None:
+        def _op() -> None:
+            with self.conn:
+                self.conn.execute("DELETE FROM items_fts WHERE id IN (SELECT id FROM items WHERE source = ?)", (key,))
+                self.conn.execute("DELETE FROM items WHERE source = ?", (key,))
+                for it in items:
+                    self.conn.execute(
+                        "INSERT OR REPLACE INTO items "
+                        "(id, source, kind, name, description, plugin, license, homepage, location_json, extra_json) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            it["id"],
+                            key,
+                            it["kind"],
+                            it["name"],
+                            it.get("description") or "",
+                            it.get("plugin"),
+                            it.get("license"),
+                            it.get("homepage"),
+                            json.dumps(it.get("location")) if it.get("location") is not None else None,
+                            json.dumps(it.get("extra") or {}),
+                        ),
+                    )
+                    self.conn.execute("DELETE FROM items_fts WHERE id = ?", (it["id"],))
+                    self.conn.execute(
+                        "INSERT INTO items_fts (id, name, description, kind, source, plugin) VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            it["id"],
+                            it["name"],
+                            it.get("description") or "",
+                            it["kind"],
+                            key,
+                            it.get("plugin") or "",
+                        ),
+                    )
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO sources (key, sha, synced_at, error) VALUES (?, ?, ?, NULL)",
+                    (key, sha, time.time()),
+                )
+
+        self._with_corrupt_retry(_op)
+
     def remove_source_data(self, key: str) -> None:
-        with self.conn:
-            self.conn.execute("DELETE FROM items_fts WHERE id IN (SELECT id FROM items WHERE source = ?)", (key,))
-            self.conn.execute("DELETE FROM items WHERE source = ?", (key,))
-            self.conn.execute("DELETE FROM sources WHERE key = ?", (key,))
+        def _op() -> None:
+            with self.conn:
+                self.conn.execute("DELETE FROM items_fts WHERE id IN (SELECT id FROM items WHERE source = ?)", (key,))
+                self.conn.execute("DELETE FROM items WHERE source = ?", (key,))
+                self.conn.execute("DELETE FROM sources WHERE key = ?", (key,))
+
+        self._with_corrupt_retry(_op)
 
     def _row_to_item(self, row: sqlite3.Row) -> dict:
         return {
@@ -169,13 +183,7 @@ class SkillCatalog:
         }
 
     def _query_rows(self, sql: str, params: tuple[object, ...]) -> list[sqlite3.Row]:
-        try:
-            return self.conn.execute(sql, params).fetchall()
-        except sqlite3.DatabaseError as exc:
-            if not is_sqlite_corruption_error(exc):
-                raise
-            self._reset_corrupt_db()
-            return self.conn.execute(sql, params).fetchall()
+        return self._with_corrupt_retry(lambda: self.conn.execute(sql, params).fetchall())
 
     def get(self, item_id: str) -> dict | None:
         rows = self._query_rows("SELECT * FROM items WHERE id = ?", (item_id,))

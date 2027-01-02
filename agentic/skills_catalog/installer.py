@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -164,6 +165,68 @@ def _risk_confirmation(risks: list[str], report: dict, license_val: object) -> d
     }
 
 
+def _prepare_skill_target(
+    item: dict,
+    client: str,
+    scope: str,
+    home: Path | None,
+    project_dir: Path | None,
+    repo_root: Path,
+    overwrite: bool,
+) -> tuple[dict | None, Path | None, Path | None, dict | None]:
+    loc = item.get("location")
+    if not isinstance(loc, dict) or not loc.get("owner") or not loc.get("repo"):
+        return None, None, None, {"installed": False, "reason": "item has no GitHub location", "homepage": item.get("homepage")}
+    if item.get("kind") == "plugin" and client == "claude":
+        return None, None, None, {
+            "installed": False,
+            "kind": "plugin",
+            "instructions": f"/plugin marketplace add {loc['owner']}/{loc['repo']}\n/plugin install {item['name']}",
+        }
+    target_root = resolve_skill_dir(client, scope=scope, home=home, project_dir=project_dir, repo_root=repo_root)
+    dest = target_root / safe_skill_name(item["name"])
+    if not is_safe_path_inside(target_root, dest):
+        raise ValueError(f"refusing unsafe install path for {item['name']!r}")
+    if (dest.exists() or dest.is_symlink()) and not overwrite:
+        return None, None, None, {"installed": False, "reason": f"{dest} already exists; pass --overwrite to replace it."}
+    return loc, target_root, dest, None
+
+
+def _stage_and_install_skill(
+    item: dict,
+    loc: dict,
+    sha: str,
+    prefix: str,
+    files: list[dict],
+    skill_md: str,
+    report: dict,
+    target_root: Path,
+    dest: Path,
+    accept_risks: bool,
+    fetch_bytes: Callable[[str, str, str, str], bytes | None],
+) -> tuple[int, dict | None]:
+    suffix = f"{os.getpid()}-{secrets.token_hex(4)}"
+    tmp = dest.parent / f".{dest.name}.tmp-{suffix}"
+    bak = dest.parent / f".{dest.name}.bak-{suffix}"
+    tmp.mkdir(parents=True, exist_ok=False)
+    safe_entries = _collect_safe_entries(files, prefix, tmp)
+    try:
+        downloaded = _download_entries(
+            safe_entries, loc, sha, f"{prefix}SKILL.md", skill_md.encode("utf-8"), item["name"], fetch_bytes
+        )
+        if not accept_risks:
+            extra_risks = _scan_script_risks(safe_entries, downloaded, prefix)
+            if extra_risks:
+                report["securityFlags"] = sorted(set(report["securityFlags"]) | set(extra_risks))
+                shutil.rmtree(tmp, ignore_errors=True)
+                return len(safe_entries), _risk_confirmation(extra_risks, report, item.get("license"))
+        _swap_staged_dir(target_root, dest, tmp, bak, item["name"])
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return len(safe_entries), None
+
+
 def install_skill_item(
     item: dict,
     *,
@@ -180,22 +243,11 @@ def install_skill_item(
     raw_bytes_fn: Callable[[str, str, str, str], bytes | None] | None = None,
 ) -> dict:
     """Safely copies a catalog skill's files without executing anything."""
-    loc = item.get("location")
-    if not isinstance(loc, dict) or not loc.get("owner") or not loc.get("repo"):
-        return {"installed": False, "reason": "item has no GitHub location", "homepage": item.get("homepage")}
-    if item.get("kind") == "plugin" and client == "claude":
-        return {
-            "installed": False,
-            "kind": "plugin",
-            "instructions": f"/plugin marketplace add {loc['owner']}/{loc['repo']}\n/plugin install {item['name']}",
-        }
-
-    target_root = resolve_skill_dir(client, scope=scope, home=home, project_dir=project_dir, repo_root=repo_root)
-    dest = target_root / safe_skill_name(item["name"])
-    if not is_safe_path_inside(target_root, dest):
-        raise ValueError(f"refusing unsafe install path for {item['name']!r}")
-    if (dest.exists() or dest.is_symlink()) and not overwrite:
-        return {"installed": False, "reason": f"{dest} already exists; pass --overwrite to replace it."}
+    loc, target_root, dest, early = _prepare_skill_target(
+        item, client, scope, home, project_dir, repo_root, overwrite
+    )
+    if early is not None or loc is None or target_root is None or dest is None:
+        return early or {"installed": False, "reason": "invalid skill target"}
 
     sha, tree = tree_fn(loc) if tree_fn else _default_tree_at(loc, cache_db)
     raw_path = str(loc.get("path") or "").strip("/")
@@ -216,32 +268,18 @@ def install_skill_item(
     if risky and not accept_risks:
         return _risk_confirmation(risky, report, item.get("license"))
 
-    suffix = f"{os.getpid()}-{id(item) & 0xFFFF:04x}"
-    tmp = dest.parent / f".{dest.name}.tmp-{suffix}"
-    bak = dest.parent / f".{dest.name}.bak-{suffix}"
-    tmp.mkdir(parents=True, exist_ok=True)
-    safe_entries = _collect_safe_entries(files, prefix, tmp)
-    try:
-        downloaded = _download_entries(
-            safe_entries, loc, sha, f"{prefix}SKILL.md", skill_md.encode("utf-8"), item["name"], fetch_bytes
-        )
-        if not accept_risks:
-            extra_risks = _scan_script_risks(safe_entries, downloaded, prefix)
-            if extra_risks:
-                report["securityFlags"] = sorted(set(report["securityFlags"]) | set(extra_risks))
-                shutil.rmtree(tmp, ignore_errors=True)
-                return _risk_confirmation(extra_risks, report, item.get("license"))
-        _swap_staged_dir(target_root, dest, tmp, bak, item["name"])
-    except Exception:
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise
+    file_count, blocked = _stage_and_install_skill(
+        item, loc, sha, prefix, files, skill_md, report, target_root, dest, accept_risks, fetch_bytes
+    )
+    if blocked is not None:
+        return blocked
 
     out = {
         "installed": True,
         "kind": "skill",
         "name": item["name"],
         "path": str(dest),
-        "files": len(safe_entries),
+        "files": file_count,
         "lint": report,
         "license": item.get("license"),
         "source": f"https://github.com/{loc['owner']}/{loc['repo']}/tree/{sha}/{loc.get('path') or ''}",

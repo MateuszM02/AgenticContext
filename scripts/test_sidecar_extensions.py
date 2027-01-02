@@ -166,8 +166,10 @@ def test_install_sidecar_mocked_guards() -> None:
         dest = sc.sidecar_install_dir(home, "stealth-browser")
         assert not (dest / ".installed-commit").exists()
 
-        # 4. Cache hit skips urlopen when .installed-commit matches
+        # 4. Cache hit skips urlopen when .installed-commit matches AND upstream/ exists
         (dest / ".installed-commit").write_text(commit + "\n", encoding="utf-8")
+        (dest / "upstream").mkdir(parents=True, exist_ok=True)
+        (dest / "upstream" / "keep.txt").write_text("good", encoding="utf-8")
         with (
             mock.patch.object(sc, "urlopen", side_effect=AssertionError("should not download on cache hit")),
             mock.patch.object(sc.shutil, "which", return_value="/usr/bin/fake"),
@@ -175,6 +177,31 @@ def test_install_sidecar_mocked_guards() -> None:
         ):
             out = sc.install_sidecar("stealth-browser", home, repo=repo, emit=lambda _: None)
         assert out == dest
+
+        # 5. Missing upstream/ triggers re-extraction even when .installed-commit matches
+        shutil.rmtree(dest / "upstream")
+        with (
+            mock.patch.object(sc, "urlopen", return_value=_Resp(tar_bytes)),
+            mock.patch.object(sc.shutil, "which", return_value="/usr/bin/fake"),
+            mock.patch.object(sc.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")),
+        ):
+            sc.install_sidecar("stealth-browser", home, repo=repo, emit=lambda _: None)
+        assert (dest / "upstream" / "postinstall.js").is_file()
+
+        # 6. Unsafe tarball with valid sha256 preserves existing upstream/ directory
+        sentinel = dest / "upstream" / "sentinel.txt"
+        sentinel.write_text("preserve-me", encoding="utf-8")
+        bad_tar = _make_tar_gz([("camo-1/../../evil.txt", b"x", "file")])
+        write_manifest(hashlib.sha256(bad_tar).hexdigest())
+        (dest / ".installed-commit").write_text("b" * 40 + "\n", encoding="utf-8")
+        with mock.patch.object(sc, "urlopen", return_value=_Resp(bad_tar)):
+            try:
+                sc.install_sidecar("stealth-browser", home, repo=repo, emit=lambda _: None)
+                raise AssertionError("expected ValueError for traversal tarball")
+            except ValueError:
+                pass
+        assert sentinel.read_text(encoding="utf-8") == "preserve-me"
+        assert not list(dest.glob(".upstream.tmp-*"))
 
 
 def test_node_guards_and_models() -> None:

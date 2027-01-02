@@ -16,9 +16,11 @@ from _test_guard_hooks import (  # noqa: E402
     test_agy_guard,
     test_commit_guard,
     test_dispatch_and_session_start_targets,
+    test_v150_hardening_and_hooks,
+)
+from _test_guard_hardening import (  # noqa: E402
     test_extended_hooks_coverage,
     test_privacy_and_local_guards,
-    test_v150_hardening_and_hooks,
 )
 from _test_extended_coverage import test_extended_coverage_wave3  # noqa: E402
 from _test_scope_guard import test_scope_lock  # noqa: E402
