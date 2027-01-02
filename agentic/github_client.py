@@ -173,6 +173,19 @@ def _open_cache_db(db_path: Path) -> sqlite3.Connection:
         return conn
 
 
+def _evict_and_quarantine(db_path: Path) -> sqlite3.Connection:
+    key = str(db_path.resolve())
+    with _db_lock:
+        old = _db_conns.pop(key, None)
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        quarantine_sqlite_db(db_path)
+    return _open_cache_db(db_path)
+
+
 def close_github_cache() -> None:
     """Closes all open github.db SQLite handles."""
     with _db_lock:
@@ -224,8 +237,14 @@ def gh_api(path_or_url: str, *, max_age_sec: int = 3600, cache_db: Path | None =
 
     db_file = cache_db or (default_cache_dir() / "github.db")
     conn = _open_cache_db(db_file)
-    with _db_lock:
-        row = conn.execute("SELECT etag, body, fetched_at FROM http WHERE url = ?", (url,)).fetchone()
+    try:
+        with _db_lock:
+            row = conn.execute("SELECT etag, body, fetched_at FROM http WHERE url = ?", (url,)).fetchone()
+    except sqlite3.DatabaseError as exc:
+        if not is_sqlite_corruption_error(exc):
+            raise
+        conn = _evict_and_quarantine(db_file)
+        row = None
     if row and max_age_sec > 0 and (time.time() - float(row[2])) < max_age_sec:
         return json.loads(row[1])
 
@@ -329,10 +348,15 @@ def gh_raw(owner: str, repo: str, ref: str, file_path: str, *, cache_db: Path | 
     db_file = cache_db or (default_cache_dir() / "github.db")
     conn = _open_cache_db(db_file)
     if immutable:
-        with _db_lock:
-            row = conn.execute("SELECT body FROM raw WHERE key = ?", (key,)).fetchone()
-        if row:
-            return str(row[0])
+        try:
+            with _db_lock:
+                row = conn.execute("SELECT body FROM raw WHERE key = ?", (key,)).fetchone()
+            if row:
+                return str(row[0])
+        except sqlite3.DatabaseError as exc:
+            if not is_sqlite_corruption_error(exc):
+                raise
+            conn = _evict_and_quarantine(db_file)
     data = _raw_request(owner, repo, ref, file_path, MAX_RAW_TEXT_BYTES)
     if data is None:
         return None
@@ -383,10 +407,15 @@ def gh_tree(owner: str, repo: str, sha: str, *, cache_db: Path | None = None) ->
     key = f"tarball-tree:{safe_o}/{safe_r}@{safe_sha}"
     db_file = cache_db or (default_cache_dir() / "github.db")
     conn = _open_cache_db(db_file)
-    with _db_lock:
-        row = conn.execute("SELECT body FROM raw WHERE key = ?", (key,)).fetchone()
-    if row:
-        return json.loads(row[0])
+    try:
+        with _db_lock:
+            row = conn.execute("SELECT body FROM raw WHERE key = ?", (key,)).fetchone()
+        if row:
+            return json.loads(row[0])
+    except sqlite3.DatabaseError as exc:
+        if not is_sqlite_corruption_error(exc):
+            raise
+        conn = _evict_and_quarantine(db_file)
     try:
         tree_resp = gh_api(
             f"/repos/{safe_o}/{safe_r}/git/trees/{quote(safe_sha, safe='')}?recursive=1",

@@ -146,7 +146,8 @@ def is_safe_path_inside(base_dir: Path, candidate: Path) -> bool:
 
 
 _CORRUPT_SQLITE_RE = re.compile(
-    r"SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed|not a database|file is not a database",
+    r"SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed|not a database|file is not a database|"
+    r"malformed inverted index|vtable constructor failed|database schema is malformed",
     re.IGNORECASE,
 )
 
@@ -165,6 +166,8 @@ def quarantine_sqlite_db(db_path: Path) -> Path | None:
         return None
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H-%M-%S-%fZ")
     base_dest = Path(f"{db_path}.corrupt.{stamp}")
+    main_exists = db_path.exists()
+    main_moved = False
     moved = False
     for s in suffixes:
         src = Path(f"{db_path}{s}")
@@ -173,8 +176,13 @@ def quarantine_sqlite_db(db_path: Path) -> Path | None:
         try:
             src.replace(Path(f"{base_dest}{s}"))
             moved = True
+            if s == "":
+                main_moved = True
         except OSError:
             pass
+    if main_exists and not main_moved:
+        print(f"[sqlite] warning: failed to quarantine locked/corrupt database {db_path}", file=sys.stderr)
+        return None
     if moved:
         print(f"[sqlite] quarantined corrupt database {db_path} -> {base_dest}", file=sys.stderr)
         return base_dest
@@ -274,9 +282,10 @@ def deep_merge(base: dict, extra: dict) -> dict:
 
 def upsert_managed_block(path: Path, body: str, start: str = BLOCK_START, end: str = BLOCK_END) -> Path:
     """Writes or updates a managed AgenticContext block in a line-based file while preserving user lines."""
-    block = f"{start}\n{body.strip()}\n{end}"
-    existing = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else ""
-    pattern = re.compile(rf"{re.escape(start)}\n.*?\n{re.escape(end)}", re.S)
+    trimmed = body.strip()
+    block = f"{start}\n{trimmed}\n{end}" if trimmed else f"{start}\n{end}"
+    existing = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") if path.exists() else ""
+    pattern = re.compile(rf"{re.escape(start)}\n(?:.*?\n)?{re.escape(end)}", re.S)
     if pattern.search(existing):
         updated = pattern.sub(lambda _: block, existing, count=1)
     else:
@@ -292,8 +301,8 @@ def strip_managed_block(path: Path, start: str = BLOCK_START, end: str = BLOCK_E
     """Removes the managed AgenticContext block from a file if present; returns True when updated."""
     if not path.is_file():
         return False
-    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    pattern = re.compile(rf"\n?{re.escape(start)}\n.*?\n{re.escape(end)}\n?", re.S)
+    text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    pattern = re.compile(rf"\n?{re.escape(start)}\n(?:.*?\n)?{re.escape(end)}\n?", re.S)
     updated = pattern.sub("\n", text)
     if updated == text:
         return False

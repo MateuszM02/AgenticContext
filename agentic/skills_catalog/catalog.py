@@ -36,41 +36,50 @@ class SkillCatalog:
 
     def _open_and_init(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=5.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS sources (
-                key TEXT PRIMARY KEY,
-                sha TEXT,
-                synced_at REAL,
-                error TEXT
-            );
-            CREATE TABLE IF NOT EXISTS items (
-                id TEXT PRIMARY KEY,
-                source TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                name TEXT NOT NULL,
-                description TEXT NOT NULL,
-                plugin TEXT,
-                license TEXT,
-                homepage TEXT,
-                location_json TEXT,
-                extra_json TEXT
-            );
-            CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
-                id UNINDEXED,
-                name,
-                description,
-                kind,
-                source,
-                plugin
-            );
-            """
-        )
-        conn.commit()
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sources (
+                    key TEXT PRIMARY KEY,
+                    sha TEXT,
+                    synced_at REAL,
+                    error TEXT
+                );
+                CREATE TABLE IF NOT EXISTS items (
+                    id TEXT PRIMARY KEY,
+                    source TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    plugin TEXT,
+                    license TEXT,
+                    homepage TEXT,
+                    location_json TEXT,
+                    extra_json TEXT
+                );
+                CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
+                    id UNINDEXED,
+                    name,
+                    description,
+                    kind,
+                    source,
+                    plugin
+                );
+                """
+            )
+            conn.commit()
+            return conn
+        except Exception:
+            conn.close()
+            raise
+
+    def _reset_corrupt_db(self) -> None:
+        self.close()
+        quarantine_sqlite_db(self.db_path)
+        self.conn = self._open_and_init()
 
     def close(self) -> None:
         try:
@@ -93,43 +102,51 @@ class SkillCatalog:
         self.conn.commit()
 
     def replace_source_items(self, key: str, sha: str, items: list[dict]) -> None:
-        with self.conn:
-            self.conn.execute("DELETE FROM items_fts WHERE id IN (SELECT id FROM items WHERE source = ?)", (key,))
-            self.conn.execute("DELETE FROM items WHERE source = ?", (key,))
-            for it in items:
-                self.conn.execute(
-                    "INSERT OR REPLACE INTO items "
-                    "(id, source, kind, name, description, plugin, license, homepage, location_json, extra_json) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        it["id"],
-                        key,
-                        it["kind"],
-                        it["name"],
-                        it.get("description") or "",
-                        it.get("plugin"),
-                        it.get("license"),
-                        it.get("homepage"),
-                        json.dumps(it.get("location")) if it.get("location") is not None else None,
-                        json.dumps(it.get("extra") or {}),
-                    ),
-                )
-                self.conn.execute("DELETE FROM items_fts WHERE id = ?", (it["id"],))
-                self.conn.execute(
-                    "INSERT INTO items_fts (id, name, description, kind, source, plugin) VALUES (?, ?, ?, ?, ?, ?)",
-                    (
-                        it["id"],
-                        it["name"],
-                        it.get("description") or "",
-                        it["kind"],
-                        key,
-                        it.get("plugin") or "",
-                    ),
-                )
-            self.conn.execute(
-                "INSERT OR REPLACE INTO sources (key, sha, synced_at, error) VALUES (?, ?, ?, NULL)",
-                (key, sha, time.time()),
-            )
+        for attempt in range(2):
+            try:
+                with self.conn:
+                    self.conn.execute("DELETE FROM items_fts WHERE id IN (SELECT id FROM items WHERE source = ?)", (key,))
+                    self.conn.execute("DELETE FROM items WHERE source = ?", (key,))
+                    for it in items:
+                        self.conn.execute(
+                            "INSERT OR REPLACE INTO items "
+                            "(id, source, kind, name, description, plugin, license, homepage, location_json, extra_json) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                it["id"],
+                                key,
+                                it["kind"],
+                                it["name"],
+                                it.get("description") or "",
+                                it.get("plugin"),
+                                it.get("license"),
+                                it.get("homepage"),
+                                json.dumps(it.get("location")) if it.get("location") is not None else None,
+                                json.dumps(it.get("extra") or {}),
+                            ),
+                        )
+                        self.conn.execute("DELETE FROM items_fts WHERE id = ?", (it["id"],))
+                        self.conn.execute(
+                            "INSERT INTO items_fts (id, name, description, kind, source, plugin) VALUES (?, ?, ?, ?, ?, ?)",
+                            (
+                                it["id"],
+                                it["name"],
+                                it.get("description") or "",
+                                it["kind"],
+                                key,
+                                it.get("plugin") or "",
+                            ),
+                        )
+                    self.conn.execute(
+                        "INSERT OR REPLACE INTO sources (key, sha, synced_at, error) VALUES (?, ?, ?, NULL)",
+                        (key, sha, time.time()),
+                    )
+                return
+            except sqlite3.DatabaseError as exc:
+                if attempt == 0 and is_sqlite_corruption_error(exc):
+                    self._reset_corrupt_db()
+                    continue
+                raise
 
     def remove_source_data(self, key: str) -> None:
         with self.conn:
@@ -151,12 +168,21 @@ class SkillCatalog:
             "extra": json.loads(row["extra_json"]) if row["extra_json"] else {},
         }
 
+    def _query_rows(self, sql: str, params: tuple[object, ...]) -> list[sqlite3.Row]:
+        try:
+            return self.conn.execute(sql, params).fetchall()
+        except sqlite3.DatabaseError as exc:
+            if not is_sqlite_corruption_error(exc):
+                raise
+            self._reset_corrupt_db()
+            return self.conn.execute(sql, params).fetchall()
+
     def get(self, item_id: str) -> dict | None:
-        row = self.conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
-        return self._row_to_item(row) if row else None
+        rows = self._query_rows("SELECT * FROM items WHERE id = ?", (item_id,))
+        return self._row_to_item(rows[0]) if rows else None
 
     def by_name(self, name: str) -> list[dict]:
-        rows = self.conn.execute("SELECT * FROM items WHERE lower(name) = lower(?)", (name,)).fetchall()
+        rows = self._query_rows("SELECT * FROM items WHERE lower(name) = lower(?)", (name,))
         return [self._row_to_item(r) for r in rows]
 
     def search(
@@ -188,9 +214,9 @@ class SkillCatalog:
                 "ORDER BY bm25(items_fts, 0.0, 10.0, 2.0, 1.0, 0.5, 1.0), i.name "
                 "LIMIT ?"
             )
-            rows = self.conn.execute(sql, (fq, *params, max(1, min(100, int(limit))))).fetchall()
+            rows = self._query_rows(sql, (fq, *params, max(1, min(100, int(limit)))))
         else:
             where_plain = ("WHERE " + " AND ".join(clauses)) if clauses else ""
             sql = f"SELECT i.* FROM items i {where_plain} ORDER BY i.name LIMIT ?"
-            rows = self.conn.execute(sql, (*params, max(1, min(100, int(limit))))).fetchall()
+            rows = self._query_rows(sql, (*params, max(1, min(100, int(limit)))))
         return [self._row_to_item(r) for r in rows]

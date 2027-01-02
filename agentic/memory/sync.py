@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import uuid
 from pathlib import Path
 
@@ -138,9 +139,9 @@ def merge_project_conflict(base: Path, conflict: Path) -> str:
             if not a.get(k) and v:
                 a[k] = v
         write_lf(base, json.dumps(a, indent=2) + "\n")
+        conflict.unlink(missing_ok=True)
     except Exception:
-        pass
-    conflict.unlink(missing_ok=True)
+        return "error"
     return "merged"
 
 
@@ -172,6 +173,9 @@ def _reconcile_conflict(store: Path, cpath: Path, counts: dict) -> None:
         return
     base = cpath.with_name(m.group(1))
     bname = base.name
+    if bname == ".appforge-memory.lock" or bname.startswith(".appforge-memory.lock."):
+        cpath.unlink(missing_ok=True)
+        return
     if bname == "INDEX.md":
         cpath.unlink(missing_ok=True)
         counts["reindexed"] = True
@@ -210,9 +214,12 @@ def _invalidate_stale_dbs(store: Path, counts: dict) -> float:
                     root_md = max(root_md, mt)
                     newest_md = max(newest_md, mt)
         for db in root.glob("hippo.db*"):
-            if db.is_file() and root_md > db.stat().st_mtime:
-                db.unlink(missing_ok=True)
-                counts["invalidated_dbs"] += 1
+            try:
+                if db.is_file() and root_md > db.stat().st_mtime:
+                    db.unlink(missing_ok=True)
+                    counts["invalidated_dbs"] += 1
+            except OSError as exc:
+                print(f"[memory] warning: could not unlink stale {db}: {exc}", file=sys.stderr)
     return newest_md
 
 

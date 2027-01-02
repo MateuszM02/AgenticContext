@@ -82,10 +82,19 @@ def user_bin() -> Path:
 def record_manifest(home: Path, updates: dict) -> Path:
     """Merges install tracking metadata into home/.local/state/agentic-context/install-manifest.json."""
     path = home / MANIFEST_REL
-    data = read_json(path)
+    data: dict = {}
+    if path.is_file():
+        try:
+            loaded = read_json(path)
+            if isinstance(loaded, dict):
+                data = loaded
+        except (SystemExit, OSError, ValueError):
+            print(f"warning: resetting corrupt install manifest at {path}", file=sys.stderr)
+            data = {}
     for k, v in updates.items():
         if isinstance(v, list):
-            cur = list(data.get(k, []))
+            existing = data.get(k)
+            cur = list(existing) if isinstance(existing, list) else []
             for item in v:
                 if item not in cur:
                     cur.append(item)

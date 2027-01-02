@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from agentic import REPO
@@ -400,6 +401,15 @@ def clean_repo_pycache() -> None:
             shutil.rmtree(cache, ignore_errors=True)
 
 
+def _clean_vscode_mcps(home: Path, managed_mcp: list[str]) -> None:
+    from agentic.tools_mgr import _TOOL_CATALOG, _toggle_vscode_mcp
+
+    eff_bin = home / ".local" / "bin"
+    for name in managed_mcp:
+        if name in _TOOL_CATALOG:
+            _toggle_vscode_mcp(name, False, home, eff_bin)
+
+
 def run_uninstall(home: Path, custom_home: bool, keep_node_modules: bool, keep_tools: bool, keep_manifest: bool) -> None:
     """Orchestrates full AgenticContext uninstallation while preserving user-owned configs."""
     manifest_path = home / MANIFEST_REL
@@ -417,20 +427,23 @@ def run_uninstall(home: Path, custom_home: bool, keep_node_modules: bool, keep_t
         ])
     )
 
+    def _safe_clean(label: str, fn, *fargs) -> None:
+        try:
+            fn(*fargs)
+        except (SystemExit, OSError, ValueError) as exc:
+            print(f"warning: skipped {label} due to error: {exc}", file=sys.stderr)
+
     if not custom_home:
-        clean_claude_plugins(manifest)
-    clean_claude_settings(home)
-    clean_agy_cli_settings(home)
-    clean_mcp_file(home / ".claude.json", managed_mcp)
-    clean_mcp_file(home / ".gemini" / "config" / "mcp_config.json", managed_mcp)
-    clean_mcp_file(home / ".copilot" / "mcp-config.json", managed_mcp)
-    clean_mcp_file(home / ".cursor" / "mcp.json", managed_mcp)
-    strip_codex_mcp_block(home / ".codex" / "config.toml", managed_mcp)
-    clean_agy_hooks(home)
-    clean_hooks_file(home / ".codex" / "hooks.json")
-    clean_hooks_file(home / ".copilot" / "hooks" / "copilot-hooks.json")
-    clean_hooks_file(home / ".copilot" / "hooks" / "copilot-ide-hooks.json")
-    clean_hooks_file(home / ".cursor" / "hooks.json")
+        _safe_clean("claude plugins", clean_claude_plugins, manifest)
+    _safe_clean(".claude/settings.json", clean_claude_settings, home)
+    _safe_clean(".gemini/antigravity-cli/settings.json", clean_agy_cli_settings, home)
+    for rel in (".claude.json", ".gemini/config/mcp_config.json", ".copilot/mcp-config.json", ".cursor/mcp.json"):
+        _safe_clean(rel, clean_mcp_file, home / rel, managed_mcp)
+    _safe_clean(".codex/config.toml", strip_codex_mcp_block, home / ".codex" / "config.toml", managed_mcp)
+    _safe_clean("vscode mcp.json", _clean_vscode_mcps, home, managed_mcp)
+    _safe_clean("agy hooks", clean_agy_hooks, home)
+    for rel in (".codex/hooks.json", ".copilot/hooks/copilot-hooks.json", ".copilot/hooks/copilot-ide-hooks.json", ".cursor/hooks.json"):
+        _safe_clean(rel, clean_hooks_file, home / rel)
     clean_rules_and_skills(home)
     from agentic.common import strip_managed_block
 

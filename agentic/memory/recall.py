@@ -317,25 +317,28 @@ def record_recall_hits(store: Path, entry_ids: list[str] | tuple[str, ...], stat
     if os.environ.get("AGENTIC_DISABLE_RECALL_TRACKING") == "1" or not entry_ids:
         return 0
     try:
+        from agentic.memory.lock import with_file_lock
+
         hf = _hits_file(state_file)
-        data = json.loads(hf.read_text(encoding="utf-8")) if hf.is_file() else {}
-        if not isinstance(data, dict):
-            data = {}
-        store_key = store.resolve().as_posix()
-        bucket = data.get(store_key)
-        if not isinstance(bucket, dict):
-            bucket = {}
-        ts = now_iso()
-        added = 0
-        for eid in entry_ids:
-            if not eid:
-                continue
-            bucket[str(eid)] = ts
-            added += 1
-        if added:
-            data[store_key] = bucket
-            _atomic_write_json(hf, data, prefix=".rh-")
-        return added
+        with with_file_lock(hf.with_suffix(".lock"), timeout_s=5.0):
+            data = json.loads(hf.read_text(encoding="utf-8")) if hf.is_file() else {}
+            if not isinstance(data, dict):
+                data = {}
+            store_key = store.resolve().as_posix()
+            bucket = data.get(store_key)
+            if not isinstance(bucket, dict):
+                bucket = {}
+            ts = now_iso()
+            added = 0
+            for eid in entry_ids:
+                if not eid:
+                    continue
+                bucket[str(eid)] = ts
+                added += 1
+            if added:
+                data[store_key] = bucket
+                _atomic_write_json(hf, data, prefix=".rh-")
+            return added
     except Exception:
         return 0
 
@@ -344,49 +347,69 @@ def flush_recall_hits(store: Path, state_file: Path | None = None) -> int:
     """Flushes debounced retrieval hits for `store`, updating retrieval_count, last_retrieved, strength, and INDEX.md."""
     if not store.is_dir():
         return 0
+    from agentic.memory.lock import with_file_lock, with_memory_lock
+
+    hf = _hits_file(state_file)
+    hits_lock = hf.with_suffix(".lock")
+    store_key = store.resolve().as_posix()
     try:
-        hf = _hits_file(state_file)
-        if not hf.is_file():
-            return 0
-        data = json.loads(hf.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return 0
-        store_key = store.resolve().as_posix()
-        pending = data.get(store_key)
-        if not isinstance(pending, dict) or not pending:
-            return 0
+        with with_file_lock(hits_lock, timeout_s=5.0):
+            if not hf.is_file():
+                return 0
+            data = json.loads(hf.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return 0
+            raw_pending = data.get(store_key)
+            if not isinstance(raw_pending, dict) or not raw_pending:
+                return 0
+            pending = dict(raw_pending)
     except Exception:
         return 0
 
-    items = load_entries(store)
-    by_id = {it["id"]: it for it in items}
-    by_hippo = {it["hippo_id"]: it for it in items}
     updated = 0
-    touched_roots: set[Path] = set()
+    with with_memory_lock(store):
+        items = load_entries(store)
+        by_id = {it["id"]: it for it in items}
+        by_hippo = {it["hippo_id"]: it for it in items}
+        touched_roots: set[Path] = set()
 
-    for eid, ts in list(pending.items()):
-        it = by_id.get(eid) or by_hippo.get(eid)
-        if not it:
-            continue
-        meta = dict(it["meta"])
-        meta["retrieval_count"] = int(meta.get("retrieval_count") or 0) + 1
-        meta["last_retrieved"] = str(ts or now_iso())
-        meta["strength"] = round(calculate_strength(meta), 2)
-        try:
-            write_lf(Path(it["path"]), dump_memory_md(meta, it["title"], it["body"]))
-            touched_roots.add(Path(it["root"]))
-            updated += 1
-        except OSError:
-            continue
+        for eid, ts in list(pending.items()):
+            it = by_id.get(eid) or by_hippo.get(eid)
+            if not it:
+                continue
+            meta = dict(it["meta"])
+            meta["retrieval_count"] = int(meta.get("retrieval_count") or 0) + 1
+            meta["last_retrieved"] = str(ts or now_iso())
+            meta["strength"] = round(calculate_strength(meta), 2)
+            try:
+                write_lf(Path(it["path"]), dump_memory_md(meta, it["title"], it["body"]))
+                touched_roots.add(Path(it["root"]))
+                updated += 1
+            except OSError:
+                continue
 
-    if updated:
-        for root in touched_roots:
-            invalidate_db(root)
-        write_index(store)
+        if updated:
+            for root in touched_roots:
+                invalidate_db(root)
+            write_index(store)
 
     try:
-        data.pop(store_key, None)
-        _atomic_write_json(hf, data)
+        with with_file_lock(hits_lock, timeout_s=5.0):
+            if not hf.is_file():
+                return updated
+            cur = json.loads(hf.read_text(encoding="utf-8"))
+            if not isinstance(cur, dict):
+                return updated
+            cur_bucket = cur.get(store_key)
+            if isinstance(cur_bucket, dict):
+                for eid, ts in pending.items():
+                    if cur_bucket.get(eid) == ts:
+                        cur_bucket.pop(eid, None)
+                if cur_bucket:
+                    cur[store_key] = cur_bucket
+                else:
+                    cur.pop(store_key, None)
+                _atomic_write_json(hf, cur, prefix=".rh-")
     except Exception:
         pass
     return updated

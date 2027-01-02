@@ -33,9 +33,23 @@ def load_user_settings(home: Path | None = None) -> dict:
 
 
 def save_user_settings(updates: dict, home: Path | None = None) -> Path:
-    """Merges and atomically writes user settings JSON."""
+    """Merges and atomically writes user settings JSON, backing up corrupt files before replacing."""
+    import datetime
+
     p = settings_path(home)
-    cur = load_user_settings(home)
+    cur: dict = {}
+    if p.is_file():
+        try:
+            if p.stat().st_size > 0:
+                cur = read_json(p)
+        except (SystemExit, OSError, ValueError):
+            stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            backup = p.with_name(f"{p.name}.corrupt.{stamp}")
+            try:
+                p.replace(backup)
+            except OSError:
+                pass
+            cur = {}
     cur.update(updates)
     write_json(p, cur)
     return p

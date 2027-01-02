@@ -163,8 +163,15 @@ def _apply_ext_mcps(spec: ExtensionSpec, home: Path) -> None:
         write_json(path, data)
     codex_toml = home / ".codex" / "config.toml"
     if (home / ".codex").is_dir() or codex_toml.is_file():
-        lines: list[str] = []
+        import re as _re
+
         raw = codex_toml.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") if codex_toml.is_file() else ""
+        existing_block = ""
+        m_blk = _re.search(r"# >>> AgenticContext Ext MCP >>>\n(.*?)\n# <<< AgenticContext Ext MCP <<<", raw, _re.S)
+        if m_blk:
+            existing_block = m_blk.group(1).strip()
+        lines: list[str] = [existing_block, ""] if existing_block else []
+        added_any = False
         for name, cfg in spec.mcp_servers.items():
             if f"[mcp_servers.{name}]" in raw or f'[mcp_servers."{name}"]' in raw:
                 continue
@@ -172,7 +179,8 @@ def _apply_ext_mcps(spec: ExtensionSpec, home: Path) -> None:
             if cfg.get("url"):
                 lines.append(f"url = {json.dumps(cfg['url'])}")
             lines.append("")
-        if lines:
+            added_any = True
+        if added_any:
             from agentic.common import upsert_managed_block
 
             upsert_managed_block(codex_toml, "\n".join(lines), start="# >>> AgenticContext Ext MCP >>>", end="# <<< AgenticContext Ext MCP <<<")
@@ -357,6 +365,10 @@ def remove_extensions(
         if spec.has_venv and eid == "web-browser":
             shutil.rmtree(home / ".local" / "share" / "agentic-context" / "web-research-venv", ignore_errors=True)
         if purge:
+            if "github.db" in spec.caches:
+                from agentic.github_client import close_github_cache
+
+                close_github_cache()
             for cache_name in spec.caches:
                 for suf in ("", "-wal", "-shm"):
                     p = home / ".cache" / "agentic-context" / f"{cache_name}{suf}"

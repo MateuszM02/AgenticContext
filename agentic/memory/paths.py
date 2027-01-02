@@ -205,7 +205,10 @@ def invalidate_db(root: Path) -> None:
     """Deletes stale hippo.db* SQLite caches after Markdown edits."""
     for p in root.glob("hippo.db*"):
         if p.is_file():
-            p.unlink()
+            try:
+                p.unlink()
+            except OSError as exc:
+                print(f"[memory] warning: could not unlink stale {p}: {exc}", file=sys.stderr)
 
 
 def iter_roots(store: Path):

@@ -88,13 +88,25 @@ def _index_is_fresh(store: Path, idx_file: Path) -> bool:
 def _parse_index_line(line: str, cur_scope: str) -> dict | None:
     if not line.startswith("- ["):
         return None
-    parts = [p.strip() for p in line[2:].split("|")]
-    if len(parts) < 4 or "]" not in parts[0]:
+    body = line[2:]
+    tail = [p.strip() for p in body.rsplit(" | ", 3)]
+    if len(tail) < 4:
         return None
-    kind, title = parts[0][1:].split("]", 1)
-    mem_id = parts[1]
+    # Handle optional "| pinned |" field without splitting titles that contain " | ".
+    if tail[-2] == "pinned":
+        tail = [p.strip() for p in body.rsplit(" | ", 4)]
+        if len(tail) < 5:
+            return None
+        head, mem_id, strength_s, _, file_part = tail
+        pinned = True
+    else:
+        head, mem_id, strength_s, file_part = tail
+        pinned = False
+    if "]" not in head or not head.startswith("["):
+        return None
+    kind, title = head[1:].split("]", 1)
     try:
-        strength = float(parts[2])
+        strength = float(strength_s)
     except ValueError:
         return None
     pk = None
@@ -109,9 +121,9 @@ def _parse_index_line(line: str, cur_scope: str) -> dict | None:
         "kind": kind.strip(),
         "title": title.strip(),
         "body": "",
-        "file": parts[-1] if parts[-1].endswith(".md") else "",
+        "file": file_part if file_part.endswith(".md") else "",
         "strength": strength,
-        "pinned": any(p == "pinned" for p in parts[3:]),
+        "pinned": pinned or file_part == "pinned",
     }
 
 
