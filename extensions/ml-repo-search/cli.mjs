@@ -46,6 +46,12 @@ async function run() {
       poolSize: cfg.poolSize,
       rerankPool: cfg.rerankPool,
       rerankWeight: cfg.rerankWeight,
+      rerankScale: cfg.rerankModel.scale,
+      minSimilarity: opts.minSimilarity ?? 0.25,
+      minRerankScore: opts.minRerankScore ?? 0.0,
+      finalists: opts.finalists ?? 15,
+      modelIdleMinutes: opts.modelIdleMinutes ?? 5,
+      cacheDir: process.env.APPFORGE_RADAR_DB_DIR,
     });
     console.log(JSON.stringify(res, null, 2));
     return;

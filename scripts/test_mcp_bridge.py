@@ -86,7 +86,7 @@ def test_stdio_subprocess_roundtrip() -> None:
         )
         assert r_framed.returncode == 0, r_framed.stderr
         assert b"Content-Length:" in r_framed.stdout and b'"id": 10' in r_framed.stdout and b'"id": 11' in r_framed.stdout
-        assert b"-32600" in r_framed.stdout and b"parse error" in r_framed.stderr
+        assert b"-32700" in r_framed.stdout and b"parse error" in r_framed.stderr
 
 
 def test_dynamic_extension_tool_gating() -> None:

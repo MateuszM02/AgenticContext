@@ -165,8 +165,9 @@ export class CamofoxManager {
   }
 
   async stop() {
+    const saved = this._loadState();
     if (!this.baseUrl) await this._tryAttach();
-    const targetPid = this.child?.pid ?? this.pid;
+    const targetPid = this.child?.pid ?? this.pid ?? saved?.pid ?? null;
     if (this.baseUrl) {
       try {
         await fetch(`${this.baseUrl}/stop`, {

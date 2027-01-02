@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_COOKIE_FILE_BYTES, parseNetscapeCookies, validateBrowserUrl } from './guards.mjs';
+import { MAX_COOKIE_FILE_BYTES, parseNetscapeCookies, validateBrowserUrlAsync } from './guards.mjs';
 import { CamofoxManager } from './manager.mjs';
 
 const [, , action, ...rest] = process.argv;
@@ -21,7 +21,7 @@ async function run() {
     return;
   }
   if (action === 'open') {
-    const url = validateBrowserUrl(rest[0] || '');
+    const url = await validateBrowserUrlAsync(rest[0] || '');
     const res = await mgr.request('POST', '/tabs', { userId: mgr.userId, url });
     console.log(JSON.stringify(res, null, 2));
     return;
@@ -43,7 +43,7 @@ async function run() {
     if (!tabId || !target) throw new Error('navigate requires <tabId> <url-or-macro>');
     const payload = target.startsWith('@') || ['back', 'forward', 'refresh'].includes(target)
       ? { userId: mgr.userId, macro: target }
-      : { userId: mgr.userId, url: validateBrowserUrl(target) };
+      : { userId: mgr.userId, url: await validateBrowserUrlAsync(target) };
     const res = await mgr.request('POST', `/tabs/${encodeURIComponent(tabId)}/navigate`, payload);
     console.log(JSON.stringify(res, null, 2));
     return;

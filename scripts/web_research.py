@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import ipaddress
 import json
 import socket
+import ssl
 import sys
 import time
 import warnings
@@ -14,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 warnings.filterwarnings("ignore", message=".*SOCKS support.*")
 
@@ -136,6 +138,7 @@ def _extract_html(html: str, url: str, fmt: str, max_chars: int, trafilatura) ->
 
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 _BLOCKED_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata.goog"})
+_SIX_TO_FOUR_NET = ipaddress.ip_network("2002::/16")
 
 
 def _is_disallowed_ip(addr: str) -> bool:
@@ -146,36 +149,77 @@ def _is_disallowed_ip(addr: str) -> bool:
         ip = ipaddress.ip_address(raw)
     except ValueError:
         return True
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip in _SIX_TO_FOUR_NET:
+            return True
     if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NET:
         return True
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
 
 
-def _check_public_host(url: str) -> str | None:
+def _resolve_public_ip(url: str) -> tuple[str | None, str | None]:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
-        return "missing hostname"
+        return None, "missing hostname"
     if host in _BLOCKED_METADATA_HOSTS:
-        return f"refusing cloud metadata host {host!r} (pass --allow-private to override)"
+        return None, f"refusing cloud metadata host {host!r} (pass --allow-private to override)"
     try:
         ip_literal = host.strip("[]")
         ipaddress.ip_address(ip_literal.split("%", 1)[0])
         if _is_disallowed_ip(ip_literal):
-            return f"refusing private/loopback/link-local address {ip_literal} for {host!r} (pass --allow-private to override)"
+            return None, f"refusing private/loopback/link-local address {ip_literal} for {host!r} (pass --allow-private to override)"
+        return ip_literal.split("%", 1)[0], None
     except ValueError:
         pass
     try:
         infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
     except socket.gaierror as e:
-        return f"could not resolve host {host!r}: {e}"
+        return None, f"could not resolve host {host!r}: {e}"
+    if not infos:
+        return None, f"could not resolve host {host!r}"
     for info in infos:
         ip_str = info[4][0]
         if _is_disallowed_ip(ip_str):
-            return f"refusing private/loopback/link-local address {ip_str} for {host!r} (pass --allow-private to override)"
-    return None
+            return None, f"refusing private/loopback/link-local address {ip_str} for {host!r} (pass --allow-private to override)"
+    return infos[0][4][0], None
+
+
+def _default_check_public_host(url: str) -> str | None:
+    _, err = _resolve_public_ip(url)
+    return err
+
+
+_check_public_host = _default_check_public_host
+
+
+def _pinned_opener(pinned_ip: str, orig_host: str):
+    class _PinnedHTTPConn(http.client.HTTPConnection):
+        def connect(self) -> None:
+            self.sock = socket.create_connection((pinned_ip, self.port), self.timeout, self.source_address)
+            if self._tunnel_host:
+                self._tunnel()
+
+    class _PinnedHTTPSConn(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            raw_sock = socket.create_connection((pinned_ip, self.port), self.timeout, self.source_address)
+            if self._tunnel_host:
+                self.sock = raw_sock
+                self._tunnel()
+            ctx = self._context if self._context is not None else ssl.create_default_context()
+            self.sock = ctx.wrap_socket(raw_sock, server_hostname=orig_host)
+
+    class _PinnedHTTPHandler(HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_PinnedHTTPConn, req)
+
+    class _PinnedHTTPSHandler(HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(_PinnedHTTPSConn, req)
+
+    return build_opener(_NoRedirectHandler(), _PinnedHTTPHandler(), _PinnedHTTPSHandler())
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):
@@ -184,17 +228,24 @@ class _NoRedirectHandler(HTTPRedirectHandler):
 
 
 def _fetch_html_safe(url: str, timeout: int, allow_private: bool = False, max_redirects: int = 5) -> tuple[str | None, str | None]:
-    """Fetches HTML while validating scheme and resolved IPs on every redirect hop."""
-    opener = build_opener(_NoRedirectHandler())
+    """Fetches HTML while validating scheme and pinning resolved IPs on every redirect hop."""
     current = url
     for _ in range(max_redirects + 1):
         parsed = urlparse(current)
         if parsed.scheme not in ("http", "https"):
             return None, f"unsupported URL scheme: {parsed.scheme!r}"
-        if not allow_private:
+        if allow_private:
+            opener = build_opener(_NoRedirectHandler())
+        elif _check_public_host is not _default_check_public_host:
             err = _check_public_host(current)
             if err:
                 return None, err
+            opener = build_opener(_NoRedirectHandler())
+        else:
+            pinned_ip, err = _resolve_public_ip(current)
+            if err or not pinned_ip:
+                return None, err or "could not resolve host"
+            opener = _pinned_opener(pinned_ip, (parsed.hostname or "").strip("[]"))
         req = Request(current, headers={"User-Agent": DEFAULT_UA})
         try:
             with opener.open(req, timeout=timeout) as resp:
@@ -202,7 +253,10 @@ def _fetch_html_safe(url: str, timeout: int, allow_private: bool = False, max_re
                 if len(raw) > MAX_HTML_BYTES:
                     return None, f"response exceeds {MAX_HTML_BYTES} byte limit"
                 charset = resp.headers.get_content_charset() or "utf-8"
-                return raw.decode(charset, errors="replace"), None
+                try:
+                    return raw.decode(charset, errors="replace"), None
+                except LookupError:
+                    return raw.decode("utf-8", errors="replace"), None
         except HTTPError as exc:
             if exc.code in (301, 302, 303, 307, 308):
                 loc = (exc.headers.get("Location") if exc.headers else None) or ""

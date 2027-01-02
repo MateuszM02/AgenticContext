@@ -318,9 +318,15 @@ def main() -> None:
     try:
         raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
         ev = json.loads(raw) if raw else {}
-    except Exception:
+    except Exception as exc:
+        if args.event == "pre":
+            print(f"hook_adapter: invalid JSON on PreToolUse stdin: {exc}", file=sys.stderr)
+            sys.exit(2)
         ev = {}
     if not isinstance(ev, dict):
+        if args.event == "pre":
+            print("hook_adapter: PreToolUse stdin must be a JSON object", file=sys.stderr)
+            sys.exit(2)
         ev = {}
 
     canonical = translate_input(ev, args.target, args.event)

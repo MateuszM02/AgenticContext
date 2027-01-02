@@ -19,10 +19,19 @@ shell = shutil.which("bash") or shutil.which("sh") or "sh"
 r = subprocess.run([shell, "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 text = r.stdout.decode("utf-8", errors="replace")
 lines = text.splitlines()
-log_dir = os.path.join(tempfile.gettempdir(), "claude-logs")
-os.makedirs(log_dir, exist_ok=True)
+uid_tag = f"-{os.getuid()}" if hasattr(os, "getuid") else ""
+log_dir = os.path.join(tempfile.gettempdir(), f"claude-logs{uid_tag}")
+if os.path.islink(log_dir):
+    raise SystemExit("quiet.py: refusing symlink log directory")
+os.makedirs(log_dir, mode=0o700, exist_ok=True)
+if hasattr(os, "chmod") and os.name == "posix":
+    try:
+        os.chmod(log_dir, 0o700)
+    except OSError:
+        pass
 log = os.path.join(log_dir, time.strftime("%Y%m%d-%H%M%S-") + f"{os.getpid()}-" + re.sub(r"\W+", "_", cmd)[:40] + ".log")
-with open(log, "w", encoding="utf-8") as f:
+fd = os.open(log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write(text)
 
 # Lazily prune logs older than 7 days or beyond newest 100 files.

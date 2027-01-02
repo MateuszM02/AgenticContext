@@ -266,8 +266,9 @@ def _cmd_usage_guard(args: argparse.Namespace, home: Path | None = None) -> int:
 
 
 def cmd_usage(args: argparse.Namespace, home: Path | None = None) -> int:
+    resolved_home = home or (Path(args.home).expanduser().resolve() if getattr(args, "home", None) else None)
     if getattr(args, "action", None) == "guard":
-        return _cmd_usage_guard(args, home=home)
+        return _cmd_usage_guard(args, home=resolved_home)
     from agentic.usage import evaluate_usage_alert, get_provider_usage, refresh_agy_usage
 
     providers = ("agy", "claude", "codex", "cursor") if args.provider == "all" else (args.provider,)
@@ -276,10 +277,10 @@ def cmd_usage(args: argparse.Namespace, home: Path | None = None) -> int:
 
     rows: dict[str, dict] = {}
     for prov in providers:
-        snap = get_provider_usage(prov, home=home, allow_bg_refresh=False)
+        snap = get_provider_usage(prov, home=resolved_home, allow_bg_refresh=False)
         if prov == "agy":
-            gem = evaluate_usage_alert("agy", active_pool="gemini", home=home, allow_bg_refresh=False, snap=snap)
-            tp = evaluate_usage_alert("agy", active_pool="3p", home=home, allow_bg_refresh=False, snap=snap)
+            gem = evaluate_usage_alert("agy", active_pool="gemini", home=resolved_home, allow_bg_refresh=False, snap=snap)
+            tp = evaluate_usage_alert("agy", active_pool="3p", home=resolved_home, allow_bg_refresh=False, snap=snap)
             rows[prov] = {
                 "available": bool(gem or tp),
                 "pools": {
@@ -288,7 +289,7 @@ def cmd_usage(args: argparse.Namespace, home: Path | None = None) -> int:
                 },
             }
         else:
-            alert = evaluate_usage_alert(prov, home=home, allow_bg_refresh=False, snap=snap)
+            alert = evaluate_usage_alert(prov, home=resolved_home, allow_bg_refresh=False, snap=snap)
             rows[prov] = {"available": bool(alert), "alert": alert}
 
     if args.json:

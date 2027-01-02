@@ -73,17 +73,22 @@ export const gateScore = (sim: number, c: RankCandidate, small = false) => 0.65 
 
 export async function rankCandidates<C extends RankCandidate>(need: string, candidates: C[], s: RankSettings, deps: RankDeps) {
   const small = s.includeSmallProjects === true;
+  const minSimilarity = s.minSimilarity ?? 0.25;
+  const minRerankScore = s.minRerankScore ?? 0.0;
+  const rerankPool = s.rerankPool ?? 150;
+  const rerankWeight = s.rerankWeight ?? 1;
+  const finalists = s.finalists ?? 15;
   const [queryVec, ...vecs] = await deps.embed([need, ...candidates.map(repoText)]);
-  const passed = candidates.map((c, i) => ({ c, sim: vecs[i]!.reduce((d, x, k) => d + x * queryVec![k]!, 0) })).filter((x) => x.sim >= s.minSimilarity);
+  const passed = candidates.map((c, i) => ({ c, sim: vecs[i]!.reduce((d, x, k) => d + x * queryVec![k]!, 0) })).filter((x) => x.sim >= minSimilarity);
   // In a pool of thousands, pure similarity fills the shortlist with small repos named after the need's words
   // ("habit-tracker" x 60) and pushes out the established projects. So two thirds of the K slots go by similarity
   // blended with the popularity priors, and one third to the most-starred repos above the floor.
   const blend = (x: (typeof passed)[number]) => gateScore(x.sim, x.c, small);
   passed.sort((a, b) => blend(b) - blend(a));
-  const nBlend = s.rerankPool - Math.floor(s.rerankPool / 3);
+  const nBlend = rerankPool - Math.floor(rerankPool / 3);
   const rest = passed.slice(nBlend);
   if (!small) rest.sort((a, b) => b.c.stars - a.c.stars);
-  const shortlist = [...passed.slice(0, nBlend), ...rest.slice(0, s.rerankPool - nBlend)];
+  const shortlist = [...passed.slice(0, nBlend), ...rest.slice(0, rerankPool - nBlend)];
 
   const heads = (await deps.readmeHeads?.(shortlist.map((x) => x.c.fullName)).catch(() => null)) ?? new Map<string, string>();
   const docs = shortlist.map((x) => {
@@ -96,21 +101,21 @@ export async function rankCandidates<C extends RankCandidate>(need: string, cand
   const allowedLicenses = s.license?.length ? new Set(s.license.map((l) => l.trim().toLowerCase())) : null;
   const rankedAll = shortlist
     .map((x, i) => ({ candidate: x.c, similarity: x.sim, rerankScore: ce[i] ?? 0 }))
-    .filter((r) => r.rerankScore >= s.minRerankScore)
+    .filter((r) => r.rerankScore >= minRerankScore)
     // Weights fitted on cached Qwen3-Reranker scores of tests/search-gold.json: the reranker alone scored nDCG 0.20,
     // as it rates small keyword-perfect repos near 1, so prominence carries most of the score (0.15 / 0.5 scored 0.60
     // with the 4B and 0.56 with the 0.6B, against 0.53 and 0.46 with ms-marco's 0.35 / 0.5).
-    .map((r) => ({ ...r, score: s.rerankWeight * scaled(r.rerankScore) + 0.5 * prominence(r.candidate.stars, small) + 0.1 * credibility(r.candidate.stars, r.candidate.forks, small) + 0.05 * recency(r.candidate.pushedAt, s.pushedWithinDays) }))
+    .map((r) => ({ ...r, score: rerankWeight * scaled(r.rerankScore) + 0.5 * prominence(r.candidate.stars, small) + 0.1 * credibility(r.candidate.stars, r.candidate.forks, small) + 0.05 * recency(r.candidate.pushedAt, s.pushedWithinDays) }))
     .sort((a, b) => b.score - a.score);
   const licenseFiltered = allowedLicenses
     ? rankedAll.filter((r) => allowedLicenses.has((r.candidate.license ?? '').toLowerCase()))
     : rankedAll;
-  const ranked = licenseFiltered.slice(0, s.finalists);
+  const ranked = licenseFiltered.slice(0, finalists);
   const stats: RankStats = {
     pool: candidates.length,
     belowSimilarity: candidates.length - passed.length,
     reranked: shortlist.length,
-    belowRerankScore: shortlist.filter((_, i) => (ce[i] ?? 0) < s.minRerankScore).length,
+    belowRerankScore: shortlist.filter((_, i) => (ce[i] ?? 0) < minRerankScore).length,
     finalists: ranked.length,
     shortlist: shortlist.map((x) => x.c.fullName),
   };

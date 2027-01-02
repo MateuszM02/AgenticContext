@@ -1,6 +1,7 @@
 """Sync GitHub skill repos, Claude plugin marketplaces, and opt-in community catalog into SkillCatalog."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -126,13 +127,20 @@ def _skills_under(
         }
 
     with ThreadPoolExecutor(max_workers=min(8, len(files))) as pool:
-        return [it for it in pool.map(_fetch, files) if it is not None]
+        raw_items = [it for it in pool.map(_fetch, files) if it is not None]
+    seen_ids: set[str] = set()
+    for it in raw_items:
+        if it["id"] in seen_ids:
+            digest = hashlib.sha256(str(it["location"].get("path") or it["homepage"] or "").encode("utf-8")).hexdigest()[:8]
+            it["id"] = f"{it['id']}-{digest}"
+        seen_ids.add(it["id"])
+    return raw_items
 
 
 def _resolve_plugin_entry(entry: dict, default_owner: str, default_repo: str, default_sha: str) -> tuple[dict | None, str | None]:
     source = entry.get("source")
     if isinstance(source, str):
-        rel = source.lstrip("./").rstrip("/")
+        rel = re.sub(r"^(?:\./)+", "", source).rstrip("/")
         return {"owner": default_owner, "repo": default_repo, "ref": default_sha, "path": rel}, None
     if isinstance(source, dict):
         stype = source.get("source")
@@ -221,6 +229,7 @@ def sync_community_catalog(catalog: SkillCatalog, *, url: str = COMMUNITY_CATALO
         if isinstance(rows, dict):
             rows = rows.get("skills") or rows.get("items") or []
         items: list[dict] = []
+        seen_ids: set[str] = set()
         for row in rows:
             if not isinstance(row, dict) or not row.get("name"):
                 continue
@@ -233,15 +242,21 @@ def sync_community_catalog(catalog: SkillCatalog, *, url: str = COMMUNITY_CATALO
                 except ValueError:
                     loc = None
             name = str(row["name"])
+            homepage = row.get("url") or repo_url or None
+            item_id = f"community:skill/{name}"
+            if item_id in seen_ids:
+                digest = hashlib.sha256(f"{homepage or ''}|{json.dumps(loc, sort_keys=True)}".encode("utf-8")).hexdigest()[:8]
+                item_id = f"{item_id}-{digest}"
+            seen_ids.add(item_id)
             items.append({
-                "id": f"community:skill/{name}",
+                "id": item_id,
                 "source": "community",
                 "kind": "skill",
                 "name": name,
                 "description": str(row.get("description") or "")[:400],
                 "plugin": None,
                 "license": row.get("license"),
-                "homepage": row.get("url") or repo_url or None,
+                "homepage": homepage,
                 "location": loc,
                 "extra": {},
             })

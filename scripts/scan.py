@@ -81,17 +81,18 @@ def main():
         print(f"no Opengrep rule directories in {RULES}; run install.py", file=sys.stderr)
         sys.exit(2)
 
+    target_path = str(Path(args.path).resolve())
     print("== Trivy: dependencies, secrets, misconfigurations", flush=True)
     trivy_base = [
         trivy_bin, "fs", "--quiet", "--scanners", "vuln,secret,misconfig",
         "--skip-dirs", "**/node_modules", "--skip-dirs", "**/__pycache__", "--exit-code", "1",
     ]
-    t_proc = subprocess.run([*trivy_base, args.path], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    t_proc = subprocess.run([*trivy_base, "--", target_path], capture_output=True, text=True, encoding="utf-8", errors="replace")
     t_err = (t_proc.stderr or "")
     t_out = (t_proc.stdout or "")
     if t_proc.returncode != 0 and any(k in t_err.lower() for k in ("db error", "failed to download", "vulnerability db", "403 forbidden")):
         print("note: Trivy DB update unavailable (offline/blocked); retrying with --skip-db-update --offline-scan", flush=True)
-        t_proc = subprocess.run([*trivy_base, "--skip-db-update", "--offline-scan", args.path],
+        t_proc = subprocess.run([*trivy_base, "--skip-db-update", "--offline-scan", "--", target_path],
                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
         t_out, t_err = (t_proc.stdout or ""), (t_proc.stderr or "")
     if t_out:
@@ -102,7 +103,7 @@ def main():
     print("\n== Opengrep: code patterns", flush=True)
     severity = ["--severity=ERROR", "--severity=WARNING"] if args.all else ["--severity=ERROR"]
     opengrep = subprocess.run([opengrep_bin, "scan", "--quiet", "--text", "--error", "--exclude=node_modules", "--exclude=__pycache__", *severity,
-                               *configs, args.path]).returncode
+                               *configs, "--", target_path]).returncode
     if opengrep == 0:
         print("No Opengrep findings.")
     sys.exit(2 if max(trivy, opengrep) > 1 else max(trivy, opengrep))

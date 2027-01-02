@@ -33,6 +33,7 @@ from agentic.memory import (
     write_index,
 )
 
+JSONRPC_PARSE_ERROR = -32700
 JSONRPC_INVALID_REQUEST = -32600
 JSONRPC_METHOD_NOT_FOUND = -32601
 JSONRPC_INVALID_PARAMS = -32602
@@ -79,7 +80,8 @@ def _core_tools() -> list[tuple[dict[str, Any], ToolHandler]]:
     def h_recall(args: dict[str, Any], home: Path) -> Any:
         store = _resolve_mem_store(home)
         items = load_entries(store, str(args.get("scope") or "all"), args.get("project"))
-        top = bm25_rank(items, str(args.get("query") or ""), limit=int(args.get("limit") or 10))
+        limit = max(0, int(args["limit"]) if args.get("limit") is not None else 10)
+        top = bm25_rank(items, str(args.get("query") or ""), limit=limit)
         if top:
             try:
                 from agentic.memory.recall import record_recall_hits
@@ -142,7 +144,8 @@ def _core_tools() -> list[tuple[dict[str, Any], ToolHandler]]:
         store = _resolve_mem_store(home)
         items = load_entries(store, str(args.get("scope") or "all"), args.get("project"))
         items.sort(key=lambda x: (-x["strength"], x["title"]))
-        return [public_item(i) for i in items[: int(args.get("limit") or 50)]]
+        limit = max(0, int(args["limit"]) if args.get("limit") is not None else 50)
+        return [public_item(i) for i in items[:limit]]
 
     def h_stats(args: dict[str, Any], home: Path) -> Any:
         del args
@@ -406,6 +409,12 @@ def handle_request(msg: dict[str, Any], *, home: Path, allow_all: bool = False) 
     return _err(msg_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method!r}")
 
 
+class _FramedParseError(ValueError):
+    def __init__(self, exc: Exception, framed: bool) -> None:
+        super().__init__(str(exc))
+        self.framed = framed
+
+
 def _read_message(stream: Any) -> tuple[dict[str, Any] | None, bool]:
     """Reads either Content-Length framed or newline-delimited JSON-RPC message. Returns (msg, framed)."""
     while True:
@@ -416,16 +425,22 @@ def _read_message(stream: Any) -> tuple[dict[str, Any] | None, bool]:
         if not line:
             continue
         if line.lower().startswith("content-length:"):
-            length = int(line.split(":", 1)[1].strip())
-            if length < 0 or length > 32 * 1024 * 1024:
-                raise ValueError(f"invalid Content-Length: {length}")
-            while True:
-                hdr = stream.readline()
-                if not hdr or hdr in (b"\r\n", b"\n"):
-                    break
-            body = stream.read(length)
-            return json.loads(body.decode("utf-8")), True
-        return json.loads(line), False
+            try:
+                length = int(line.split(":", 1)[1].strip())
+                if length < 0 or length > 32 * 1024 * 1024:
+                    raise ValueError(f"invalid Content-Length: {length}")
+                while True:
+                    hdr = stream.readline()
+                    if not hdr or hdr in (b"\r\n", b"\n"):
+                        break
+                body = stream.read(length)
+                return json.loads(body.decode("utf-8")), True
+            except (ValueError, json.JSONDecodeError) as exc:
+                raise _FramedParseError(exc, framed=True) from exc
+        try:
+            return json.loads(line), False
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise _FramedParseError(exc, framed=False) from exc
 
 
 def _write_message(stream: Any, payload: dict[str, Any], *, framed: bool) -> None:
@@ -445,8 +460,9 @@ def serve_stdio(*, home: Path, allow_all: bool = False) -> int:
         try:
             msg, framed = _read_message(stdin)
         except (ValueError, json.JSONDecodeError) as exc:
+            framed_err = bool(getattr(exc, "framed", False))
             sys.stderr.write(f"agentic-mcp parse error: {exc}\n")
-            _write_message(stdout, _err(None, JSONRPC_INVALID_REQUEST, f"Parse error: {exc}"), framed=False)
+            _write_message(stdout, _err(None, JSONRPC_PARSE_ERROR, f"Parse error: {exc}"), framed=framed_err)
             continue
         if msg is None:
             return 0
