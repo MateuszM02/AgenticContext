@@ -23,6 +23,8 @@ _agentic_context_comp() {
     'scan:run offline Trivy + Opengrep security scan'
     'lint-os:scan Python code and .gitattributes for cross-OS hazards'
     'impact:show importers, test/frozen-test refs, monkeypatches, CI buckets'
+    'coverage:rank uncovered files/functions from coverage.py output'
+    'log:slice large text logs or JSONL transcripts without ad-hoc scripts'
     'sync-prefs:check or sync chat/preferences.md'
     'build-plugin:build and validate Antigravity plugin bundle'
     'install:run install.py'
@@ -375,6 +377,36 @@ _agentic_context_comp() {
       if [[ "$cur" == -* ]]; then
         flags=('--json:emit JSON report' '-h:show help' '--help:show help')
         _describe -t flags "$cmd flag" flags
+      else
+        _files
+      fi
+      ;;
+    coverage)
+      if [[ "$prev" == "--json-in" || "$prev" == "--report" || "$prev" == "--json-out" || "$prev" == "--venv" ]]; then
+        _files; return
+      fi
+      flags=('--json-in:existing coverage.json path' '--run:run tests under coverage.py' '--cmd:test command for --run' '--venv:Python executable with coverage' '--report:write text report path' '--json-out:write coverage.json path' '--min-miss:min missed lines' '--top:max rows/blocks' '--by-fn:group missed blocks by AST function' '--json:emit JSON report' '-h:show help' '--help:show help')
+      _describe -t flags 'coverage flag' flags
+      ;;
+    log)
+      local -a log_cmds=('search:search text log or JSONL transcript' 'section:extract section between markers' 'line:extract 1-based line or JSON field')
+      if (( CURRENT == 3 )); then
+        if [[ "$cur" == -* ]]; then
+          flags=('-h:show help' '--help:show help')
+          _describe -t flags 'log flag' flags
+        else
+          _describe -t subcommands 'log command' log_cmds
+        fi
+        return
+      fi
+      if [[ "$cur" == -* ]]; then
+        case "${words[3]:-}" in
+          search) flags=('-i:ignore case' '--ignore-case:ignore case' '-C:context lines' '--context:context lines' '--limit:max matches' '--max-chars:clip length' '--json:emit JSON report' '-h:show help' '--help:show help') ;;
+          section) flags=('--start:start marker substring' '--end:end marker substring' '--max-lines:max lines' '-h:show help' '--help:show help') ;;
+          line) flags=('--field:JSON field name' '--max-chars:clip length' '-h:show help' '--help:show help') ;;
+          *) flags=('-h:show help' '--help:show help') ;;
+        esac
+        _describe -t flags 'log flag' flags
       else
         _files
       fi

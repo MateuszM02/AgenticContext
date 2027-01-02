@@ -19,7 +19,7 @@ Register-ArgumentCompleter -Native -CommandName @(
     $prev = if ($argIdx -ge 1 -and ($argIdx - 1) -lt $tokens.Count) { $tokens[$argIdx - 1] } else { '' }
 
     # Path-valued flags return filesystem completions
-    if ($prev -in @('--home', '--out', '--store', '--repo', '--html-file', '--global-md')) {
+    if ($prev -in @('--home', '--out', '--store', '--repo', '--html-file', '--global-md', '--json-in', '--report', '--json-out', '--venv')) {
         $dirOnly = $prev -in @('--home', '--store', '--repo') -or ($prev -eq '--out' -and $tokens.Count -ge 2 -and $tokens[1] -eq 'build-plugin')
         $items = if ($dirOnly) {
             Get-ChildItem -Directory -Path "$wordToComplete*" -ErrorAction SilentlyContinue
@@ -48,7 +48,7 @@ Register-ArgumentCompleter -Native -CommandName @(
         'forget'      = @('--store')
         'reindex'     = @('--store')
     }
-    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'repo', 'skills', 'browser', 'mcp', 'tools', 'extensions', 'ext', 'env', 'memory', 'scan', 'lint-os', 'impact', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
+    $topCmds = @('help', 'version', 'update', 'status', 'doctor', 'budget', 'usage', 'harden-repo', 'repo', 'skills', 'browser', 'mcp', 'tools', 'extensions', 'ext', 'env', 'memory', 'scan', 'lint-os', 'impact', 'coverage', 'log', 'sync-prefs', 'build-plugin', 'install', 'uninstall', 'completion')
 
     $memSub = if ($exeName -eq 'agent-memory' -and $tokens.Count -ge 2) { $tokens[1] } elseif ($tokens.Count -ge 3 -and $tokens[1] -eq 'memory') { $tokens[2] } else { '' }
     $candidates = @()
@@ -186,6 +186,18 @@ Register-ArgumentCompleter -Native -CommandName @(
                 'scan'         { $candidates = @('--all', '-h', '--help') }
                 'lint-os'      { $candidates = @('--json', '-h', '--help') }
                 'impact'       { $candidates = @('--json', '-h', '--help') }
+                'coverage'     { $candidates = @('--json-in', '--run', '--cmd', '--venv', '--report', '--json-out', '--min-miss', '--top', '--by-fn', '--json', '-h', '--help') }
+                'log'          {
+                    if ($argIdx -le 2) {
+                        $candidates = @('search', 'section', 'line', '-h', '--help')
+                    } elseif ($tokens.Count -ge 3 -and $tokens[2] -eq 'search') {
+                        $candidates = @('-i', '--ignore-case', '-C', '--context', '--limit', '--max-chars', '--json', '-h', '--help')
+                    } elseif ($tokens.Count -ge 3 -and $tokens[2] -eq 'section') {
+                        $candidates = @('--start', '--end', '--max-lines', '-h', '--help')
+                    } elseif ($tokens.Count -ge 3 -and $tokens[2] -eq 'line') {
+                        $candidates = @('--field', '--max-chars', '-h', '--help')
+                    }
+                }
                 'sync-prefs'   { $candidates = @('--check', '--write', '--global-md', '--out', '-h', '--help') }
                 'build-plugin' { $candidates = @('--out', '--no-mcp', '--validate', '-h', '--help') }
                 'install'      {

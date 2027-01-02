@@ -17,11 +17,13 @@ from agentic.cli_commands import (  # noqa: E402
     cmd_browser,
     cmd_budget,
     cmd_completion,
+    cmd_coverage,
     cmd_env,
     cmd_extensions,
     cmd_harden_repo,
     cmd_impact,
     cmd_lint_os,
+    cmd_log,
     cmd_mcp,
     cmd_repo,
     cmd_skills,
@@ -62,6 +64,8 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   scan [PATH] [--all]            run offline Trivy + Opengrep scan (delegates to security-scan)
   lint-os [PATH...] [--json]     scan Python code and .gitattributes for cross-OS hazards
   impact <PATH...> [--json]      show importers, test/frozen-test refs, monkeypatches, CI buckets
+  coverage [--json-in F|--run]   rank uncovered files/functions from coverage.py output
+  log <search|section|line> F    slice large text logs or JSONL transcripts without ad-hoc scripts
   sync-prefs [--check|--write]   check or update chat/preferences.md from global.md
   build-plugin [args...]         build and validate Antigravity plugin bundle
   install [args...]              run install.py (--antigravity-plugin, --with-git-hook, --home DIR)
@@ -88,7 +92,7 @@ _PASS_THROUGH = {
     "install": ("install.py", True, ()),
 }
 _HELP_TOPICS = {
-    "memory", "scan", "lint-os", "impact", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
+    "memory", "scan", "lint-os", "impact", "coverage", "log", "doctor", "sync-prefs", "build-plugin", "install", "uninstall",
     "version", "update", "status", "budget", "usage", "harden-repo", "repo", "skills", "browser", "mcp", "tools", "extensions", "ext", "env", "completion",
 }
 _CMD_HANDLERS = {
@@ -103,6 +107,8 @@ _CMD_HANDLERS = {
     "mcp": cmd_mcp,
     "lint-os": cmd_lint_os,
     "impact": cmd_impact,
+    "coverage": cmd_coverage,
+    "log": cmd_log,
     "tools": cmd_tools,
     "extensions": cmd_extensions,
     "ext": cmd_extensions,
@@ -239,6 +245,39 @@ def _build_parser() -> argparse.ArgumentParser:
     p_im = sub.add_parser("impact")
     p_im.add_argument("paths", nargs="+", help="target relative paths to analyze")
     p_im.add_argument("--json", action="store_true")
+
+    p_cv = sub.add_parser("coverage")
+    p_cv.add_argument("--json-in", help="existing coverage.json path to analyze")
+    p_cv.add_argument("--run", action="store_true", help="run tests under coverage.py first")
+    p_cv.add_argument("--cmd", help="test command to execute when --run is set")
+    p_cv.add_argument("--venv", help="Python executable with coverage.py installed")
+    p_cv.add_argument("--report", help="optional path to write coverage text report")
+    p_cv.add_argument("--json-out", help="output path for generated coverage.json")
+    p_cv.add_argument("--min-miss", type=int, default=1, help="minimum missed lines to include")
+    p_cv.add_argument("--top", type=int, default=30, help="max files/blocks to show")
+    p_cv.add_argument("--by-fn", action="store_true", help="group contiguous missed blocks by AST function")
+    p_cv.add_argument("--json", action="store_true")
+
+    p_lg = sub.add_parser("log")
+    lg_sub = p_lg.add_subparsers(dest="log_action", required=True)
+    p_ls = lg_sub.add_parser("search")
+    p_ls.add_argument("file", help="log or .jsonl file path")
+    p_ls.add_argument("pattern", help="regex pattern to find")
+    p_ls.add_argument("-i", "--ignore-case", action="store_true")
+    p_ls.add_argument("-C", "--context", type=int, default=2)
+    p_ls.add_argument("--limit", type=int, default=20)
+    p_ls.add_argument("--max-chars", type=int, default=300)
+    p_ls.add_argument("--json", action="store_true")
+    p_lsec = lg_sub.add_parser("section")
+    p_lsec.add_argument("file", help="log file path")
+    p_lsec.add_argument("--start", required=True, help="start marker substring")
+    p_lsec.add_argument("--end", help="end marker substring (defaults to '<== [' for '==> [')")
+    p_lsec.add_argument("--max-lines", type=int, default=120)
+    p_ll = lg_sub.add_parser("line")
+    p_ll.add_argument("file", help="log or .jsonl file path")
+    p_ll.add_argument("line_no", type=int, help="1-based line number")
+    p_ll.add_argument("--field", help="JSON field name to extract on .jsonl files")
+    p_ll.add_argument("--max-chars", type=int, default=0)
 
     p_ev = sub.add_parser("env")
     p_ev.add_argument("action", nargs="?", choices=("list", "edit", "set", "reset"), default="list")

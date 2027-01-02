@@ -82,6 +82,7 @@ BUCKET_RULES: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
         "scripts/test_mcp_bridge.py", "scripts/test_network_and_catalog.py",
         "scripts/test_cli_subcommands.py", "scripts/test_core_libraries.py",
         "scripts/test_maintainer_and_auditors.py", "scripts/test_wave7_edges.py",
+        "scripts/test_cli_tooling.py",
         ".rulesync/skills/repo-architect/scripts/audit_layout.py",
         ".rulesync/skills/upgrade-loop/scripts/repo_metrics.py",
         ".rulesync/skills/readme-craft/scripts/audit_readme.py",
@@ -348,6 +349,7 @@ def run_bucket(name: str, *, tier: str = "all", failures_only: bool = False) -> 
             _py("scripts/test_core_libraries.py"),
             _py("scripts/test_maintainer_and_auditors.py"),
             _py("scripts/test_wave7_edges.py"),
+            _py("scripts/test_cli_tooling.py"),
         ),
         "docs": (
             _py(".rulesync/skills/readme-craft/scripts/audit_readme.py", "README.md", no_bytecode=True),

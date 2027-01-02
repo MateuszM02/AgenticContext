@@ -64,7 +64,7 @@ _agentic_context_complete() {
   prev=""
   if [ "$COMP_CWORD" -ge 1 ]; then prev="${COMP_WORDS[COMP_CWORD-1]:-}"; fi
   cmd="${COMP_WORDS[1]:-}"
-  local cmds="help version update status doctor budget usage harden-repo repo skills browser mcp tools extensions ext env memory scan lint-os impact sync-prefs build-plugin install uninstall completion"
+  local cmds="help version update status doctor budget usage harden-repo repo skills browser mcp tools extensions ext env memory scan lint-os impact coverage log sync-prefs build-plugin install uninstall completion"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
     _ac_comp_words "$cmds -h --help --version" "$cur"
@@ -186,6 +186,27 @@ _agentic_context_complete() {
       ;;
     lint-os|impact)
       if [[ "$cur" == -* ]]; then _ac_comp_words "--json -h --help" "$cur"; else _ac_comp_files f "$cur"; fi
+      ;;
+    coverage)
+      if [ "$prev" = "--json-in" ] || [ "$prev" = "--report" ] || [ "$prev" = "--json-out" ] || [ "$prev" = "--venv" ]; then
+        _ac_comp_files f "$cur"
+      else
+        _ac_comp_words "--json-in --run --cmd --venv --report --json-out --min-miss --top --by-fn --json -h --help" "$cur"
+      fi
+      ;;
+    log)
+      if [ "$COMP_CWORD" -eq 2 ]; then
+        _ac_comp_words "search section line -h --help" "$cur"
+      elif [[ "$cur" == -* ]]; then
+        case "${COMP_WORDS[2]:-}" in
+          search) _ac_comp_words "-i --ignore-case -C --context --limit --max-chars --json -h --help" "$cur" ;;
+          section) _ac_comp_words "--start --end --max-lines -h --help" "$cur" ;;
+          line) _ac_comp_words "--field --max-chars -h --help" "$cur" ;;
+          *) _ac_comp_words "-h --help" "$cur" ;;
+        esac
+      else
+        _ac_comp_files f "$cur"
+      fi
       ;;
     sync-prefs)
       if [ "$prev" = "--global-md" ] || [ "$prev" = "--out" ]; then _ac_comp_files f "$cur"; else _ac_comp_words "--check --write --global-md --out -h --help" "$cur"; fi
