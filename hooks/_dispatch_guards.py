@@ -194,7 +194,9 @@ def _check_skill_frontmatter(p_low: str, base: str, text: str) -> str | None:
     if not has_name or not m_desc:
         return f"{base}: YAML frontmatter must define non-empty name and description."
     val = m_desc.group(1).strip()
-    if val not in (">-", "|", ">", "|-") and not (val.startswith(('"', "'")) and val.endswith(('"', "'"))) and ": " in val:
+    is_block = val in (">-", "|", ">", "|-", ">+", "|+")
+    is_quoted = len(val) >= 2 and val[0] in ('"', "'") and val[-1] == val[0]
+    if not is_block and not is_quoted and ": " in val:
         return f"{base}: unquoted ': ' inside YAML description; quote the string or use >-."
     return None
 

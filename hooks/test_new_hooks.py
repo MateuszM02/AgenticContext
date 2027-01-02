@@ -22,6 +22,12 @@ from _test_guard_hardening import (  # noqa: E402
     test_extended_hooks_coverage,
     test_privacy_and_local_guards,
 )
+from _test_hooks_wave1 import (  # noqa: E402
+    test_commit_linters_and_guard_edges,
+    test_drift_notify_and_session_end,
+    test_hook_adapter_edges,
+    test_memory_recall_and_dispatch_guards,
+)
 from _test_extended_coverage import test_extended_coverage_wave3  # noqa: E402
 from _test_scope_guard import test_scope_lock  # noqa: E402
 from _test_lifecycle_hooks import (  # noqa: E402
@@ -48,6 +54,10 @@ if __name__ == "__main__":
     test_dispatch_stop()
     test_extended_hooks_coverage()
     test_extended_coverage_wave3()
+    test_hook_adapter_edges()
+    test_commit_linters_and_guard_edges()
+    test_drift_notify_and_session_end()
+    test_memory_recall_and_dispatch_guards()
     print(
         "PASS: test_new_hooks (commit_guard, agy_guard, verify_stop, drift_notify, "
         "session_start_optional_tools, dispatch_5agent, memory_recall, usage_alerts, v150, privacy, scope_lock, dispatch_stop)"
