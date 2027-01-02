@@ -148,6 +148,8 @@ def collect_metrics(
     *,
     src_subdir: str | None = None,
     max_loc: int = 500,
+    top: int = 5,
+    min_cc: int = 0,
     test_cmd: str | None = None,
     with_layout_audit: bool = False,
 ) -> dict[str, object]:
@@ -202,7 +204,7 @@ def collect_metrics(
     max_cc, max_cc_fn = (funcs[0][0], f"{funcs[0][2]}:{funcs[0][3]}") if funcs else (0, "")
     top_complex = [
         {"fn": f"{rel}:{name}", "lines": f"{s}-{e}", "cc": cc, "loc": span}
-        for cc, span, rel, name, s, e in funcs[:5]
+        for cc, span, rel, name, s, e in [f for f in funcs if f[0] >= min_cc][: max(0, top)]
     ]
     duplicate_fns = {
         name: sorted(set(paths))
@@ -273,6 +275,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("repo", nargs="?", help="Repository path to inspect")
     parser.add_argument("--src", dest="src_subdir", help="Optional source subdirectory (e.g. src)")
     parser.add_argument("--max-loc", type=int, default=500, help="Oversized file LOC threshold (default: 500)")
+    parser.add_argument("--top", type=int, default=5, help="Max entries in top_complex (default: 5)")
+    parser.add_argument("--min-cc", type=int, default=0, help="Minimum cyclomatic complexity for top_complex (default: 0)")
     parser.add_argument("--test-cmd", help="Optional offline test command to time and parse")
     parser.add_argument("--with-layout-audit", action="store_true", help="Also run repo-architect audit_layout.py")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -294,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.repo),
             src_subdir=args.src_subdir,
             max_loc=args.max_loc,
+            top=args.top,
+            min_cc=args.min_cc,
             test_cmd=args.test_cmd,
             with_layout_audit=args.with_layout_audit,
         )

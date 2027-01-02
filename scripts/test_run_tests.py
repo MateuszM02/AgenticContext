@@ -286,19 +286,19 @@ class TestPlanFromFiles(unittest.TestCase):
             self.assertIn("modular", run_tests.plan_from_files([rel])["buckets"], rel)
 
         recorded: list[str] = []
-        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, _lbl: recorded.append(cmd[-1]) or True):
+        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, _lbl, **_kw: recorded.append(cmd[-1]) or True):
             run_tests.run_bucket("modular", tier="system")
         self.assertIn("scripts/test_modular.py", recorded)
         self.assertFalse(set(recorded) & run_tests.UNIT_ONLY_SCRIPTS)
 
         recorded.clear()
-        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, _lbl: recorded.append(cmd[-1]) or True):
+        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, _lbl, **_kw: recorded.append(cmd[-1]) or True):
             run_tests.run_bucket("modular", tier="all")
         self.assertIn("scripts/test_wave7_edges.py", recorded)
         self.assertIn("scripts/test_maintainer_and_auditors.py", recorded)
 
         inst_rec: list[str] = []
-        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, lbl: inst_rec.append(lbl) or True):
+        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, lbl, **_kw: inst_rec.append(lbl) or True):
             run_tests.run_bucket("installers", tier="system")
         self.assertIn("installers:doctor-smoke", inst_rec)
         self.assertIn("installers:ext-install-smoke", inst_rec)
@@ -307,7 +307,7 @@ class TestPlanFromFiles(unittest.TestCase):
         self.assertNotIn("installers:deps-and-parity", inst_rec)
 
         inst_rec.clear()
-        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, lbl: inst_rec.append(lbl) or True):
+        with mock.patch.object(run_tests, "_run", side_effect=lambda cmd, lbl, **_kw: inst_rec.append(lbl) or True):
             run_tests.run_bucket("installers", tier="all")
         self.assertIn("installers:lifecycle", inst_rec)
         self.assertIn("installers:deps-and-parity", inst_rec)

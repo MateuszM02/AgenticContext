@@ -38,6 +38,7 @@ Apply every session. Project `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` or direct user 
 - Larger tasks: research, plan, implement via `feature-workflow` — pass a plan file between phases.
 - Delegate broad searches/log reading to subagents returning conclusions; keep routine edits in the main session.
 - Locate files just in time with search; script deterministic work instead of reasoning it out.
+- Prefer available tools/CLIs (`rg`/`grep`, `jq`, `sg`, `agentic-context`, `agentic-doctor`, `repo_metrics.py`) over ad-hoc `python -c` / heredoc scripts when not modifying or creating files.
 
 ## Model routing
 

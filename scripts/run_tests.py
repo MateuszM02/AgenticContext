@@ -220,12 +220,25 @@ def changed_files_local(ref: str = "HEAD") -> list[str] | None:
     return sorted(set(tracked) | set(untracked))
 
 
-def _run(cmd: list[str], label: str) -> bool:
+def _run(cmd: list[str], label: str, *, failures_only: bool = False) -> bool:
+    if not failures_only:
+        print(f"\n==> [{label}] {' '.join(cmd)}", flush=True)
+        rc = subprocess.run(cmd, cwd=str(REPO), check=False).returncode
+        status = "PASS" if rc == 0 else f"FAIL (rc={rc})"
+        print(f"<== [{label}] {status}", flush=True)
+        return rc == 0
+    proc = subprocess.run(
+        cmd, cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", check=False,
+    )
+    if proc.returncode == 0:
+        print(f"[PASS] {label}", flush=True)
+        return True
     print(f"\n==> [{label}] {' '.join(cmd)}", flush=True)
-    rc = subprocess.run(cmd, cwd=str(REPO), check=False).returncode
-    status = "PASS" if rc == 0 else f"FAIL (rc={rc})"
-    print(f"<== [{label}] {status}", flush=True)
-    return rc == 0
+    if proc.stdout:
+        print(proc.stdout.rstrip("\n"), flush=True)
+    print(f"<== [{label}] FAIL (rc={proc.returncode})", flush=True)
+    return False
 
 
 def _py(script: str, *args: str, no_bytecode: bool = False) -> list[str]:
@@ -233,7 +246,7 @@ def _py(script: str, *args: str, no_bytecode: bool = False) -> list[str]:
     return [sys.executable, *flags, script, *args]
 
 
-def _run_ecosystem() -> list[tuple[str, bool]]:
+def _run_ecosystem(*, failures_only: bool = False) -> list[tuple[str, bool]]:
     scripts = (
         "scripts/test_ecosystem.py",
         "scripts/test_extensions.py",
@@ -243,40 +256,40 @@ def _run_ecosystem() -> list[tuple[str, bool]]:
         "scripts/verify_7_9.py",
         "scripts/verify_10_15.py",
     )
-    results = [(s, _run(_py(s), f"ecosystem:{s}")) for s in scripts]
+    results = [(s, _run(_py(s), f"ecosystem:{s}", failures_only=failures_only)) for s in scripts]
     node = shutil.which("node")
     mjs_files = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "extensions").glob("*/*.mjs"))
     if mjs_files:
         if node:
             for mf in mjs_files:
-                results.append((f"node --check {mf}", _run([node, "--check", mf], f"ecosystem:node-check:{mf}")))
+                results.append((f"node --check {mf}", _run([node, "--check", mf], f"ecosystem:node-check:{mf}", failures_only=failures_only)))
         elif os.environ.get("GITHUB_ACTIONS") == "true":
             print("==> [ecosystem:node-check] FAIL: node missing on CI", flush=True)
             results.append(("node --check extensions/*/*.mjs", False))
     with tempfile.TemporaryDirectory(prefix="ac-plug-") as tmp:
         out_dir = str(Path(tmp) / "ac-plug")
-        ok = _run(_py("scripts/build_plugin.py", "--out", out_dir, "--validate"), "ecosystem:build_plugin")
+        ok = _run(_py("scripts/build_plugin.py", "--out", out_dir, "--validate"), "ecosystem:build_plugin", failures_only=failures_only)
         results.append(("build_plugin --validate", ok))
     return results
 
 
-def _run_installers(tier: str = "all") -> list[tuple[str, bool]]:
+def _run_installers(tier: str = "all", *, failures_only: bool = False) -> list[tuple[str, bool]]:
     results: list[tuple[str, bool]] = []
     parity = "extensions/cross-os-ci/skills/cross-os-cli-kit/scripts/check_cli_parity.py"
-    results.append(("check_cli_parity", _run(_py(parity, ".", no_bytecode=True), "installers:parity")))
+    results.append(("check_cli_parity", _run(_py(parity, ".", no_bytecode=True), "installers:parity", failures_only=failures_only)))
 
     bash_exe = find_bash()
     if bash_exe:
         results.append((
             "bash -n",
-            _run([bash_exe, "-n", "install.sh", "uninstall.sh", "completions/agentic-context.bash"], "installers:bash-n"),
+            _run([bash_exe, "-n", "install.sh", "uninstall.sh", "completions/agentic-context.bash"], "installers:bash-n", failures_only=failures_only),
         ))
     if os.name != "nt" and shutil.which("zsh"):
-        results.append(("zsh -n", _run(["zsh", "-n", "completions/_agentic-context"], "installers:zsh-n")))
+        results.append(("zsh -n", _run(["zsh", "-n", "completions/_agentic-context"], "installers:zsh-n", failures_only=failures_only)))
     if shutil.which("shellcheck"):
         results.append((
             "shellcheck",
-            _run(["shellcheck", "-S", "warning", "install.sh", "uninstall.sh"], "installers:shellcheck"),
+            _run(["shellcheck", "-S", "warning", "install.sh", "uninstall.sh"], "installers:shellcheck", failures_only=failures_only),
         ))
 
     ps_shells: list[str] = []
@@ -285,7 +298,7 @@ def _run_installers(tier: str = "all") -> list[tuple[str, bool]]:
     if shutil.which("pwsh"):
         ps_shells.append("pwsh")
     for shell in ps_shells:
-        ok = _run([shell, "-NoProfile", "-Command", _PS_CHECK_SCRIPT], f"installers:{shell}")
+        ok = _run([shell, "-NoProfile", "-Command", _PS_CHECK_SCRIPT], f"installers:{shell}", failures_only=failures_only)
         results.append((f"{shell} AST+TabExpansion2", ok))
 
     for script, label in (
@@ -296,21 +309,21 @@ def _run_installers(tier: str = "all") -> list[tuple[str, bool]]:
     ):
         if tier == "system" and script in UNIT_ONLY_SCRIPTS:
             continue
-        results.append((script, _run(_py(script), label)))
+        results.append((script, _run(_py(script), label, failures_only=failures_only)))
 
     with tempfile.TemporaryDirectory(prefix="ac-home-") as tmp:
-        ins_ok = _run(_py("install.py", "--home", tmp), "installers:install-smoke")
+        ins_ok = _run(_py("install.py", "--home", tmp), "installers:install-smoke", failures_only=failures_only)
         results.append(("install.py --home", ins_ok))
         if ins_ok:
-            results.append(("doctor.py --home", _run(_py("scripts/doctor.py", "--home", tmp, "--json"), "installers:doctor-smoke")))
-            results.append(("ext install repos", _run(_py("scripts/agentic_cli.py", "ext", "install", "repos", "--home", tmp, "--yes", "--no-network"), "installers:ext-install-smoke")))
-            results.append(("ext remove repos", _run(_py("scripts/agentic_cli.py", "ext", "remove", "repos", "--home", tmp, "--yes", "--no-network"), "installers:ext-remove-smoke")))
-        uni_ok = _run(_py("uninstall.py", "--home", tmp), "installers:uninstall-smoke")
+            results.append(("doctor.py --home", _run(_py("scripts/doctor.py", "--home", tmp, "--json"), "installers:doctor-smoke", failures_only=failures_only)))
+            results.append(("ext install repos", _run(_py("scripts/agentic_cli.py", "ext", "install", "repos", "--home", tmp, "--yes", "--no-network"), "installers:ext-install-smoke", failures_only=failures_only)))
+            results.append(("ext remove repos", _run(_py("scripts/agentic_cli.py", "ext", "remove", "repos", "--home", tmp, "--yes", "--no-network"), "installers:ext-remove-smoke", failures_only=failures_only)))
+        uni_ok = _run(_py("uninstall.py", "--home", tmp), "installers:uninstall-smoke", failures_only=failures_only)
         results.append(("uninstall.py --home", uni_ok))
     return results
 
 
-def run_bucket(name: str, *, tier: str = "all") -> list[tuple[str, bool]]:
+def run_bucket(name: str, *, tier: str = "all", failures_only: bool = False) -> list[tuple[str, bool]]:
     simple: dict[str, tuple[list[str], ...]] = {
         "hooks": (_py("hooks/test_hooks.py"), _py("hooks/test_new_hooks.py")),
         "usage": (_py("scripts/test_usage.py"),),
@@ -347,7 +360,7 @@ def run_bucket(name: str, *, tier: str = "all") -> list[tuple[str, bool]]:
         if os.environ.get("GITHUB_ACTIONS") == "true":
             docs_cmds = [c for c in docs_cmds if "lint-os" not in c]
             print("==> [docs:lint-os] skipped duplicate (already gated in detect job)", flush=True)
-        res = [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in docs_cmds]
+        res = [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}", failures_only=failures_only)) for cmd in docs_cmds]
         if shutil.which("actionlint"):
             wf_dir = REPO / ".github" / "workflows"
             wf_files = sorted(
@@ -355,15 +368,15 @@ def run_bucket(name: str, *, tier: str = "all") -> list[tuple[str, bool]]:
                 for p in (*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml"))
             )
             if wf_files:
-                res.append(("actionlint", _run(["actionlint", *wf_files], "docs:actionlint")))
+                res.append(("actionlint", _run(["actionlint", *wf_files], "docs:actionlint", failures_only=failures_only)))
         return res
     if name in simple:
         cmds = [c for c in simple[name] if not (tier == "system" and name == "modular" and c[-1] in UNIT_ONLY_SCRIPTS)]
-        return [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}")) for cmd in cmds]
+        return [(cmd[-1], _run(cmd, f"{name}:{cmd[-1]}", failures_only=failures_only)) for cmd in cmds]
     if name == "ecosystem":
-        return _run_ecosystem()
+        return _run_ecosystem(failures_only=failures_only)
     if name == "installers":
-        return _run_installers(tier=tier)
+        return _run_installers(tier=tier, failures_only=failures_only)
     raise ValueError(f"unknown bucket: {name}")
 
 
@@ -388,13 +401,13 @@ def _parse_buckets(raw: str) -> list[str]:
     return names
 
 
-def _execute_buckets(buckets: list[str], *, tier: str = "all") -> int:
+def _execute_buckets(buckets: list[str], *, tier: str = "all", failures_only: bool = False) -> int:
     if not buckets:
         print("No test buckets selected.")
         return 0
     results: list[tuple[str, bool]] = []
     for bucket in buckets:
-        results.extend(run_bucket(bucket, tier=tier))
+        results.extend(run_bucket(bucket, tier=tier, failures_only=failures_only))
     passed = sum(1 for _, ok in results if ok)
     failed = [(label, ok) for label, ok in results if not ok]
     print(f"\nSummary: {passed} PASS, {len(failed)} FAIL (buckets: {', '.join(buckets)})")
@@ -412,26 +425,28 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--all", action="store_true", help="run all buckets")
     ap.add_argument("--base", help="base git ref/sha for --plan")
     ap.add_argument("--head", default="HEAD", help="head git ref/sha for --plan")
+    ap.add_argument("--files", nargs="+", metavar="PATH", help="explicit file paths for --plan")
     ap.add_argument("--full", action="store_true", help="force full bucket plan")
     ap.add_argument("--tier", choices=TIER_CHOICES, default="all", help="test tier: 'system' (module/system tests for CI) or 'all' (includes unit tests)")
+    ap.add_argument("-q", "--failures-only", action="store_true", help="print full output only for failing checks")
     ap.add_argument("--github-output", type=Path, help="append GitHub Actions outputs to file")
     args = ap.parse_args(argv)
 
     if args.plan:
-        files = None if args.full else changed_files_range(args.base, args.head)
+        files = None if args.full else (args.files if args.files is not None else changed_files_range(args.base, args.head))
         plan = plan_from_files(files, full=args.full)
         print(json.dumps(plan))
         if args.github_output:
             _write_github_output(args.github_output, plan)
         return 0
     if args.all:
-        return _execute_buckets(list(ALL_BUCKETS), tier=args.tier)
+        return _execute_buckets(list(ALL_BUCKETS), tier=args.tier, failures_only=args.failures_only)
     if args.buckets is not None:
-        return _execute_buckets(_parse_buckets(args.buckets), tier=args.tier)
+        return _execute_buckets(_parse_buckets(args.buckets), tier=args.tier, failures_only=args.failures_only)
 
     plan = plan_from_files(changed_files_local(args.changed))
     print(f"Plan: {json.dumps(plan)}")
-    return _execute_buckets(plan["buckets"], tier=args.tier)  # type: ignore[arg-type]
+    return _execute_buckets(plan["buckets"], tier=args.tier, failures_only=args.failures_only)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

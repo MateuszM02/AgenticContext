@@ -37,6 +37,8 @@ _TOOL_CATALOG = {
     "actionlint": {"kind": "cli", "role": "GitHub Actions workflow linter", "est_tokens": 0, "bin": "actionlint"},
     "hurl": {"kind": "cli", "role": "Plain-text HTTP test runner", "est_tokens": 0, "bin": "hurl"},
     "agent-browser": {"kind": "cli", "role": "Token-light headless browser CLI", "est_tokens": 0, "bin": "agent-browser"},
+    "rg": {"kind": "cli", "role": "Fast text/regex search CLI", "est_tokens": 0, "bin": "rg"},
+    "jq": {"kind": "cli", "role": "JSON/JSONL query & slice CLI", "est_tokens": 0, "bin": "jq"},
 }
 
 _MCP_FILES = {

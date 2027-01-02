@@ -24,7 +24,7 @@ _OPTIONAL_CLIS = (
     ("codebase-memory-mcp", "code graph"), ("fast-anything", "profiler"), ("skillspector", "skill audit"),
     ("web-research", "clean web text"), ("ruff", "Python lint"), ("sqlite-utils", "SQLite CLI"),
     ("actionlint", "GHA lint"), ("sg", "AST search"), ("hurl", "HTTP tests"),
-    ("agent-browser", "headless browser"), ("mcp2cli", "MCP/OpenAPI CLI"),
+    ("agent-browser", "headless browser"), ("mcp2cli", "MCP/OpenAPI CLI"), ("rg", "fast search"), ("jq", "JSON query"),
 )
 
 
@@ -395,7 +395,7 @@ def optional_tools_block(is_agy: bool) -> str:
         segs.append("off plugins (toggle via customization://<dir>): " + ", ".join(disabled_plugins))
     if not segs:
         return ""
-    return "On-demand tools (0-token until used): " + "; ".join(segs) + "."
+    return "On-demand tools (0-token until used; prefer available tools/CLIs over ad-hoc scripts when not modifying/creating files): " + "; ".join(segs) + "."
 
 
 def usage_context_block(

@@ -352,7 +352,7 @@ def check_env_and_tools() -> dict:
     opt = (
         "gh", "rtk", "trivy", "opengrep", "mcpls", "codebase-memory-mcp", "fast-anything",
         "skillspector", "web-research", "claude", "agy",
-        "ruff", "sqlite-utils", "sg", "mcp2cli", "actionlint", "hurl", "agent-browser",
+        "ruff", "sqlite-utils", "sg", "mcp2cli", "actionlint", "hurl", "agent-browser", "rg", "jq",
     )
     present = [t for t in opt if shutil.which(t)]
     if core_missing:

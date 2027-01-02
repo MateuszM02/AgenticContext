@@ -12,10 +12,10 @@ Always run **Phase 1** first and pause for explicit user approval (selected wave
 
 ### Phase 1: Read-Only Multi-Axis Audit & Wave Proposal
 
-1. **Mechanical checks (zero LLM):**
-   - Run `python3 scripts/repo_metrics.py <repo_path> [--src SUBDIR] --with-layout-audit --json` (use `python` on Windows; reports LOC, oversized files, Python AST cyclomatic complexity, duplicate function names, layout hygiene).
+1. **Mechanical checks (zero LLM; prefer tools/CLIs over ad-hoc scripts for read-only inspection):**
+   - Run `python3 scripts/repo_metrics.py <repo_path> [--src SUBDIR] --with-layout-audit --top 10 --min-cc 15 --json` (use `python` on Windows; reports LOC, oversized files, Python AST cyclomatic complexity, duplicate function names, layout hygiene).
    - Run `security-scan <repo_path>` (Trivy + Opengrep; note if Trivy DB is offline).
-   - Run `agentic-context lint-os <repo_path>` (COS001–COS007 cross-OS AST pitfalls) and `agentic-context impact <paths>` before refactoring shared modules.
+   - Run `agentic-context lint-os <repo_path>` (COS001–COS008 cross-OS + Py3.9 AST pitfalls), `agentic-context coverage --json-in <cov.json> --by-fn` when coverage data exists, and `agentic-context impact <paths>` before refactoring shared modules.
    - Run `mcpls` diagnostics (`get_diagnostics`) on the largest/hottest source files if available.
    - Check project memory with `agent-memory recall "<repo_name>" --scope all --limit 10` (fallback: `memory-archive`).
 2. **Parallel read-only subagents:**

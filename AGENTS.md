@@ -19,7 +19,8 @@ python3 -I hooks/test_hooks.py && python3 -I hooks/test_new_hooks.py && python3 
 ```
 
 Also run `python3 -I scripts/doctor.py` and `python3 -I scripts/build_plugin.py --out /tmp/ac-plug --validate && rm -rf /tmp/ac-plug`.
-For selective runs matching CI, use `python3 -I scripts/run_tests.py --changed HEAD` (or `--all`). `.github/workflows/ci.yml` runs automatically on `main` (required `ci-gate` check) and manually on other branches via `gh workflow run ci.yml --ref <branch>`.
+For selective runs matching CI, use `python3 -I scripts/run_tests.py --changed HEAD --failures-only` (or `--all`, `--plan --files <paths>`, `--tier system|all`). `.github/workflows/ci.yml` runs automatically on `main` (required `ci-gate` check) and manually on other branches via `gh workflow run ci.yml --ref <branch>`.
+Prefer existing tools (`agentic-context coverage`, `agentic-context log`, `agentic-context lint-os`, `repo_metrics.py --top/--min-cc`, `rg`/`grep`, `jq`, `sg`) over ad-hoc `python -c` scripts when not modifying or creating files.
 
 ## Rules & Pitfalls
 
