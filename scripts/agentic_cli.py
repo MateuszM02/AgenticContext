@@ -62,7 +62,8 @@ Cross-agent setup for Claude Code, Antigravity, Codex, Copilot, and Cursor (rule
   env [list|edit|set|reset]      view or edit managed env var paths (default vs file explorer)
   memory <args...>               manage shared memory store (delegates to agent-memory)
   scan [PATH] [--all]            run offline Trivy + Opengrep scan (delegates to security-scan)
-  lint-os [PATH...] [--json]     scan Python code and .gitattributes for cross-OS hazards
+  lint-os [PATH...] [--shells] [--completions] [--json]
+                                 scan Python, shell/.ps1 AST/BOM, and 3-shell completions
   impact <PATH...> [--json]      show importers, test/frozen-test refs, monkeypatches, CI buckets
   coverage [--json-in F|--run]   rank uncovered files/functions from coverage.py output
   log <search|section|line> F    slice large text logs or JSONL transcripts without ad-hoc scripts
@@ -240,6 +241,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_lo = sub.add_parser("lint-os")
     p_lo.add_argument("paths", nargs="*", help="files or directories to scan (default: cwd)")
+    p_lo.add_argument("--shells", action="store_true", help="also check .sh/.zsh/.ps1 syntax, AST, BOM/CRLF, and PS 5.1 rules")
+    p_lo.add_argument("--completions", action="store_true", help="run bash/zsh/pwsh completion smoke checks")
     p_lo.add_argument("--json", action="store_true")
 
     p_im = sub.add_parser("impact")

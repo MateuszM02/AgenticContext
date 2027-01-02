@@ -14,6 +14,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from agentic.cross_os_lint import lint_paths, lint_python_source, lint_repo_gitattributes  # noqa: E402
+from agentic.shell_lint import lint_shell_paths  # noqa: E402
 
 
 class TestCrossOsLint(unittest.TestCase):
@@ -136,6 +137,71 @@ class TestCrossOsLint(unittest.TestCase):
         suppressed = "def f(x):\n    match x:  # cross-os-ok\n        case 1:\n            return 1\n"
         self.assertEqual(lint_python_source(suppressed, "py310.py"), [])
         self.assertEqual(lint_python_source("def f(x):\n    return x\n", "ok.py"), [])
+
+    def test_shell_lint_cos009_to_cos013(self) -> None:
+        import shutil
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bom_sh = root / "bom.sh"
+            bom_sh.write_bytes(b"\xef\xbb\xbf#!/bin/sh\r\necho hi\r\n")
+            good_sh = root / "good.sh"
+            good_sh.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+            bad_sh = root / "bad.sh"
+            bad_sh.write_text("#!/bin/sh\nif true; then\n  echo hi\n", encoding="utf-8")
+            bad_zsh = root / "_demo"
+            bad_zsh.write_text("#compdef demo\nlocal cur=${words[CURRENT]}\n", encoding="utf-8")
+            good_ps = root / "ok.ps1"
+            good_ps.write_text("param([string]$Name = 'world')\nWrite-Host $Name\n", encoding="utf-8")
+            bad_ps = root / "bad.ps1"
+            bad_ps.write_text(
+                "[CmdletBinding()]\nparam([string]$Root = $PSScriptRoot)\n"
+                "$x = $a ?? 'b'\n"
+                "Out-File -FilePath x.txt -Encoding UTF8\n"
+                "if ($true {\n",
+                encoding="utf-8",
+            )
+            bad_comp = root / "bad.bash"
+            bad_comp.write_text(
+                "_bad_comp() { :; }\ncomplete -F _bad_comp badcmd\n",
+                encoding="utf-8",
+            )
+
+            hits_sh = lint_shell_paths([bom_sh, good_sh, bad_sh, bad_zsh], root=root, check_shells=True, check_completions=False)
+            rules_by_file = {(h["file"], h["rule"]) for h in hits_sh}
+            self.assertIn(("bom.sh", "COS009"), rules_by_file)
+            self.assertIn(("bad.sh", "COS010"), rules_by_file)
+            self.assertIn(("_demo", "COS012"), rules_by_file)
+            self.assertFalse(any(f == "good.sh" for f, _ in rules_by_file))
+
+            hits_ps = lint_shell_paths([good_ps, bad_ps], root=root, check_shells=True, check_completions=False)
+            ps_msgs = [str(h["message"]) for h in hits_ps if h["file"] == "bad.ps1" and h["rule"] == "COS011"]
+            self.assertTrue(any("$PSScriptRoot" in m for m in ps_msgs), ps_msgs)
+            self.assertTrue(any("??/??=" in m for m in ps_msgs), ps_msgs)
+            self.assertTrue(any("BOM" in m for m in ps_msgs), ps_msgs)
+            if shutil.which("pwsh"):
+                self.assertTrue(any("AST:" in m for m in ps_msgs), ps_msgs)
+            self.assertEqual([h for h in hits_ps if h["file"] == "ok.ps1"], [])
+
+            # Mock missing pwsh: static PS 5.1 checks still run cleanly without crashing
+            with mock.patch("agentic.shell_lint._ps_shells", return_value=[]):
+                mocked = lint_shell_paths([bad_ps], root=root, check_shells=True, check_completions=False)
+                self.assertTrue(any("??/??=" in str(h["message"]) for h in mocked))
+
+            hits_comp = lint_shell_paths([bad_comp], root=root, check_shells=False, check_completions=True)
+            self.assertEqual([h["rule"] for h in hits_comp], ["COS013"])
+            self.assertIn("stale", str(hits_comp[0]["message"]))
+
+    def test_cli_lint_os_shells_and_completions_repo_clean(self) -> None:
+        res = subprocess.run(
+            [sys.executable, "-I", str(REPO / "scripts" / "agentic_cli.py"), "lint-os", "--shells", "--completions", "--json", str(REPO)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(json.loads(res.stdout), [])
 
 
 if __name__ == "__main__":

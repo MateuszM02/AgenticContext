@@ -165,8 +165,8 @@ def ensure_optional_clis() -> list[str]:
     ):
         _try_install(pkg, bin_name, ["uv", "tool", "install", pkg])
     if shutil.which("brew"):
-        for formula in ("actionlint", "hurl"):
-            _try_install(formula, formula, ["brew", "install", formula])
+        for pkg, bin_name in (("ripgrep", "rg"), ("jq", "jq"), ("actionlint", "actionlint"), ("hurl", "hurl")):
+            _try_install(pkg, bin_name, ["brew", "install", pkg])
     return installed
 
 

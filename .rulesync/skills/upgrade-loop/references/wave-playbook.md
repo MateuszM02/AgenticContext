@@ -39,7 +39,7 @@
 
 ## Time-Budget Guard Table
 
-Given total budget `T` seconds (`deadline_epoch = start_epoch + T`), check `remaining = deadline_epoch - now` (`python3 -c "import time; print(int(time.time()))"` or `[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()` in PowerShell) **before** starting each wave (never abort mid-wave):
+Given total budget `T` seconds (`deadline_epoch = start_epoch + T`), check `remaining = deadline_epoch - now` (`date +%s` on POSIX or `[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()` in PowerShell) **before** starting each wave (never abort mid-wave):
 
 | Transition | Minimum `remaining` required | Example for `T = 30 min` |
 | --- | --- | --- |

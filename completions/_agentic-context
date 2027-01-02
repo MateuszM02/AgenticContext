@@ -373,10 +373,18 @@ _agentic_context_comp() {
         _files
       fi
       ;;
-    lint-os|impact)
+    lint-os)
+      if [[ "$cur" == -* ]]; then
+        flags=('--shells:also check .sh/.zsh/.ps1 syntax, AST, and BOM/CRLF' '--completions:run bash/zsh/pwsh completion smoke checks' '--json:emit JSON report' '-h:show help' '--help:show help')
+        _describe -t flags 'lint-os flag' flags
+      else
+        _files
+      fi
+      ;;
+    impact)
       if [[ "$cur" == -* ]]; then
         flags=('--json:emit JSON report' '-h:show help' '--help:show help')
-        _describe -t flags "$cmd flag" flags
+        _describe -t flags 'impact flag' flags
       else
         _files
       fi

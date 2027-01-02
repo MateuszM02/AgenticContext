@@ -184,7 +184,10 @@ _agentic_context_complete() {
     scan)
       if [[ "$cur" == -* ]]; then _ac_comp_words "--all -h --help" "$cur"; else _ac_comp_files f "$cur"; fi
       ;;
-    lint-os|impact)
+    lint-os)
+      if [[ "$cur" == -* ]]; then _ac_comp_words "--shells --completions --json -h --help" "$cur"; else _ac_comp_files f "$cur"; fi
+      ;;
+    impact)
       if [[ "$cur" == -* ]]; then _ac_comp_words "--json -h --help" "$cur"; else _ac_comp_files f "$cur"; fi
       ;;
     coverage)

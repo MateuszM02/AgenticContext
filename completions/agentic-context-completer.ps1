@@ -184,7 +184,7 @@ Register-ArgumentCompleter -Native -CommandName @(
                     }
                 }
                 'scan'         { $candidates = @('--all', '-h', '--help') }
-                'lint-os'      { $candidates = @('--json', '-h', '--help') }
+                'lint-os'      { $candidates = @('--shells', '--completions', '--json', '-h', '--help') }
                 'impact'       { $candidates = @('--json', '-h', '--help') }
                 'coverage'     { $candidates = @('--json-in', '--run', '--cmd', '--venv', '--report', '--json-out', '--min-miss', '--top', '--by-fn', '--json', '-h', '--help') }
                 'log'          {

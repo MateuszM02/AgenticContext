@@ -362,6 +362,19 @@ def cmd_lint_os(args: argparse.Namespace, repo: Path = REPO) -> int:
     del repo
     targets = [Path(p) for p in (args.paths or [str(Path.cwd())])]
     findings = lint_paths(targets, root=Path.cwd())
+    want_shells = bool(getattr(args, "shells", False))
+    want_completions = bool(getattr(args, "completions", False))
+    if want_shells or want_completions:
+        from agentic.shell_lint import lint_shell_paths
+
+        findings.extend(
+            lint_shell_paths(
+                targets,
+                root=Path.cwd(),
+                check_shells=want_shells,
+                check_completions=want_completions,
+            )
+        )
     if args.json:
         print(json.dumps(findings, indent=2))
     else:
