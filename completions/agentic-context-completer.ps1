@@ -10,7 +10,11 @@ Register-ArgumentCompleter -Native -CommandName @(
     param($wordToComplete, $commandAst, $cursorPosition)
 
     $tokens = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text })
-    $exeName = if ($tokens.Count -ge 1) { [IO.Path]::GetFileNameWithoutExtension($tokens[0]) } else { 'agentic-context' }
+    if ($tokens.Count -ge 2 -and $tokens[0] -in @('&', '.')) {
+        $tokens = @($tokens[1..($tokens.Count - 1)])
+    }
+    $rawExe = if ($tokens.Count -ge 1) { $tokens[0].Trim("'", '"') } else { 'agentic-context' }
+    $exeName = [IO.Path]::GetFileNameWithoutExtension($rawExe)
     $argIdx = if ([string]::IsNullOrEmpty($wordToComplete)) { $tokens.Count } else { $tokens.Count - 1 }
     $prev = if ($argIdx -ge 1 -and ($argIdx - 1) -lt $tokens.Count) { $tokens[$argIdx - 1] } else { '' }
 
@@ -110,18 +114,23 @@ Register-ArgumentCompleter -Native -CommandName @(
                 'doctor'       { $candidates = @('--fix', '--home', '--json', '-h', '--help') }
                 'budget'       { $candidates = @('--home', '--bench', '--json', '-h', '--help') }
                 'usage'        {
-                    if ($argIdx -eq 2 -and $wordToComplete -notlike '-*') {
+                    $usageFlags = @('--provider', '--refresh', '--weekly', '--session', '--mode', '--home', '--json', '-h', '--help')
+                    if ($argIdx -eq 2 -and [string]::IsNullOrEmpty($wordToComplete)) {
+                        $candidates = @('guard') + $usageFlags
+                    } elseif ($argIdx -eq 2 -and $wordToComplete -notlike '-*') {
                         $candidates = @('guard')
                     } elseif ($tokens.Count -ge 3 -and $tokens[2] -eq 'guard' -and $argIdx -eq 3 -and $wordToComplete -notlike '-*') {
                         $candidates = @('status', 'enable', 'disable')
                     } else {
-                        $candidates = @('--provider', '--refresh', '--weekly', '--session', '--mode', '--home', '--json', '-h', '--help')
+                        $candidates = $usageFlags
                     }
                 }
                 'harden-repo'  { $candidates = @('--all', '--visibility', '--dry-run', '--json', '-h', '--help') }
                 'repo'         {
                     if ($argIdx -le 2) {
                         $candidates = @('tree', 'read', 'ml-search', 'setup-models', '-h', '--help')
+                    } elseif ($tokens.Count -ge 3 -and $tokens[2] -eq 'setup-models' -and $argIdx -eq 3) {
+                        $candidates = @('small', 'balanced', 'best')
                     } else {
                         $candidates = @('--path', '--ref', '--recursive', '--limit', '--offset', '--max-chars', '--language', '--min-stars', '--pushed-within', '--profile', '--no-ext-check', '--json', '-h', '--help')
                     }
@@ -129,6 +138,8 @@ Register-ArgumentCompleter -Native -CommandName @(
                 'skills'       {
                     if ($argIdx -le 2) {
                         $candidates = @('sync', 'list', 'search', 'get', 'install', 'lint', 'sources', '-h', '--help')
+                    } elseif ($tokens.Count -ge 3 -and $tokens[2] -eq 'sources' -and $argIdx -eq 3) {
+                        $candidates = @('list', 'add', 'enable', 'disable', 'remove')
                     } else {
                         $candidates = @('--kind', '--source', '--limit', '--force', '--client', '--scope', '--overwrite', '--accept-risks', '--no-ext-check', '--json', '-h', '--help')
                     }
@@ -177,7 +188,13 @@ Register-ArgumentCompleter -Native -CommandName @(
                 'impact'       { $candidates = @('--json', '-h', '--help') }
                 'sync-prefs'   { $candidates = @('--check', '--write', '--global-md', '--out', '-h', '--help') }
                 'build-plugin' { $candidates = @('--out', '--no-mcp', '--validate', '-h', '--help') }
-                'install'      { $candidates = @('--home', '--antigravity-plugin', '--with-git-hook', '-y', '--yes', '--defaults', '--deps-approved', '--extensions', '--all-extensions', '--select-extensions', '--reconfigure-env', '--quiet-notes', '-h', '--help') }
+                'install'      {
+                    if ($prev -eq '--extensions') {
+                        $candidates = @('repos', 'skills-hub', 'web-browser', 'stealth-browser', 'ml-repo-search', 'mcp-bridge', 'agensi', 'cross-os-ci', 'code-analysis', 'data-and-llms', 'writing-prose')
+                    } else {
+                        $candidates = @('--home', '--antigravity-plugin', '--with-git-hook', '-y', '--yes', '--defaults', '--deps-approved', '--extensions', '--all-extensions', '--select-extensions', '--reconfigure-env', '--quiet-notes', '-h', '--help')
+                    }
+                }
                 'uninstall'    { $candidates = @('-y', '--yes', '--keep-tools', '--keep-node-modules', '--keep-system-deps', '--home', '-h', '--help') }
                 'completion'   { $candidates = @('zsh', 'bash', 'pwsh') }
                 'memory'       {

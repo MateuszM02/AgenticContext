@@ -48,9 +48,13 @@ while [ $# -gt 0 ]; do
       INSTALL_ARGS+=("$1")
       shift
       ;;
-    --reconfigure-env|--antigravity-plugin|--with-git-hook|--all-extensions|--select-extensions|-*)
+    --reconfigure-env|--antigravity-plugin|--with-git-hook|--all-extensions|--select-extensions|--quiet-notes)
       INSTALL_ARGS+=("$1")
       shift
+      ;;
+    -*)
+      echo "Unknown option: $1 (run with --help for usage)" >&2
+      exit 2
       ;;
     *)
       if [ -z "$DIR" ]; then DIR="$1"; else INSTALL_ARGS+=("$1"); fi
@@ -242,9 +246,9 @@ install_linux_pkg() {
   fi
   if command -v apt-get >/dev/null 2>&1; then
     if [ "$pkg" = "python3" ]; then
-      $sudo_cmd apt-get update -qq && $sudo_cmd apt-get install -y python3 python3-venv
+      $sudo_cmd apt-get update -qq && $sudo_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv
     else
-      $sudo_cmd apt-get update -qq && $sudo_cmd apt-get install -y "$pkg"
+      $sudo_cmd apt-get update -qq && $sudo_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y "$pkg"
     fi
   elif command -v dnf >/dev/null 2>&1; then
     $sudo_cmd dnf install -y "$pkg"
@@ -267,25 +271,25 @@ install_linux_gh_rootless() {
     aarch64|arm64) arch="arm64" ;;
     *) echo "Unsupported Linux arch for gh tarball: $raw_arch" >&2; return 1 ;;
   esac
-  tmpdir="$(mktemp -d)"
-  curl -fsSL https://api.github.com/repos/cli/cli/releases/latest -o "$tmpdir/gh-release.json"
-  tag="$(grep -m1 '"tag_name"' "$tmpdir/gh-release.json" | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
+  tmpdir="$(mktemp -d)" || return 1
+  curl -fsSL https://api.github.com/repos/cli/cli/releases/latest -o "$tmpdir/gh-release.json" || { rm -rf "$tmpdir"; return 1; }
+  tag="$(grep -m1 '"tag_name"' "$tmpdir/gh-release.json" | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true)"
   [ -n "$tag" ] || { rm -rf "$tmpdir"; return 1; }
   local ver="${tag#v}"
   asset="gh_${ver}_linux_${arch}.tar.gz"
   url="https://github.com/cli/cli/releases/download/${tag}/${asset}"
-  curl -fsSL "$url" -o "$tmpdir/$asset"
-  curl -fsSL "https://github.com/cli/cli/releases/download/${tag}/gh_${ver}_checksums.txt" -o "$tmpdir/checksums.txt"
-  expected="$(grep "  ${asset}$" "$tmpdir/checksums.txt" | awk '{print $1}')"
-  actual="$(sha256_file "$tmpdir/$asset")"
+  curl -fsSL "$url" -o "$tmpdir/$asset" || { rm -rf "$tmpdir"; return 1; }
+  curl -fsSL "https://github.com/cli/cli/releases/download/${tag}/gh_${ver}_checksums.txt" -o "$tmpdir/checksums.txt" || { rm -rf "$tmpdir"; return 1; }
+  expected="$(grep "  ${asset}$" "$tmpdir/checksums.txt" | awk '{print $1}' || true)"
+  actual="$(sha256_file "$tmpdir/$asset")" || { rm -rf "$tmpdir"; return 1; }
   if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
     echo "gh checksum mismatch!" >&2
     rm -rf "$tmpdir"
     return 1
   fi
-  tar -xzf "$tmpdir/$asset" -C "$tmpdir"
-  mkdir -p "$HOME/.local/bin"
-  install -m 0755 "$tmpdir/gh_${ver}_linux_${arch}/bin/gh" "$HOME/.local/bin/gh"
+  tar -xzf "$tmpdir/$asset" -C "$tmpdir" || { rm -rf "$tmpdir"; return 1; }
+  mkdir -p "$HOME/.local/bin" || { rm -rf "$tmpdir"; return 1; }
+  install -m 0755 "$tmpdir/gh_${ver}_linux_${arch}/bin/gh" "$HOME/.local/bin/gh" || { rm -rf "$tmpdir"; return 1; }
   rm -rf "$tmpdir"
   export PATH="$HOME/.local/bin:$PATH"
   hash -r 2>/dev/null || true
@@ -299,14 +303,14 @@ install_linux_node_rootless() {
     aarch64|arm64) arch="arm64" ;;
     *) echo "Unsupported Linux arch for Node tarball: $raw_arch" >&2; return 1 ;;
   esac
-  tmpdir="$(mktemp -d)"
-  curl -fsSL "https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt" -o "$tmpdir/SHASUMS256.txt"
+  tmpdir="$(mktemp -d)" || return 1
+  curl -fsSL "https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt" -o "$tmpdir/SHASUMS256.txt" || { rm -rf "$tmpdir"; return 1; }
   line="$(grep -m1 "linux-${arch}\.tar\.xz$" "$tmpdir/SHASUMS256.txt" || true)"
   [ -n "$line" ] || { rm -rf "$tmpdir"; return 1; }
   expected="$(echo "$line" | awk '{print $1}')"
   asset="$(echo "$line" | awk '{print $2}')"
-  curl -fsSL "https://nodejs.org/dist/latest-v24.x/${asset}" -o "$tmpdir/$asset"
-  actual="$(sha256_file "$tmpdir/$asset")"
+  curl -fsSL "https://nodejs.org/dist/latest-v24.x/${asset}" -o "$tmpdir/$asset" || { rm -rf "$tmpdir"; return 1; }
+  actual="$(sha256_file "$tmpdir/$asset")" || { rm -rf "$tmpdir"; return 1; }
   if [ "$actual" != "$expected" ]; then
     echo "Node.js checksum mismatch!" >&2
     rm -rf "$tmpdir"
@@ -314,8 +318,8 @@ install_linux_node_rootless() {
   fi
   dest="$HOME/.local/share/agentic-context/node"
   rm -rf "$dest"
-  mkdir -p "$dest"
-  tar -xJf "$tmpdir/$asset" -C "$dest" --strip-components=1
+  mkdir -p "$dest" || { rm -rf "$tmpdir"; return 1; }
+  tar -xJf "$tmpdir/$asset" -C "$dest" --strip-components=1 || { rm -rf "$tmpdir"; return 1; }
   rm -rf "$tmpdir"
   export PATH="$dest/bin:$PATH"
   hash -r 2>/dev/null || true
@@ -333,9 +337,17 @@ if [ "$HAS_HOME" -eq 0 ]; then
   if [ "$MISSING_TOTAL_MB" -gt 0 ]; then
     if [ "$FIRST_INSTALL" -eq 1 ]; then
       print_missing_deps
-      if [ "$AUTO_YES" -eq 0 ] && [ "${AGENTIC_CONTEXT_AUTO_INSTALL:-0}" != "1" ] && [ -t 0 ]; then
-        printf "Proceed with installation? [y/N]: "
-        read -r REPLY || REPLY=""
+      if [ "$AUTO_YES" -eq 0 ] && [ "${AGENTIC_CONTEXT_AUTO_INSTALL:-0}" != "1" ]; then
+        if [ -t 0 ]; then
+          printf "Proceed with installation? [y/N]: "
+          read -r REPLY || REPLY=""
+        elif [ -r /dev/tty ]; then
+          printf "Proceed with installation? [y/N]: " >/dev/tty
+          read -r REPLY </dev/tty || REPLY=""
+        else
+          echo "Non-interactive first install requires --yes / --defaults / --deps-approved." >&2
+          exit 1
+        fi
         case "$REPLY" in
           y|Y|yes|YES) ;;
           *) echo "Installation aborted."; exit 1 ;;

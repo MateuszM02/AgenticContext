@@ -169,7 +169,14 @@ _agentic_context_comp() {
     usage)
       if (( CURRENT == 3 )) && [[ "$cur" != -* ]]; then
         local -a u_cmds=('guard:configure off-by-default per-window quota cutoff hook')
-        _describe -t subcommands 'usage subcommand' u_cmds; return
+        flags=('--provider:target provider' '--refresh:sync refresh agy quota' '--weekly:weekly cutoff pct' '--session:5h session cutoff pct' '--mode:notify or ask' '--home:custom home dir' '--json:emit JSON report' '-h:show help' '--help:show help')
+        if [[ -z "$cur" ]]; then
+          _describe -t subcommands 'usage subcommand' u_cmds
+          _describe -t flags 'usage flag' flags
+        else
+          _describe -t subcommands 'usage subcommand' u_cmds
+        fi
+        return
       fi
       if [[ "${words[3]:-}" == "guard" ]] && (( CURRENT == 4 )) && [[ "$cur" != -* ]]; then
         local -a ug_cmds=('status:show quota guard status' 'enable:enable quota guard' 'disable:disable quota guard')
@@ -208,6 +215,10 @@ _agentic_context_comp() {
         fi
         return
       fi
+      if [[ "${words[3]:-}" == "setup-models" ]] && (( CURRENT == 4 )); then
+        local -a rprofs=('small' 'balanced' 'best')
+        _describe -t profiles 'profile' rprofs; return
+      fi
       if [[ "$prev" == "--profile" ]]; then
         local -a rprofs=('small' 'balanced' 'best')
         _describe -t profiles 'profile' rprofs; return
@@ -225,6 +236,10 @@ _agentic_context_comp() {
           _describe -t subcommands 'skills command' sk_cmds
         fi
         return
+      fi
+      if [[ "${words[3]:-}" == "sources" ]] && (( CURRENT == 4 )); then
+        local -a scmds=('list' 'add' 'enable' 'disable' 'remove')
+        _describe -t subcommands 'sources action' scmds; return
       fi
       if [[ "$prev" == "--kind" ]]; then
         local -a skinds=('skill' 'plugin' 'command' 'agent' 'mcp')
@@ -381,6 +396,10 @@ _agentic_context_comp() {
     install)
       if [[ "$prev" == "--home" ]]; then
         _files -/; return
+      fi
+      if [[ "$prev" == "--extensions" ]]; then
+        local -a ext_ids=('repos' 'skills-hub' 'web-browser' 'stealth-browser' 'ml-repo-search' 'mcp-bridge' 'agensi' 'cross-os-ci' 'code-analysis' 'data-and-llms' 'writing-prose')
+        _describe -t extensions 'extension' ext_ids; return
       fi
       flags=('--home:custom home dir' '--antigravity-plugin:install Antigravity plugin' '--with-git-hook:install git pre-commit hook' '-y:use default env locations' '--yes:use default env locations' '--defaults:use default env locations' '--deps-approved:skip first-install dep prompt' '--extensions:comma-separated extension IDs' '--all-extensions:install all optional extensions' '--select-extensions:open interactive extension picker' '--reconfigure-env:re-prompt all managed env vars' '--quiet-notes:suppress release notes' '-h:show help' '--help:show help')
       _describe -t flags 'install flag' flags

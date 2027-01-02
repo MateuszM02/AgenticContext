@@ -7,8 +7,16 @@ _ac_comp_words() {
 
 _ac_comp_files() {
   local kind="$1" cur="$2"
-  local IFS=$'\n'
-  COMPREPLY=( $(compgen "-$kind" -- "$cur" || true) )
+  local had_noglob=0
+  case "$-" in *f*) had_noglob=1 ;; esac
+  set -f
+  COMPREPLY=()
+  local line
+  while IFS= read -r line; do
+    COMPREPLY+=("$line")
+  done < <(compgen "-$kind" -- "$cur" || true)
+  [ "$had_noglob" -eq 0 ] && set +f
+  return 0
 }
 
 _agentic_memory_complete() {
@@ -74,7 +82,9 @@ _agentic_context_complete() {
       if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --bench --json -h --help" "$cur"; fi
       ;;
     usage)
-      if [ "$COMP_CWORD" -eq 2 ] && [[ "$cur" != -* ]]; then
+      if [ "$COMP_CWORD" -eq 2 ] && [ -z "$cur" ]; then
+        _ac_comp_words "guard --provider --refresh --weekly --session --mode --home --json -h --help" "$cur"
+      elif [ "$COMP_CWORD" -eq 2 ] && [[ "$cur" != -* ]]; then
         _ac_comp_words "guard" "$cur"
       elif [ "${COMP_WORDS[2]:-}" = "guard" ] && [ "$COMP_CWORD" -eq 3 ] && [[ "$cur" != -* ]]; then
         _ac_comp_words "status enable disable" "$cur"
@@ -94,6 +104,8 @@ _agentic_context_complete() {
     repo)
       if [ "$COMP_CWORD" -eq 2 ]; then
         _ac_comp_words "tree read ml-search setup-models -h --help" "$cur"
+      elif [ "${COMP_WORDS[2]:-}" = "setup-models" ] && [ "$COMP_CWORD" -eq 3 ]; then
+        _ac_comp_words "small balanced best" "$cur"
       elif [ "$prev" = "--profile" ]; then
         _ac_comp_words "small balanced best" "$cur"
       else
@@ -103,6 +115,8 @@ _agentic_context_complete() {
     skills)
       if [ "$COMP_CWORD" -eq 2 ]; then
         _ac_comp_words "sync list search get install lint sources -h --help" "$cur"
+      elif [ "${COMP_WORDS[2]:-}" = "sources" ] && [ "$COMP_CWORD" -eq 3 ]; then
+        _ac_comp_words "list add enable disable remove" "$cur"
       elif [ "$prev" = "--kind" ]; then
         _ac_comp_words "skill plugin command agent mcp" "$cur"
       elif [ "$prev" = "--client" ]; then
@@ -180,7 +194,13 @@ _agentic_context_complete() {
       if [ "$prev" = "--out" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--out --no-mcp --validate -h --help" "$cur"; fi
       ;;
     install)
-      if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "--home --antigravity-plugin --with-git-hook -y --yes --defaults --deps-approved --extensions --all-extensions --select-extensions --reconfigure-env --quiet-notes -h --help" "$cur"; fi
+      if [ "$prev" = "--home" ]; then
+        _ac_comp_files d "$cur"
+      elif [ "$prev" = "--extensions" ]; then
+        _ac_comp_words "repos skills-hub web-browser stealth-browser ml-repo-search mcp-bridge agensi cross-os-ci code-analysis data-and-llms writing-prose" "$cur"
+      else
+        _ac_comp_words "--home --antigravity-plugin --with-git-hook -y --yes --defaults --deps-approved --extensions --all-extensions --select-extensions --reconfigure-env --quiet-notes -h --help" "$cur"
+      fi
       ;;
     uninstall)
       if [ "$prev" = "--home" ]; then _ac_comp_files d "$cur"; else _ac_comp_words "-y --yes --keep-tools --keep-node-modules --keep-system-deps --home -h --help" "$cur"; fi

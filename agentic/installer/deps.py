@@ -153,10 +153,25 @@ def load_deps() -> dict:
     return json.loads((REPO / "deps.json").read_text(encoding="utf-8"))
 
 
+def _https_download_release_asset(repo: str, tag: str, asset: str, dest: Path) -> Path:
+    from urllib.request import Request, urlopen
+
+    url = f"https://github.com/{repo}/releases/download/{tag}/{asset}"
+    req = Request(url, headers={"User-Agent": "AgenticContext"})
+    with urlopen(req, timeout=120) as resp:
+        data = resp.read()
+    dest.write_bytes(data)
+    return dest
+
+
 def fetch_backup(asset: str, digest: str, folder) -> Path:
     """Downloads and verifies a fallback release asset from the deps release."""
-    run_cmd("gh", "release", "download", load_deps()["release"], "-R", BACKUP_REPO, "-p", asset, "-D", str(folder), "--clobber")
+    rel = load_deps()["release"]
     path = Path(folder) / asset
+    try:
+        run_cmd("gh", "release", "download", rel, "-R", BACKUP_REPO, "-p", asset, "-D", str(folder), "--clobber")
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        _https_download_release_asset(BACKUP_REPO, rel, asset, path)
     if sha256(path) != digest:
         sys.exit(f"checksum mismatch for the backup {asset}")
     return path
@@ -175,7 +190,8 @@ def safe_extract_zip(zip_path: Path, dest: Path) -> None:
     with zipfile.ZipFile(zip_path) as z:
         for info in z.infolist():
             name = info.filename.replace("\\", "/")
-            if not name or name.startswith("/") or ".." in Path(name).parts:
+            has_drive = len(name) >= 2 and name[1] == ":" and name[0].isalpha()
+            if not name or name.startswith("/") or has_drive or ".." in Path(name).parts:
                 sys.exit(f"refusing unsafe zip entry {info.filename!r} in {zip_path.name}")
             # Reject POSIX symlinks encoded in external_attr.
             if (info.external_attr >> 16) & 0o170000 == 0o120000:
@@ -286,9 +302,12 @@ def _install_tool_windows(name: str, tool: dict, bin_dir: Path) -> str:
         try:
             run_cmd("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", tool["asset"], "-D", d)
             path = Path(d) / tool["asset"]
-        except subprocess.CalledProcessError:
-            print(f"{name} release not reachable; using the backup copy from the deps release")
-            path = fetch_backup(tool["backup"], tool["sha256"], d)
+        except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+            try:
+                path = _https_download_release_asset(tool["repo"], tool["tag"], tool["asset"], Path(d) / tool["asset"])
+            except Exception:
+                print(f"{name} release not reachable; using the backup copy from the deps release")
+                path = fetch_backup(tool["backup"], tool["sha256"], d)
         if sha256(path) != tool["sha256"]:
             sys.exit(f"{name}: checksum mismatch for {path.name}")
         if path.suffix == ".zip":
@@ -313,30 +332,38 @@ def _posix_asset_for_platform(name: str, tag: str) -> str | None:
 
 def _install_tool_posix(name: str, tool: dict, bin_dir: Path) -> str | None:
     asset = _posix_asset_for_platform(name, tool["tag"])
-    if not asset or not shutil.which("gh"):
+    if not asset:
         print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
         return None
     with tempfile.TemporaryDirectory() as d:
         digest = ""
-        try:
-            digest = out_cmd(
-                "gh",
-                "api",
-                f"repos/{tool['repo']}/releases/tags/{tool['tag']}",
-                "--jq",
-                f'.assets[] | select(.name=="{asset}") | .digest',
-            )
-            run_cmd("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", asset, "-D", d, "--clobber")
-            path = Path(d) / asset
-        except (subprocess.CalledProcessError, OSError):
+        path: Path | None = None
+        if shutil.which("gh"):
+            try:
+                digest = out_cmd(
+                    "gh",
+                    "api",
+                    f"repos/{tool['repo']}/releases/tags/{tool['tag']}",
+                    "--jq",
+                    f'.assets[] | select(.name=="{asset}") | .digest',
+                )
+                run_cmd("gh", "release", "download", tool["tag"], "-R", tool["repo"], "-p", asset, "-D", d, "--clobber")
+                path = Path(d) / asset
+            except (subprocess.CalledProcessError, OSError):
+                path = None
+        if path is None:
             backup_map = tool.get("posix_backup") if isinstance(tool.get("posix_backup"), dict) else {}
             bk = backup_map.get(asset)
-            if not (isinstance(bk, dict) and bk.get("asset") and bk.get("sha256")):
-                print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
-                return None
-            print(f"{name} release not reachable; using the backup copy from the deps release")
-            path = fetch_backup(bk["asset"], bk["sha256"], d)
-            digest = f"sha256:{bk['sha256']}"
+            try:
+                path = _https_download_release_asset(tool["repo"], tool["tag"], asset, Path(d) / asset)
+                digest = f"sha256:{bk['sha256']}" if isinstance(bk, dict) and bk.get("sha256") else ""
+            except Exception:
+                if not (isinstance(bk, dict) and bk.get("asset") and bk.get("sha256")):
+                    print(f"note: install {name} {tool['tag']} from https://github.com/{tool['repo']}/releases")
+                    return None
+                print(f"{name} release not reachable; using the backup copy from the deps release")
+                path = fetch_backup(bk["asset"], bk["sha256"], d)
+                digest = f"sha256:{bk['sha256']}"
         if digest.startswith("sha256:"):
             if sha256(path) != digest.split(":", 1)[1]:
                 sys.exit(f"{name}: checksum mismatch for {path.name}")

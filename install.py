@@ -305,6 +305,10 @@ def main() -> None:
     elif not first_inst and current_exts:
         sync_installed_extensions(home, bin_dir=eff_bin, run_network=run_net)
 
+    # Re-stage Antigravity plugin if extensions ran rulesync generate and re-created loose files.
+    if args.antigravity_plugin and get_installed_extensions(home):
+        _configure_antigravity_plugin_state(home, True)
+
     print("\nDone. Restart Claude Code and Antigravity (IDE/CLI) so they pick up the changes.")
     print("Manage optional extensions any time with `agentic-context ext list` or `agentic-context ext select`.")
     print("Run `agentic-context help` or `agentic-doctor` any time to check health and commands.")

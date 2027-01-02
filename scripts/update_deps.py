@@ -138,8 +138,9 @@ def fetch_posix_backups(name, tag, folder, current, digests: dict[str, str] | No
             digest = asset_digests.get(asset, "")
             run("gh", "release", "download", tag, "-R", repo, "-p", asset, "-D", folder, "--clobber")
         except subprocess.CalledProcessError:
-            if asset in existing_map:
-                posix_map[asset] = existing_map[asset]
+            prev = existing_map.get(asset)
+            if isinstance(prev, dict) and str(prev.get("asset") or "").startswith(f"{name}-{tag}-"):
+                posix_map[asset] = prev
             print(f"{name} {tag} ({asset}): not reachable, skipping")
             continue
         raw_path = Path(folder) / asset

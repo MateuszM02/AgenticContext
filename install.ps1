@@ -9,9 +9,10 @@ param(
     [Alias('Defaults')][switch]$Yes,
     [switch]$ReconfigureEnv,
     [switch]$DepsApproved,
-    [string]$Extensions = '',
+    [string[]]$Extensions = @(),
     [switch]$AllExtensions,
     [switch]$SelectExtensions,
+    [switch]$QuietNotes,
     [Alias('Home')][string]$TargetHome,
     [switch]$Help
 )
@@ -46,6 +47,7 @@ Options:
   -Extensions LIST     comma-separated extension IDs to install
   -AllExtensions       install all 11 optional extensions
   -SelectExtensions    open interactive extension picker
+  -QuietNotes          suppress release notes output
   -Home PATH           pass --home PATH to install.py
   -Help                show this help message and exit
 '@
@@ -78,6 +80,26 @@ function Invoke-NativeQuiet([scriptblock]$Body) {
     try { & $Body *> $null } finally { $ErrorActionPreference = $prev }
 }
 
+function Invoke-NativeChecked([scriptblock]$Body) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Body } finally { $ErrorActionPreference = $prev }
+}
+
+function Get-Python310Exe {
+    foreach ($name in @('python', 'python3')) {
+        $cmds = @(Get-Command $name -All -ErrorAction SilentlyContinue)
+        foreach ($c in $cmds) {
+            if ($c.Source -like '*\Microsoft\WindowsApps\*') { continue }
+            $prev = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try { $ver = (& $c.Source --version 2>&1) -join ' ' } catch { $ver = '' } finally { $ErrorActionPreference = $prev }
+            if ($ver -match 'Python 3\.(1[0-9]|[2-9]\d)') { return $c.Source }
+        }
+    }
+    return $null
+}
+
 function Test-FirstInstall {
     if (-not (Test-Path $ManifestPath)) { return $true }
     try {
@@ -103,14 +125,16 @@ function Record-SystemPkg([string]$Id) {
     if ($pkgs -notcontains $Id) { $pkgs += $Id }
     $data | Add-Member -NotePropertyName 'system_packages' -NotePropertyValue $pkgs -Force
     $json = ($data | ConvertTo-Json -Depth 5) + "`n"
-    [System.IO.File]::WriteAllText($ManifestPath, $json, [System.Text.UTF8Encoding]::new($false))
+    $tmp = "$ManifestPath.tmp-$PID"
+    [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
+    Move-Item -Path $tmp -Destination $ManifestPath -Force
 }
 
 function Get-MissingCoreDeps {
     $items = @()
     if (-not (Test-Tool git { $true })) { $items += @{ Label = 'git'; Mb = 25 } }
     if (-not (Test-Tool gh { $true })) { $items += @{ Label = 'GitHub CLI (gh)'; Mb = 15 } }
-    if (-not (Test-Tool python { (python --version 2>&1) -match 'Python 3\.(1[0-9]|[2-9]\d)' })) { $items += @{ Label = 'Python 3.10+'; Mb = 45 } }
+    if (-not (Get-Python310Exe)) { $items += @{ Label = 'Python 3.10+'; Mb = 45 } }
     if (-not (Test-Tool node { [version](node --version).TrimStart('v') -ge [version]'22.22.0' })) { $items += @{ Label = 'Node.js 22.22+ (LTS)'; Mb = 35 } }
     if (-not (Test-Path (Join-Path $Dir 'node_modules\.lock-sha256'))) { $items += @{ Label = 'npm tools (rulesync, tsserver, pyright)'; Mb = 85 } }
     foreach ($t in @(@{ Name = 'rtk'; Mb = 6 }, @{ Name = 'trivy'; Mb = 45 }, @{ Name = 'opengrep'; Mb = 55 }, @{ Name = 'mcpls'; Mb = 12 })) {
@@ -149,8 +173,12 @@ if (-not $TargetHome) {
                 Write-Host ("  - {0,-42} ~{1} MB" -f $it.Label, $it.Mb)
             }
             Write-Host "Total estimated download: ~$totalMb MB"
-            $autoInstall = $Yes -or $DepsApproved -or ($env:AGENTIC_CONTEXT_AUTO_INSTALL -eq '1') -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive
+            $autoInstall = $Yes -or $DepsApproved -or ($env:AGENTIC_CONTEXT_AUTO_INSTALL -eq '1')
             if (-not $autoInstall) {
+                if ([Console]::IsInputRedirected -or -not [Environment]::UserInteractive) {
+                    Write-Host 'Non-interactive first install requires -Yes / -Defaults / -DepsApproved.'
+                    exit 1
+                }
                 $reply = Read-Host 'Proceed with installation? [y/N]'
                 if ($reply -notin @('y', 'Y', 'yes', 'YES')) {
                     Write-Host 'Installation aborted.'
@@ -165,28 +193,28 @@ if (-not $TargetHome) {
 
     Install-Tool git Git.Git
     Install-Tool gh GitHub.cli
-    if (-not (Test-Tool python { (python --version 2>&1) -match 'Python 3\.(1[0-9]|[2-9]\d)' })) {
-        Invoke-NativeQuiet { winget show -e --id Python.Python.3.14 }
+    if (-not (Get-Python310Exe)) {
+        Invoke-NativeQuiet { winget show -e --id Python.Python.3.14 --accept-source-agreements }
         $pyId = if ($LASTEXITCODE -eq 0) { 'Python.Python.3.14' } else { 'Python.Python.3.13' }
-        Install-Tool python $pyId { (python --version 2>&1) -match 'Python 3\.(1[0-9]|[2-9]\d)' }
+        Install-Tool python $pyId { [bool](Get-Python310Exe) }
     }
     Install-Tool node OpenJS.NodeJS.LTS { [version](node --version).TrimStart('v') -ge [version]'22.22.0' }
 
     Invoke-NativeQuiet { gh auth status }
     if ($LASTEXITCODE -ne 0 -and -not $Yes -and ($env:AGENTIC_CONTEXT_AUTO_INSTALL -ne '1') -and -not [Console]::IsInputRedirected -and [Environment]::UserInteractive) {
-        gh auth login -w -p https
+        Invoke-NativeChecked { gh auth login -w -p https }
         if ($LASTEXITCODE -ne 0) { Write-Host 'note: continuing without gh login (some GitHub features require auth).' }
     }
 
     if (Test-Path (Join-Path $Dir '.git')) {
-        git -C $Dir pull --ff-only
+        Invoke-NativeChecked { git -C $Dir pull --ff-only }
         if ($LASTEXITCODE -ne 0) { throw "git pull failed with exit code $LASTEXITCODE" }
     } else {
         Invoke-NativeQuiet { gh auth status }
         if ($LASTEXITCODE -eq 0) {
-            gh repo clone MateuszM02/AgenticContext $Dir
+            Invoke-NativeChecked { gh repo clone MateuszM02/AgenticContext $Dir }
         } else {
-            git clone https://github.com/MateuszM02/AgenticContext.git $Dir
+            Invoke-NativeChecked { git clone https://github.com/MateuszM02/AgenticContext.git $Dir }
         }
         if ($LASTEXITCODE -ne 0) { throw "repo clone failed with exit code $LASTEXITCODE" }
     }
@@ -197,9 +225,15 @@ if ($WithGitHook) { $pyArgs += '--with-git-hook' }
 if ($Yes) { $pyArgs += '--defaults' }
 if ($ReconfigureEnv) { $pyArgs += '--reconfigure-env' }
 if ($DepsApproved) { $pyArgs += '--deps-approved' }
-if ($Extensions) { $pyArgs += @('--extensions', $Extensions) }
+if ($Extensions -and $Extensions.Count -gt 0) {
+    $extJoined = ($Extensions | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ','
+    if ($extJoined) { $pyArgs += @('--extensions', $extJoined) }
+}
 if ($AllExtensions) { $pyArgs += '--all-extensions' }
 if ($SelectExtensions) { $pyArgs += '--select-extensions' }
+if ($QuietNotes) { $pyArgs += '--quiet-notes' }
 if ($TargetHome) { $pyArgs += @('--home', $TargetHome) }
-& python @pyArgs
+$pyExe = Get-Python310Exe
+if (-not $pyExe) { $pyExe = 'python' }
+Invoke-NativeChecked { & $pyExe @pyArgs }
 if ($LASTEXITCODE -ne 0) { throw "install.py failed with exit code $LASTEXITCODE" }
